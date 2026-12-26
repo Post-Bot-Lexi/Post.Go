@@ -1,0 +1,176 @@
+package auto
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fixture(n int) []Source {
+	var src []Source
+	for i := range n {
+		for e := 1; e <= 12; e++ {
+			for _, q := range []int{480, 720, 1080} {
+				src = append(src, Source{-100 - int64(i), int64(len(src) + 1), fmt.Sprintf("🍿 ᴇᴘɪꜱᴏᴅᴇ - %02d (s2)\n🎬 Qᴜᴀʟɪᴛʏ - %dᴘ", e, q)})
+			}
+		}
+	}
+	return src
+}
+func TestParserTiming(t *testing.T) {
+	src := fixture(22)
+	var rows []string
+	for _, p := range src {
+		rows = append(rows, p.Caption)
+	}
+	t.Logf("%x", sha256.Sum256([]byte(strings.Join(rows, "\n"))))
+	for run := range 6 {
+		start := time.Now()
+		for i, p := range src {
+			slot, s := Parse(p.Caption)
+			if slot.Episode != i%36/3+1 || slot.Quality != []string{"480", "720", "1080"}[i%3] || s != 0 {
+				t.Fatal(i, slot, s)
+			}
+		}
+		t.Log(run, time.Since(start).Nanoseconds())
+	}
+}
+func TestScan(t *testing.T) {
+	for _, s := range []string{"Episode: 12 [38] 480ᴘ", "Episode'- 𝟏𝟐 S¹ 480ρ", "S Van EP १२ 480р"} {
+		v, _ := Parse(s)
+		if v != (Slot{12, "480"}) {
+			t.Fatal(v)
+		}
+	}
+	src := fixture(1)
+	qs := []string{"480", "720", "1080"}
+	src[0].Caption, src[35].Caption = src[35].Caption, src[0].Caption
+	a, e := Scan(src, 1, 12, qs)
+	if e != nil || a[0].ID != 36 || a[12].Heading() != "Episode 05" {
+		t.Fatal(e)
+	}
+	for _, bad := range []string{"", "Episode 12 480p", "Episode 11 730p", "Episode 11 480p 720p"} {
+		src[30].Caption = bad
+		if _, e := Scan(src, 1, 12, qs); e == nil {
+			t.Fatal(bad)
+		}
+	}
+	for i := range src {
+		src[i].Caption = ""
+	}
+	a, e = Scan(src, 1, 12, qs)
+	if e != nil || a[4].Slot != (Slot{2, "720"}) {
+		t.Fatal(e)
+	}
+	src[2].ID++
+	if _, e := Scan(src, 1, 12, qs); e == nil {
+		t.Fatal("gap")
+	}
+}
+func TestDrain(t *testing.T) {
+	for _, n := range []int{1, 2, 22} {
+		start := time.Now()
+		var tasks []Task
+		src := fixture(n)
+		for i := range n {
+			items, e := Scan(src[i*36:i*36+36], 1, 12, []string{"480", "720", "1080"})
+			if e != nil {
+				t.Fatal(e)
+			}
+			tasks = append(tasks, Task{fmt.Sprint(i), items, []int64{-1, -2}, []int64{-3}, 10})
+		}
+		plan, e := Plan(tasks)
+		if e != nil {
+			t.Fatal(e)
+		}
+		now := time.Unix(100, 0)
+		clock := func() time.Time { return now }
+		r := Run{Owner: 7, State: "ready"}
+		var disk Run
+		save := func(s Run) error { disk = s; return nil }
+		ledger := map[Op]int64{}
+		call := func(op Op, p Result) (Result, time.Duration, error) {
+			if ledger[op] != 0 {
+				t.Fatal("duplicate", op)
+			}
+			if (len(ledger) < n*72) != (op.Stage == "change") {
+				t.Fatal("phase")
+			}
+			if r.Cursor == 4 && r.Attempt <= 2 {
+				return Result{}, 30 * time.Second, nil
+			}
+			if op.Stage == "pin" && p.ID != ledger[Op{op.Task, "final", op.Item, op.Target}] {
+				t.Fatal("pin")
+			}
+			id := int64(len(ledger) + 1)
+			ledger[op] = id
+			return Result{id, fmt.Sprintf("https://t.me/helper?start=%d", id)}, 0, nil
+		}
+		for r.State != "done" {
+			if err := r.Step(clock, plan, save, call); err != nil {
+				t.Fatal(err)
+			}
+			r = disk
+			if r.State == "wait" {
+				if r.Due != now.Add(30*time.Second) {
+					t.Fatal("deadline")
+				}
+				now = r.Due
+			}
+		}
+		if len(ledger) != n*145 {
+			t.Fatal(len(ledger))
+		}
+		for _, task := range tasks {
+			for _, item := range task.Items {
+				for _, id := range task.Change {
+					if ledger[Op{task.ID, "change", item, id}] == 0 {
+						t.Fatal("missing")
+					}
+				}
+			}
+		}
+		t.Log(n, len(ledger), time.Since(start))
+	}
+}
+func TestAmbiguous(t *testing.T) {
+	r := Run{State: "ready"}
+	plan := []Op{{Stage: "change"}}
+	calls := 0
+	call := func(Op, Result) (Result, time.Duration, error) { calls++; return Result{}, 0, errors.New("reset") }
+	save := func(Run) error { return nil }
+	r.Step(time.Now, plan, save, call)
+	if r.State != "review" {
+		t.Fatal(r)
+	}
+	for _, s := range []string{"sending", "review", "cancelled", "done"} {
+		r.State = s
+		r.Step(time.Now, plan, save, call)
+	}
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+}
+func TestMetadata(t *testing.T) {
+	for s, n := range map[string]int{"➥ 𝐒ᴇᴀsᴏɴ: 01": 1, "Season: 1": 1, "Season 06": 6, "S01E395": 1, "s06e002": 6, "Episode'- 1 S¹": 1} {
+		_, v := Parse(s)
+		if v != n {
+			t.Fatal(s, v)
+		}
+	}
+	for _, s := range []string{"➥ 𝐄ᴘɪsᴏᴅᴇ: 395", "Episode 0395", "S01E395"} {
+		slot, _ := Parse(s)
+		if slot.Episode != 395 {
+			t.Fatal(s)
+		}
+	}
+	for s, q := range map[string]string{"Audio: HD Audio\nQuality: 480p [SD]": "480", "Audio: HD Audio\nQuality: HD": "720", "Quality: 720p [HD]": "720", "Quality: 1080p [FHD]": "1080", "Quality: 480p / 720p / 1080p": "", "Quality: 720p\nQuality: 1080p": "", "Quality: 4K": "2160"} {
+		v, _ := Parse(s)
+		if v.Quality != q {
+			t.Fatal(s, v)
+		}
+	}
+}

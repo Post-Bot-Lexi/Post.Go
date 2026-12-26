@@ -1,0 +1,69 @@
+all modules verified
+?   	github.com/Post-Bot-Lexi/Post.Go/cmd/postbot	[no test files]
+=== RUN   TestParserTiming
+    scan_test.go:29: 4ea6468e2d2cddf3639c8a5de98780b276f7f6bd51d6e4896cbb3f90c0ec3fe7
+    scan_test.go:38: 0 8388670
+    scan_test.go:38: 1 7565465
+    scan_test.go:38: 2 7766905
+    scan_test.go:38: 3 12699202
+    scan_test.go:38: 4 5872435
+    scan_test.go:38: 5 7888538
+--- PASS: TestParserTiming (0.05s)
+=== RUN   TestScan
+--- PASS: TestScan (0.00s)
+=== RUN   TestDrain
+    scan_test.go:136: 1 145 1.064047ms
+    scan_test.go:136: 2 290 2.063815ms
+    scan_test.go:136: 22 3190 52.080046ms
+--- PASS: TestDrain (0.06s)
+=== RUN   TestAmbiguous
+--- PASS: TestAmbiguous (0.00s)
+=== RUN   TestMetadata
+--- PASS: TestMetadata (0.00s)
+=== RUN   TestJournal
+--- PASS: TestJournal (0.07s)
+PASS
+ok  	github.com/Post-Bot-Lexi/Post.Go/internal/auto	0.200s
+=== RUN   TestRepeatAuto
+--- PASS: TestRepeatAuto (0.11s)
+=== RUN   TestAutoFailedFreshPrompt
+--- PASS: TestAutoFailedFreshPrompt (0.06s)
+=== RUN   TestAutoQueueRepeat
+--- PASS: TestAutoQueueRepeat (0.06s)
+=== RUN   TestAutoBoot
+--- PASS: TestAutoBoot (0.09s)
+=== RUN   TestAutoStartOnce
+--- PASS: TestAutoStartOnce (0.08s)
+=== RUN   TestAutoCheckpoint
+--- PASS: TestAutoCheckpoint (0.13s)
+=== RUN   TestAutoCancelFailedReply
+--- PASS: TestAutoCancelFailedReply (0.15s)
+=== RUN   TestAutoLegacyUncertain
+--- PASS: TestAutoLegacyUncertain (0.03s)
+=== RUN   TestAutoCancellationDuringReset
+--- PASS: TestAutoCancellationDuringReset (0.10s)
+=== RUN   TestPicker
+--- PASS: TestPicker (0.00s)
+=== RUN   TestPickerRoundTrip
+--- PASS: TestPickerRoundTrip (0.14s)
+=== RUN   TestAutoProcessRestart
+--- PASS: TestAutoProcessRestart (0.11s)
+=== RUN   TestWebhook
+--- PASS: TestWebhook (0.01s)
+=== RUN   TestEditor
+--- PASS: TestEditor (0.00s)
+=== RUN   TestMongo
+--- PASS: TestMongo (0.06s)
+=== RUN   TestPanelActions
+--- PASS: TestPanelActions (0.00s)
+PASS
+ok  	github.com/Post-Bot-Lexi/Post.Go/internal/server	1.156s
+=== RUN   TestTelethon
+--- PASS: TestTelethon (0.00s)
+PASS
+ok  	github.com/Post-Bot-Lexi/Post.Go/internal/session	0.024s
+?   	github.com/Post-Bot-Lexi/Post.Go/cmd/postbot	[no test files]
+ok  	github.com/Post-Bot-Lexi/Post.Go/internal/auto	4.850s
+ok  	github.com/Post-Bot-Lexi/Post.Go/internal/server	5.248s
+ok  	github.com/Post-Bot-Lexi/Post.Go/internal/session	1.067s
+No vulnerabilities found.

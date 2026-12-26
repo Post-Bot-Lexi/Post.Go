@@ -1,0 +1,48 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"github.com/Post-Bot-Lexi/Post.Go/internal/server"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	c, e := server.Configure(os.Environ())
+	if e != nil {
+		log.Fatal(e)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	db, e := mongo.Connect(options.Client().ApplyURI(c.URI).SetWriteConcern(writeconcern.Majority()).SetTimeout(10 * time.Second))
+	if e != nil {
+		log.Fatal("database configuration failed")
+	}
+	defer db.Disconnect(context.Background())
+	s := server.Server{Config: c, DB: db.Database(c.Database), Wake: make(chan struct{}, 1), Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	if s.Init(ctx) != nil {
+		log.Fatal("database initialization failed")
+	}
+	srv := http.Server{Addr: "0.0.0.0:" + c.Port, Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	go func() {
+		if e := srv.ListenAndServe(); !errors.Is(e, http.ErrServerClosed) {
+			log.Print("listener failed")
+			stop()
+		}
+	}()
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	srv.Shutdown(shutdown)
+	<-done
+}

@@ -1,0 +1,287 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+type reply struct {
+	Description string
+	OK          bool
+	Result      json.RawMessage
+	Parameters  struct {
+		Wait int64 `json:"retry_after"`
+	}
+}
+
+func (s *Server) request(ctx context.Context, method, content string, body io.Reader) reply {
+	req, e := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+s.Token+"/"+method, body)
+	if e != nil {
+		return reply{}
+	}
+	req.Header.Set("Content-Type", content)
+	res, e := s.Client.Do(req)
+	if e != nil {
+		return reply{}
+	}
+	defer res.Body.Close()
+	var out reply
+	if json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&out) != nil {
+		return reply{}
+	}
+	return out
+}
+func (s *Server) api(ctx context.Context, method string, v M) reply {
+	b, e := json.Marshal(v)
+	if e != nil {
+		return reply{}
+	}
+	return s.request(ctx, method, "application/json", bytes.NewReader(b))
+}
+func denial(uid int64) M {
+	const msg = "⛔ Aᴄᴄᴇss Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ.\nPʟᴇᴀsᴇ Cᴏɴᴛᴀᴄᴛ Tʜᴇ Dᴇᴠᴇʟᴏᴘᴇʀ.\n~ Lexi"
+	off := len(utf16.Encode([]rune(msg))) - 4
+	return M{"chat_id": uid, "text": msg, "entities": []M{{"type": "bold", "offset": off, "length": 4}, {"type": "text_link", "offset": off, "length": 4, "url": "https://t.me/lexxiowner"}}, "link_preview_options": M{"is_disabled": true}}
+}
+func button(text, data string) M { return M{"text": text, "callback_data": data} }
+func panel(uid int64, title, body string, rows ...[]M) M {
+	return M{"chat_id": uid, "text": "<b><u>" + strings.ToUpper(title) + "</u></b>\n\n<i>" + body + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
+}
+func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
+	if !s.Owners[v.User] {
+		return "sendMessage", denial(v.User), nil
+	}
+	action := ""
+	mid := int64(0)
+	if cb := u.Callback; cb != nil {
+		mid = cb.Message.ID
+		if mid <= 0 || cb.Message.From.ID != s.Bot {
+			return "", nil, nil
+		}
+		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User), "mid": mid, "actions": cb.Data}).Err(); e != nil {
+			if errors.Is(e, mongo.ErrNoDocuments) {
+				return "", nil, nil
+			}
+			return "", nil, e
+		}
+		_, action, _ = strings.Cut(cb.Data, ":")
+		if pid, ok := strings.CutPrefix(action, "preview:"); ok {
+			return s.richPreview(ctx, v.User, pid)
+		}
+	} else if u.Message != nil {
+		fields := strings.Fields(u.Message.Text)
+		if len(fields) > 0 && strings.HasPrefix(fields[0], "/") {
+			action = strings.TrimPrefix(fields[0], "/")
+		}
+	}
+	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
+		return method, p, e
+	}
+	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
+	var p M
+	switch action {
+	case "settings":
+		p = panel(v.User, "Settings", "Select Post to manage the default destinations for new drafts.", []M{button("ᴘᴏꜱᴛ", "post_settings")}, back)
+	case "post_settings", "remove_targets":
+		if action == "remove_targets" && mid > 0 {
+			if e := s.changeDefaults(ctx, []int64{}); e != nil {
+				return "", nil, e
+			}
+		}
+		targets, e := s.defaults(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		body := "Choose up to three default destinations for new drafts."
+		for _, target := range targets {
+			body += "\n" + html.EscapeString(fmt.Sprint(target["id"]))
+		}
+		if action == "remove_targets" {
+			body = "✨ Default destinations removed. New drafts will start without a destination."
+		}
+		p = postSettings(v.User, body)
+	case "pick":
+		p = panel(v.User, "Default channels", "Select up to three chats you manage, then confirm your destinations.", []M{button("❮❮ ʙᴀᴄᴋ", "post_settings")})
+	case "cancel":
+		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
+	case "root", "start":
+		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post")})
+	case "post":
+		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, back)
+	case "new", "drafts":
+		if mid == 0 || s.Hook == "" {
+			return "", nil, nil
+		}
+		pid := fmt.Sprintf("go_%d_%d", s.Bot, v.Seq)
+		drafts := s.DB.Collection("drafts")
+		if action == "new" {
+			targets, e := s.defaults(ctx)
+			if e != nil {
+				return "", nil, e
+			}
+			_, e = drafts.UpdateOne(ctx, M{"id": pid, "admin_id": v.User, "go_bot": s.Bot}, M{"$setOnInsert": M{"data": M{"id": pid, "name": "Post", "targets": targets}, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}}, options.UpdateOne().SetUpsert(true))
+			if e != nil {
+				return "", nil, e
+			}
+		} else {
+			var d struct{ ID string }
+			e := drafts.FindOne(ctx, M{"admin_id": v.User, "go_bot": s.Bot}, options.FindOne().SetSort(bson.D{{Key: "updated_at", Value: -1}})).Decode(&d)
+			if errors.Is(e, mongo.ErrNoDocuments) {
+				p = panel(v.User, "Drafts", "You have no saved drafts. Return to Post to create your first draft.", []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+				break
+			}
+			if e != nil {
+				return "", nil, e
+			}
+			pid = d.ID
+		}
+		link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(pid)
+		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+	case "details":
+		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": fmt.Sprintf("<i>Your Telegram ID is</i> <code>%d</code>", v.User)}
+	default:
+		return "", nil, nil
+	}
+	if mid != 0 {
+		p["message_id"] = mid
+		return "editMessageText", p, nil
+	}
+	return "sendMessage", p, nil
+}
+func (s *Server) process(ctx context.Context, v Entry) {
+	var u Update
+	if json.Unmarshal(v.Raw, &u) != nil {
+		return
+	}
+	if u.Callback != nil {
+		s.api(ctx, "answerCallbackQuery", M{"callback_query_id": u.Callback.ID})
+	}
+	if s.Owners[v.User] {
+		if handled, state, set := s.autoInput(ctx, v, u); handled {
+			s.finish(ctx, v, state, set)
+			return
+		}
+	}
+	method, p, e := s.payload(ctx, v, u)
+	state := "done"
+	set := M{}
+	if e != nil {
+		state = "review"
+	} else if method != "" {
+		actions := panelActions(p, v.Seq)
+		out := s.api(ctx, method, p)
+		var m Message
+		switch {
+		case out.OK && json.Unmarshal(out.Result, &m) == nil && m.ID > 0:
+			set["mid"] = m.ID
+			if p["reply_markup"] != nil {
+				_, e = s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}, M{"$set": M{"mid": m.ID, "actions": actions}}, options.UpdateOne().SetUpsert(true))
+				if e == nil && u.Callback != nil && strings.HasSuffix(u.Callback.Data, ":pick") {
+					e = s.openPicker(ctx, v.User, m.ID)
+				}
+				if e != nil {
+					state = "review"
+				}
+			}
+		case !out.OK && out.Parameters.Wait > 0 && out.Parameters.Wait <= 9223372036:
+			state = "ready"
+			set["due"] = time.Now().Add(time.Duration(out.Parameters.Wait) * time.Second).UTC().Add(time.Millisecond - 1).Truncate(time.Millisecond)
+		default:
+			state = "review"
+		}
+	}
+	s.finish(ctx, v, state, set)
+}
+func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
+	set["state"] = state
+	change := M{"$set": set}
+	if state == "done" {
+		set["expires"] = time.Now().Add(7 * 24 * time.Hour)
+		change["$unset"] = M{"raw": ""}
+	}
+	_, _ = s.inbox().UpdateOne(context.WithoutCancel(ctx), M{"_id": v.Key, "state": "sending"}, change)
+}
+
+// An ambiguous in-flight send
+// remains fenced until reconciled. A later update cannot overtake it.
+func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
+	var v Entry
+	q := M{"bot": s.Bot, "state": "ready"}
+	cur, e := s.inbox().Find(ctx, q, options.Find().SetSort(bson.D{{Key: "due", Value: 1}, {Key: "seq", Value: 1}}).SetBatchSize(16))
+	if e != nil {
+		return v, 0, e
+	}
+	defer cur.Close(ctx)
+	for cur.Next(ctx) {
+		if e = cur.Decode(&v); e != nil {
+			return Entry{}, 0, e
+		}
+		if d := time.Until(v.Due); d > 0 {
+			return Entry{}, d, nil
+		}
+		e = s.inbox().FindOne(ctx, M{"bot": s.Bot, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$ne": "done"}}).Err()
+		if e == nil {
+			continue
+		}
+		if !errors.Is(e, mongo.ErrNoDocuments) {
+			return Entry{}, 0, e
+		}
+		res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "ready", "due": v.Due}, M{"$set": M{"state": "sending", "started": time.Now()}, "$inc": M{"attempt": 1}})
+		if e != nil {
+			return Entry{}, 0, e
+		}
+		if res.ModifiedCount == 1 {
+			return v, 0, nil
+		}
+	}
+	return Entry{}, 0, cur.Err()
+}
+func (s *Server) Run(ctx context.Context) {
+	s.RecoverAuto(ctx)
+	done := make(chan struct{}, 4)
+	active := 0
+	defer func() {
+		for active > 0 {
+			<-done
+			active--
+		}
+	}()
+	for ctx.Err() == nil {
+		var alarm <-chan time.Time
+		if active < 4 {
+			v, d, e := s.next(ctx)
+			if e != nil {
+				d = time.Second
+			} else if v.Key != "" {
+				active++
+				go func() { defer func() { done <- struct{}{} }(); s.process(ctx, v) }()
+				continue
+			}
+			if d > 0 {
+				alarm = time.After(d)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			active--
+		case <-s.Wake:
+		case <-alarm:
+		}
+	}
+}

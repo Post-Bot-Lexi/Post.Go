@@ -1,0 +1,155 @@
+// Package auto validates complete source ranges before any delivery.
+package auto
+
+import (
+	"fmt"
+	"golang.org/x/text/unicode/norm"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+type Source struct {
+	Chat, ID int64
+	Caption  string
+}
+type Slot struct {
+	Episode int
+	Quality string
+}
+type Item struct {
+	Source
+	Slot
+	Season int
+}
+
+func (s Slot) Heading() string { return fmt.Sprintf("Episode %02d", s.Episode) }
+
+var episode = regexp.MustCompile(`\b(?:(?:episode|ep)\s*(?:number|no\.?)?[:#._ '’‘\s-]*|s\d{1,3}\s*e\s*)0*(\d{1,4})\b`)
+var season = regexp.MustCompile(`\b(?:season\s*(?:number|no\.?)?[:#=\s-]*|(?:episode|ep)[:#._ '’‘\s-]*\d+\s+s)(\d{1,3})\b`)
+var shorthand = regexp.MustCompile(`\bs(\d{1,3})\s*e\s*\d`)
+var resolution = regexp.MustCompile(`\b(?:\d{3,4}\s*[pрρϱᑭ🅿🅟]|4k)\b`)
+var field = regexp.MustCompile(`(?m)^[^\w\n]*quality[ \t]*[:=-][ \t]*(.*)$`)
+var alias = regexp.MustCompile(`\b(?:sd|hd|fhd|uhd|standard\s*definition|high\s*definition|full\s*hd|ultra\s*hd)\b`)
+var caps = []rune("ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡˣʏᴢ")
+
+func fold(r rune) rune {
+	if strings.ContainsRune("рРρΡϱᑭ🅿🅟", r) {
+		return 'p'
+	}
+	if r < 128 {
+		return unicode.ToLower(r)
+	}
+	if unicode.In(r, unicode.Cf, unicode.Mn, unicode.Me) {
+		return -1
+	}
+	if unicode.IsDigit(r) {
+		n := 0
+		for unicode.IsDigit(r - 1) {
+			n++
+			r--
+		}
+		return '0' + rune(n%10)
+	}
+	for i, c := range caps {
+		if c == r {
+			return 'a' + rune(i)
+		}
+	}
+	return unicode.ToLower(r)
+}
+func number(re *regexp.Regexp, s string) int {
+	n := 0
+	for _, m := range re.FindAllStringSubmatch(s, -1) {
+		v, _ := strconv.Atoi(m[1])
+		if n != 0 && n != v {
+			return -1
+		}
+		n = v
+	}
+	return n
+}
+func Parse(s string) (Slot, int) {
+	s = strings.Map(fold, norm.NFKC.String(s))
+	slot := Slot{Episode: number(episode, s)}
+	seasonID := number(season, s)
+	if seasonID == 0 {
+		seasonID = number(shorthand, s)
+	}
+	fields := field.FindAllStringSubmatch(s, -1)
+	if len(fields) > 1 {
+		return slot, seasonID
+	}
+	if len(fields) == 1 {
+		s = fields[0][1]
+	}
+	matches := resolution.FindAllString(s, -1)
+	if len(fields) > 0 {
+		matches = append(matches, alias.FindAllString(s, -1)...)
+	}
+	for _, m := range matches {
+		q := strings.Join(strings.Fields(m), "")
+		switch q {
+		case "sd", "standarddefinition":
+			q = "480"
+		case "hd", "highdefinition":
+			q = "720"
+		case "fullhd", "fhd":
+			q = "1080"
+		case "4k", "uhd", "ultrahd":
+			q = "2160"
+		default:
+			q = strings.TrimRightFunc(q, func(r rune) bool { return !unicode.IsDigit(r) })
+		}
+		if slot.Quality != "" && q != slot.Quality {
+			slot.Quality = ""
+			break
+		}
+		slot.Quality = q
+	}
+	return slot, seasonID
+}
+func Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
+	if first < 1 || count < 1 || len(qualities) == 0 || len(src)%len(qualities) != 0 || len(src)/len(qualities) != count {
+		return nil, fmt.Errorf("incomplete range of %d posts", len(src))
+	}
+	allowed := map[string]bool{}
+	for _, q := range qualities {
+		if allowed[q] || !(q == "480" || q == "720" || q == "1080" || q == "2160") {
+			return nil, fmt.Errorf("invalid quality %q", q)
+		}
+		allowed[q] = true
+	}
+	blank := true
+	for _, p := range src {
+		if strings.TrimSpace(p.Caption) != "" {
+			blank = false
+			break
+		}
+	}
+	seen := map[Slot]Item{}
+	for i, p := range src {
+		if p.Chat != src[0].Chat || p.ID <= 0 || p.ID != src[0].ID+int64(i) {
+			return nil, fmt.Errorf("source gap at %d", src[0].ID+int64(i))
+		}
+		slot, seasonID := Parse(p.Caption)
+		if blank {
+			slot = Slot{first + i/len(qualities), qualities[i%len(qualities)]}
+		}
+		if !allowed[slot.Quality] || slot.Episode < first || slot.Episode-first >= count || seasonID < 0 {
+			return nil, fmt.Errorf("invalid label on post %d", p.ID)
+		}
+		if prev, ok := seen[slot]; ok {
+			return nil, fmt.Errorf("duplicate %v on posts %d and %d", slot, prev.ID, p.ID)
+		}
+		seen[slot] = Item{p, slot, seasonID}
+	}
+	out := make([]Item, 0, len(src))
+	for i := 0; i < count; i++ {
+		for _, q := range qualities {
+			out = append(out, seen[Slot{first + i, q}])
+		}
+	}
+	return out, nil
+}
