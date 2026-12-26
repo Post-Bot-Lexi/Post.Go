@@ -27,6 +27,7 @@ type ongConfig struct {
 	Template     ongoing.Template
 }
 type conversation struct {
+	Grant      ownerGrant
 	Recipients []int64
 	Plan       sequence
 	Batch      editBatch
@@ -117,6 +118,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
+	if f.Step == "protected" {
+		return s.ownerPanel(ctx, v, mid, "", m, f)
+	}
 	if strings.HasPrefix(f.Step, "promo_") {
 		return s.promo(ctx, v, mid, m, f)
 	}

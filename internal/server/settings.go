@@ -115,6 +115,10 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 	return e
 }
 func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action string) (string, M, bool, error) {
+	// Slash commands retire the previous keyboard only after the new response succeeds.
+	if m != nil && action != "" && action != "done" {
+		return "", nil, false, nil
+	}
 	var d struct{ Picker Picker }
 	col := s.DB.Collection("go_pickers_v1")
 	key := s.pickerKey(uid)

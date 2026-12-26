@@ -120,7 +120,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 				c.Phase = "probe"
 				break
 			}
-			items, err := auto.Scan(c.Sources, 1, len(c.Sources)/3, []string{"480", "720", "1080"})
+			keys := q.Config.keys()
+			if len(keys) == 0 {
+				x.hold("Missing quality configuration.")
+				return
+			}
+			items, err := auto.Scan(c.Sources, 1, len(c.Sources)/len(keys), keys)
 			if err != nil {
 				x.hold("Check the episode order and missing or duplicated qualities.")
 				return
@@ -192,8 +197,15 @@ func (x *execution) deliver() bool {
 	dest := targets[c.Target]
 	id := j.First + int64(c.Index)
 	src := decodePost(c.Probe)
+	ordinal := 0
 	if j.First == 0 {
-		src = decodePost(j.Posts[c.Index])
+		pos := c.Index
+		if q.Kind == "anime" && pos >= j.Intro && len(j.Posts) > j.Intro {
+			count := len(j.Posts) - j.Intro
+			ordinal = (pos - j.Intro) / count
+			pos = j.Intro + (pos-j.Intro)%count
+		}
+		src = decodePost(j.Posts[pos])
 		id = src.ID
 		j.Chat = x.v.User
 	}
@@ -222,16 +234,56 @@ func (x *execution) deliver() bool {
 				p["cover"] = cover.Photo[len(cover.Photo)-1].ID
 			}
 		}
+		if q.Kind == "auto" {
+			n := len(q.Config.Format.Qualities)
+			if err := q.Config.applyFormat(p, cover, "video", c.Index/n, c.Index%n); err != nil {
+				x.hold("Check the season details and video caption template.")
+				return false
+			}
+		}
 		if q.Kind == "change" {
 			caption, entities := cover.Caption, cover.Entities
 			if caption == "" {
 				caption, entities = cover.Text, cover.TextEntities
 			}
 			if caption != "" && !strings.EqualFold(caption, "none") {
-				p["caption"] = caption
+				span := j.ToQuality - j.FromQuality + 1
+				value, formatted, e := expandPost(caption, entities, c.Index/span, j.FromQuality+c.Index%span)
+				if e != nil {
+					x.hold("The caption formatting could not be preserved.")
+					return false
+				}
+				p["caption"] = value
 				delete(p, "caption_entities")
-				if len(entities) > 0 {
-					p["caption_entities"] = entities
+				if len(formatted) > 0 {
+					p["caption_entities"] = formatted
+				}
+			}
+		}
+	}
+	if q.Kind == "anime" && c.Index >= j.Intro {
+		text, raw := src.Text, src.TextEntities
+		if text == "" {
+			text, raw = src.Caption, src.Entities
+		}
+		if formatToken.MatchString(text) {
+			value, ents, e := expandPost(text, raw, ordinal, 0)
+			if e != nil {
+				x.hold("The post formatting could not be preserved.")
+				return false
+			}
+			if value != text {
+				if src.Text != "" {
+					method = "sendMessage"
+					p = M{"chat_id": dest, "text": value}
+					if len(ents) > 0 {
+						p["entities"] = ents
+					}
+				} else {
+					p["caption"] = value
+					if len(ents) > 0 {
+						p["caption_entities"] = ents
+					}
 				}
 			}
 		}
@@ -276,7 +328,7 @@ func (x *execution) deliver() bool {
 	}
 	c.Sent++
 	if q.Kind == "auto" && c.Target == 0 {
-		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: src.Caption})
+		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: fmt.Sprint(p["caption"]), Helper: q.Config.Format.Qualities[c.Index%len(q.Config.Format.Qualities)].Helper})
 	}
 	if c.Index == 0 && (q.Kind == "anime" || q.Kind == "change" || q.Kind == "auto") {
 		c.Pin = sent.ID
@@ -288,6 +340,9 @@ func (x *execution) deliver() bool {
 		c.Index++
 		c.Probe = nil
 		n := len(j.Posts)
+		if q.Kind == "anime" && j.Repeat > 1 {
+			n += (j.Repeat - 1) * (len(j.Posts) - j.Intro)
+		}
 		if j.First > 0 {
 			n = int(j.Last - j.First + 1)
 		}
@@ -307,6 +362,15 @@ func (x *execution) deliver() bool {
 	return true
 }
 func (x *execution) links() error {
+	parent := x.ctx
+	ctx, cancel := context.WithCancel(parent)
+	stop := &taskStop{x.v.Seq, cancel}
+	x.s.interrupts.Store(x.v.User, stop)
+	defer x.s.interrupts.CompareAndDelete(x.v.User, stop)
+	defer cancel()
+	x.ctx = ctx
+	defer func() { x.ctx = parent }()
+
 	cfg := x.q.Config
 	input := helpers.Config{Source: cfg.Processing[0], Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
 	save := func(p helpers.Progress) error {
@@ -333,7 +397,10 @@ func (x *execution) links() error {
 }
 func (x *execution) publish() bool {
 	c := &x.c
-	if len(c.Links) != len(c.Order) || len(c.Links)%3 != 0 {
+	cfg := x.q.Config
+	f := cfg.Format
+	n := len(f.Qualities)
+	if n == 0 || len(c.Links) != len(c.Order) || len(c.Links)%n != 0 {
 		x.hold("Link count mismatch.")
 		return false
 	}
@@ -341,11 +408,18 @@ func (x *execution) publish() bool {
 	dest := x.q.Config.Final[c.Target]
 	p := M{"chat_id": dest, "photo": cover.Photo[len(cover.Photo)-1].ID}
 	method := "sendPhoto"
+	if c.Part == 0 && f.ShowSeason != nil && !*f.ShowSeason {
+		c.Part = 1
+	}
+	if c.Part == 2 && f.ShowEpisode != nil && !*f.ShowEpisode {
+		c.Part = 3
+	}
+	var e error
 	switch c.Part {
 	case 0:
-		_, season := auto.Parse(cover.Caption)
 		method = "sendMessage"
-		p = M{"chat_id": dest, "text": fmt.Sprintf("Season %02d", season)}
+		p = M{"chat_id": dest}
+		e = cfg.applyFormat(p, cover, "heading", 0, 0)
 	case 1:
 		p["caption"] = cover.Caption
 		if len(cover.Entities) > 0 {
@@ -354,21 +428,28 @@ func (x *execution) publish() bool {
 		markup(p, cover)
 	case 2:
 		method = "sendMessage"
-		p = M{"chat_id": dest, "text": fmt.Sprintf("Episode %02d", c.Index+1)}
+		p = M{"chat_id": dest}
+		e = cfg.applyFormat(p, cover, "episode", c.Index, 0)
 	case 3:
 		var row []M
-		for i, label := range []string{"SD", "HD", "FHD"} {
-			row = append(row, M{"text": label, "url": c.Links[c.Index*3+i].URL})
+		for i, quality := range f.Qualities {
+			label := quality.Button
+			row = append(row, M{"text": label, "url": c.Links[c.Index*n+i].URL})
 		}
-		p["caption"] = fmt.Sprintf("Episode %02d", c.Index+1)
+		e = cfg.applyFormat(p, cover, "poster", c.Index, 0)
+		p["show_caption_above_media"] = f.Above
 		p["reply_markup"] = M{"inline_keyboard": [][]M{row}}
+	}
+	if e != nil {
+		x.hold("Check the saved caption template.")
+		return false
 	}
 	sent, ok := x.call(method, p)
 	if !ok {
 		return false
 	}
 	c.Sent++
-	if c.Part == 0 {
+	if c.Part == 0 || c.Part == 1 && f.ShowSeason != nil && !*f.ShowSeason {
 		c.Pin = sent.ID
 		c.PinChat = dest
 		c.After = "publish"
@@ -378,7 +459,7 @@ func (x *execution) publish() bool {
 	if c.Part == 4 {
 		c.Index++
 		c.Part = 2
-		if c.Index*3 == len(c.Links) {
+		if c.Index*n == len(c.Links) {
 			c.Index = 0
 			c.Part = 0
 			c.Target++

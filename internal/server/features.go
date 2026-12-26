@@ -26,13 +26,16 @@ type Features struct {
 	secret string
 }
 
-func (s *Server) AttachFeatures(socket, secret string) error {
+func (s *Server) inboxCipher() (cipher.AEAD, error) {
 	key := sha256.Sum256([]byte("postbot/inbox/v1/" + s.Token))
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return err
+		return nil, err
 	}
-	seal, err := cipher.NewGCMWithRandomNonce(block)
+	return cipher.NewGCMWithRandomNonce(block)
+}
+func (s *Server) AttachFeatures(socket, secret string) error {
+	seal, err := s.inboxCipher()
 	if err != nil {
 		return err
 	}

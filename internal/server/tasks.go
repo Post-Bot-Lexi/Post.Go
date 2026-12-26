@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,16 +21,19 @@ import (
 // Keep the UI in the same document as the current task list, so replacing a
 // panel and retiring its callbacks is one database operation.
 type taskSettings struct {
-	Processing []int64 `json:"change_chats"`
-	Final      []int64 `json:"anime_chats"`
-	Helpers    []string
-	Links      int64 `json:"links_chat"`
+	Audio, Branding string
+	Format          episodeFormat
+	Processing      []int64 `json:"change_chats"`
+	Final           []int64 `json:"anime_chats"`
+	Helpers         []string
+	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
-	Mid, Chat, First, Last    int64
-	Cover                     []byte
-	Posts                     [][]byte
-	FirstButtons, LastButtons []byte
+	Intro, Repeat, FromQuality, ToQuality int
+	Mid, Chat, First, Last                int64
+	Cover                                 []byte
+	Posts                                 [][]byte
+	FirstButtons, LastButtons             []byte
 }
 type workQueue struct {
 	Kind, Step       string
@@ -39,6 +43,7 @@ type workQueue struct {
 	Active, Revision int64
 }
 type taskUI struct {
+	Flow         conversation
 	Mid, Preview int64
 	Queue        *workQueue
 }
@@ -135,10 +140,23 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "replacement":
 		body = "Send the replacement text, caption or media for the selected post."
 		back()
+	case "repeat":
+		body = "Send the number of times to publish the episode templates. Introductory posts are sent once."
+		back()
+	case "qualities":
+		body = "Send the first and last quality for each episode, for example 480 1080. Available resolutions are 480, 720, 1080 and 2160."
+		back()
 	case "ready":
 		body = fmt.Sprintf("✨ Task %d saved. Start delivery or add another task to this queue.", len(q.Jobs))
 		if j.First > 0 {
 			body += fmt.Sprintf("\nSource range · %d–%d", j.First, j.Last)
+		}
+		if q.Kind == "anime" && len(j.Posts) > j.Intro {
+			body += fmt.Sprintf("\nTemplate repetitions · %d", max(1, j.Repeat))
+			add("ʀᴇᴘᴇᴛɪᴛɪᴏɴꜱ", "repeat")
+		}
+		if q.Kind == "change" {
+			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "qualities")
 		}
 		add("ꜱᴛᴀʀᴛ", "start")
 		add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
@@ -214,6 +232,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 		q.newJob()
 		if cmd == "auto" {
+			if s.autoDefaults(ctx, &q.Config) != nil {
+				finish("review")
+				return true
+			}
 			busy, e := s.hasCheckpoint(ctx, uid)
 			if e != nil || busy {
 				s.nested(ctx, "sendMessage", autoPrompt(uid, "Check the previous Auto delivery before starting a new queue."))
@@ -251,6 +273,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			}
 		case action == "back":
 			switch q.Step {
+			case "qualities", "repeat":
+				q.Step = "ready"
 			case "ready":
 				switch q.Kind {
 				case "anime":
@@ -280,7 +304,12 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				finish("done")
 				return true
 			}
+		case action == "repeat" && q.Kind == "anime" && q.Step == "ready" && len(j.Posts) > j.Intro:
+			q.Step = "repeat"
+		case action == "qualities" && q.Kind == "change" && q.Step == "ready":
+			q.Step = "qualities"
 		case action == "posts" && q.Step == "starters":
+			j.Intro = len(j.Posts)
 			q.Step = "posts"
 		case action == "add" && q.Step == "ready":
 			q.newJob()
@@ -317,7 +346,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					var ref any = reference(m.Text)
 					var request int64
 					if m.Shared != nil {
-						ref = m.Shared.Chat
+						ref = nil
+						if m.Shared.Request != 0 {
+							ref = m.Shared.Chat
+						}
 						request = m.Shared.Request
 					} else if m.OriginID < 0 {
 						ref = m.OriginID
@@ -327,6 +359,24 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					} else {
 						note = "✨ Destination added."
 					}
+				}
+			case "repeat":
+				n, e := strconv.Atoi(strings.TrimSpace(m.Text))
+				if e != nil || n < 1 || n > 10000 {
+					note = "Enter a number between 1 and 10,000."
+				} else {
+					j.Repeat = n
+					q.Step = "ready"
+				}
+			case "qualities":
+				names := []string{"480", "720", "1080", "2160"}
+				parts := strings.Fields(m.Text)
+				if len(parts) != 2 || slices.Index(names, parts[0]) < 0 || slices.Index(names, parts[1]) < slices.Index(names, parts[0]) {
+					note = "Choose a valid range in ascending order."
+				} else {
+					j.FromQuality = slices.Index(names, parts[0])
+					j.ToQuality = slices.Index(names, parts[1])
+					q.Step = "ready"
 				}
 			case "cover":
 				j.Cover = taskBody(m)
@@ -397,6 +447,16 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		finish("review")
 		return true
 	}
+	if newCommand {
+		if _, _, _, err := s.routePicker(ctx, uid, nil, "reset"); err != nil {
+			finish("review")
+			return true
+		}
+		if ui.Flow.Grant.Selector.Opening != 0 && !s.dismiss(ctx, ui.Flow.Grant.Selector) {
+			finish("review")
+			return true
+		}
+	}
 	if newCommand && ui.Queue != nil && ui.Queue.Setup.Opening > 0 && !s.dismiss(ctx, ui.Queue.Setup) {
 		finish("review")
 		return true
@@ -434,4 +494,23 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 }
 func (s *Server) yieldTask(ctx context.Context, v Entry, c *deliveryCursor, due time.Time) {
 	s.finish(ctx, v, "ready", M{"progress": c, "due": due})
+}
+
+type taskStop struct {
+	seq    int64
+	cancel context.CancelFunc
+}
+
+func (s *Server) nativeRaw(v *Entry) error {
+	if len(v.Raw) == 0 || v.Raw[0] != 0 {
+		return nil
+	}
+	if s.nativeSeal == nil {
+		return errors.New("missing inbox key")
+	}
+	raw, err := s.nativeSeal.Open(nil, nil, v.Raw[1:], []byte(v.Key))
+	if err == nil {
+		v.Raw = raw
+	}
+	return err
 }

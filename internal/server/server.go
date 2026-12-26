@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
@@ -25,6 +26,8 @@ import (
 )
 
 type Config struct {
+	actionPassword                           string
+	trustedPass                              bool
 	Defaults                                 M
 	Account                                  session.Credentials
 	PostDefault                              string
@@ -51,6 +54,8 @@ func Configure(env []string) (Config, error) {
 		}
 	}
 	c.Defaults = envSettings(values)
+	c.actionPassword = values["OWNER_ACTION_PASSWORD"]
+	c.trustedPass = legacyPassword(values["PASS"])
 	c.Account = session.New(values["API_ID"], values["API_HASH"], values["MT_SESSION"])
 	c.PostDefault = values["POST_DESTINATION_ID"]
 	c.Token = values["BOT_TOKEN"]
@@ -93,6 +98,8 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	nativeSeal    cipher.AEAD
+	interrupts    sync.Map
 	NativeQueues  bool
 	collectLinks  func(context.Context, helpers.Config, *deliveryCursor, helpers.Save) error
 	Features      *Features
@@ -169,6 +176,13 @@ func (s *Server) inbox() *mongo.Collection {
 	return s.DB.Collection("go_inbox_v1")
 }
 func (s *Server) Init(ctx context.Context) error {
+	if s.NativeQueues && s.Features == nil && s.nativeSeal == nil {
+		seal, err := s.inboxCipher()
+		if err != nil {
+			return err
+		}
+		s.nativeSeal = seal
+	}
 	if s.Boot == "" {
 		s.Boot = rand.Text()
 	}
@@ -313,7 +327,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			switch fields[0] {
 			case "/fake_buttons_settings":
 				u.Message.Text = "/fake_settings"
-			case "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
+			case "/export", "/access_settings", "/nonuser_message_settings", "/replace_links", "/add_admin", "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
 				u.Message.Text = fields[0]
 			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
@@ -337,6 +351,9 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := Entry{fmt.Sprintf("%d:%d", s.Bot, *u.ID), s.Bot, uid, *u.ID, b, "ready", time.Unix(0, 0), 0}
+	if s.nativeSeal != nil {
+		v.Raw = s.nativeSeal.Seal([]byte{0}, nil, v.Raw, []byte(v.Key))
+	}
 	s.enqueue(w, r, v)
 }
 func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, v Entry) {
@@ -350,6 +367,13 @@ func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, v Entry) {
 	if e != nil && !mongo.IsDuplicateKeyError(e) {
 		w.WriteHeader(503)
 		return
+	}
+	if e == nil && s.NativeQueues && s.Features == nil {
+		if stop, ok := s.interrupts.Load(v.User); ok && v.Seq > stop.(*taskStop).seq {
+			if s.nativeRaw(&v) == nil && s.cancellation(v) {
+				stop.(*taskStop).cancel()
+			}
+		}
 	}
 	s.signal()
 	io.WriteString(w, "OK")

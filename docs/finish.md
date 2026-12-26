@@ -1,5 +1,7 @@
 # Migration handoff and acceptance tests
 
+This document is the original migration plan. See [native coverage](native.md) for implementation progress and unresolved release checks.
+
 ## Implementation prompt
 
 Work directly on Post-Bot-Lexi/PostBot.go's default branch PostBot.Go. Read Post-Bot-Lexi/PostBot.py as a reference only. Compare both current revisions before changing anything. Preserve concurrent changes. Do not switch production, register the real webhook, read production secrets, write live MongoDB or send live Telegram messages. The owner handles live tests.

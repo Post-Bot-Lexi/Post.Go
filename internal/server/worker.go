@@ -61,7 +61,7 @@ func panel(uid int64, title, body string, rows ...[]M) M {
 }
 func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
 	if !s.Owners[v.User] {
-		return "sendMessage", denial(v.User), nil
+		return "sendMessage", s.visitor(ctx, v.User), nil
 	}
 	action := ""
 	mid := int64(0)
@@ -94,6 +94,19 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	}
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
 		return method, p, e
+	}
+	if ownerAction(action) {
+		return s.ownerPanel(ctx, v, mid, action, nil, conversation{})
+	}
+	if mid > 0 && strings.HasPrefix(action, "owner:") {
+		var ui uiState
+		if err := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&ui); err != nil {
+			return "", nil, err
+		}
+		if ui.Mid != mid || ui.Flow.Step != "protected" {
+			return "", nil, nil
+		}
+		return s.ownerPanel(ctx, v, mid, action, nil, ui.Flow)
 	}
 	if action == "allpromo" {
 		return s.promo(ctx, v, mid, u.Message, conversation{})
@@ -250,10 +263,17 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_keep")
 		hold, _ := p["_hold"].(bool)
 		delete(p, "_hold")
+		adminPicker, _ := p["_adminPicker"].(bool)
+		delete(p, "_adminPicker")
 		detailsPicker, _ := p["_details"].(bool)
 		delete(p, "_details")
 		actions := panelActions(p, v.Seq)
-		out := s.api(ctx, method, p)
+		var out reply
+		if flow.Step == "protected" || u.Callback != nil && strings.Contains(u.Callback.Data, ":owner:") {
+			out = s.nested(ctx, method, p)
+		} else {
+			out = s.api(ctx, method, p)
+		}
 		var m Message
 		switch {
 		case out.OK && json.Unmarshal(out.Result, &m) == nil && m.ID > 0:
@@ -267,6 +287,15 @@ func (s *Server) process(ctx context.Context, v Entry) {
 				}
 			}
 			if s.Owners[v.User] {
+				if adminPicker {
+					out := s.nested(ctx, "sendMessage", flow.Grant.Selector.keyboard())
+					var opener Message
+					if !out.OK || json.Unmarshal(out.Result, &opener) != nil || opener.ID <= 0 {
+						state = "review"
+					} else {
+						flow.Grant.Selector.Opening = opener.ID
+					}
+				}
 				key := M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}
 				var old taskUI
 				var input int64
@@ -284,6 +313,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						e = nil
 					}
 					if e == nil {
+						if u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
+							if _, _, _, err := s.routePicker(ctx, v.User, nil, "reset"); err != nil {
+								state = "review"
+							}
+							if old.Flow.Grant.Selector.Opening != 0 && !s.dismiss(ctx, old.Flow.Grant.Selector) {
+								state = "review"
+							}
+						}
 						if old.Queue != nil && old.Queue.Setup.Opening > 0 && !s.dismiss(ctx, old.Queue.Setup) {
 							state = "review"
 						}
@@ -359,6 +396,12 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		}
 		if d := time.Until(v.Due); d > 0 {
 			return Entry{}, d, nil
+		}
+		if s.Features == nil && s.nativeRaw(&v) != nil {
+			if _, err := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "ready"}, M{"$set": M{"state": "review"}}); err != nil {
+				return Entry{}, 0, err
+			}
+			continue
 		}
 		cancel := s.cancellation(v)
 		prior := M{"bot": s.Bot, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held"}}}

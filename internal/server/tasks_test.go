@@ -23,6 +23,9 @@ type nativeTest struct {
 func newNative(t *testing.T) *nativeTest {
 	h := &nativeTest{harness: fixture(t)}
 	h.NativeQueues = true
+	if err := h.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	_, err := h.DB.Collection("settings").InsertOne(t.Context(), M{"_id": "installation", "change_chats": []int64{-100123}, "anime_chats": []int64{-100111}, "links_chat": -100333, "helpers": []string{"FileBot"}})
 	if err != nil {
 		t.Fatal(err)

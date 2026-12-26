@@ -34,7 +34,7 @@ func main() {
 		log.Print("Webhook registration verified")
 		return
 	}
-	db, e := mongo.Connect(options.Client().ApplyURI(c.URI).SetWriteConcern(writeconcern.Majority()).SetTimeout(10 * time.Second))
+	db, e := mongo.Connect(options.Client().ApplyURI(c.URI).SetBSONOptions(&options.BSONOptions{DefaultDocumentM: true}).SetWriteConcern(writeconcern.Majority()).SetTimeout(10 * time.Second))
 	if e != nil {
 		log.Fatal("database configuration failed")
 	}

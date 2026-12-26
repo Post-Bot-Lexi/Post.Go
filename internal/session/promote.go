@@ -1,0 +1,106 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+)
+
+func (p *Peers) ResolveAccount(ctx context.Context, name string) (*tg.InputPeerUser, error) {
+	r, e := p.API.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: strings.TrimPrefix(name, "@")})
+	if e != nil {
+		return nil, e
+	}
+	if peer, ok := r.Peer.(*tg.PeerUser); ok {
+		for _, obj := range r.Users {
+			if user, ok := obj.(*tg.User); ok && !user.Deleted && !user.Self && peer.UserID == user.ID && user.AccessHash != 0 {
+				return &tg.InputPeerUser{UserID: user.ID, AccessHash: user.AccessHash}, nil
+			}
+		}
+	}
+	return nil, errors.New("account unavailable")
+}
+func rightsFor(channel bool) tg.ChatAdminRights {
+	return tg.ChatAdminRights{ChangeInfo: true, PostMessages: channel, EditMessages: channel, DeleteMessages: true, BanUsers: true, InviteUsers: true, PinMessages: !channel, AddAdmins: true, ManageCall: true, Other: true, ManageTopics: !channel, PostStories: channel, EditStories: channel, DeleteStories: channel, ManageDirectMessages: channel, ManageWelcomeMessages: true, ManageRanks: !channel}
+}
+func covers(a, b tg.ChatAdminRights) bool {
+	return (!b.ChangeInfo || a.ChangeInfo) && (!b.PostMessages || a.PostMessages) && (!b.EditMessages || a.EditMessages) && (!b.DeleteMessages || a.DeleteMessages) && (!b.BanUsers || a.BanUsers) && (!b.InviteUsers || a.InviteUsers) && (!b.PinMessages || a.PinMessages) && (!b.AddAdmins || a.AddAdmins) && (!b.Anonymous || a.Anonymous) && (!b.ManageCall || a.ManageCall) && (!b.Other || a.Other) && (!b.ManageTopics || a.ManageTopics) && (!b.PostStories || a.PostStories) && (!b.EditStories || a.EditStories) && (!b.DeleteStories || a.DeleteStories) && (!b.ManageDirectMessages || a.ManageDirectMessages) && (!b.ManageWelcomeMessages || a.ManageWelcomeMessages) && (!b.ManageRanks || a.ManageRanks) && (!b.ManageLinkedPeers || a.ManageLinkedPeers)
+}
+
+// Resolve again before writing so a recycled username cannot change the
+// account confirmed by the owner. Never fall back to the bot identity.
+func (p *Peers) Promote(ctx context.Context, chat int64, channel bool, name string, expected int64) error {
+	ref, e := p.Channel(ctx, chat)
+	if e != nil {
+		return e
+	}
+	peer, ok := ref.(*tg.InputPeerChannel)
+	if !ok {
+		return errors.New("channel or supergroup required")
+	}
+	dest := &tg.InputChannel{ChannelID: peer.ChannelID, AccessHash: peer.AccessHash}
+	get := func(who tg.InputPeerClass) (tg.ChannelParticipantClass, error) {
+		result, e := p.API.ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{Channel: dest, Participant: who})
+		if e != nil {
+			return nil, e
+		}
+		return result.Participant, nil
+	}
+	actor, e := get(&tg.InputPeerSelf{})
+	if e != nil {
+		return e
+	}
+	required := rightsFor(channel)
+	switch current := actor.(type) {
+	case *tg.ChannelParticipantCreator:
+	case *tg.ChannelParticipantAdmin:
+		if !current.AdminRights.ManageRanks {
+			required.ManageRanks = false
+		}
+		if !covers(current.AdminRights, required) {
+			return errors.New("insufficient delegation rights")
+		}
+	default:
+		return errors.New("administrator required")
+	}
+	user, e := p.ResolveAccount(ctx, name)
+	if e != nil || user.UserID != expected {
+		return errors.New("account changed")
+	}
+	existing, e := get(user)
+	if e != nil && !tgerr.Is(e, "USER_NOT_PARTICIPANT") {
+		return e
+	}
+	rank := ""
+	switch value := existing.(type) {
+	case *tg.ChannelParticipantCreator:
+		return errors.New("target is creator")
+	case *tg.ChannelParticipantAdmin:
+		if covers(value.AdminRights, required) {
+			return nil
+		}
+		rank = value.Rank
+		required.Anonymous = value.AdminRights.Anonymous
+		required.ManageLinkedPeers = value.AdminRights.ManageLinkedPeers
+		required.ManageRanks = required.ManageRanks || value.AdminRights.ManageRanks
+		if !covers(required, value.AdminRights) {
+			return errors.New("cannot preserve current privileges")
+		}
+	}
+	_, e = p.API.ChannelsEditAdmin(ctx, &tg.ChannelsEditAdminRequest{Channel: dest, UserID: &tg.InputUser{UserID: user.UserID, AccessHash: user.AccessHash}, AdminRights: required, Rank: rank})
+	if e != nil {
+		return e
+	}
+	after, e := get(user)
+	if e != nil {
+		return e
+	}
+	admin, ok := after.(*tg.ChannelParticipantAdmin)
+	if !ok || !covers(admin.AdminRights, required) || admin.Rank != rank {
+		return errors.New("unconfirmed promotion")
+	}
+	return nil
+}

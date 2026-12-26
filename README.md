@@ -1,23 +1,25 @@
 # PostBot on Render
 
-This is a staged Go migration. Keep production on the existing service until the owner has tested the replacement with isolated credentials.
+The default Dockerfile builds a static Go executable and runs it as an unprivileged user. The image contains the executable, CA certificates and time zone data. The default command uses Telegram webhooks and MongoDB. There is no Python runtime in this image.
 
-## Which build to test
+**Use isolated credentials to test this build. Keep the existing service available for rollback.** Passing the local tests does not establish full Python parity. See [native coverage and release checks](docs/native.md).
 
-* The Dockerfile runs `postbot serve-features`. Go owns the public listener, webhook authentication, update deduplication, MongoDB inbox, ordering, cancellation priority, health and editor routing. One private Python worker runs the reference features and their existing task journals. Both processes run inside one service. No separate Python deployment or polling receiver is needed.
-* Running the Go executable without arguments runs the native preview. It still has incomplete commands. The Docker integration tests do not certify native parity.
-* The image builds against the exact public PostBot.py commit in `runtime/source.json`. The build verifies each required file before packaging and strips receiver startup. No code is fetched at runtime. Updating the reference requires reviewing the manifest, build pin and CI pin together.
+## Deployment
 
-## Test setup
+Create a single Render Docker Web Service. Use the default Dockerfile, leave the start command empty and set the health check path to `/health`. Render supplies `PORT`. No keepalive or polling receiver is required.
 
-Use one Render Docker Web Service with health path `/health`, the default Docker command, and a **separate** test token, owner, database and test account. The worker runs recovery on startup. Never let two instances recover the same tasks. No keepalive or polling fallback is installed.
+* Keep `BOT_TOKEN`, `OWNER_ID` or `OWNER_IDS`, `MONGODB_URI`, `MONGODB_DATABASE` and `WEBHOOK_SECRET_TOKEN`. Keep webhook authentication enabled.
+* Set `WEBHOOK_URL` to the new HTTPS service origin or let Render supply its external hostname. An old origin would redirect registration and editor links to the previous service.
+* Keep `API_ID`, `API_HASH` and `MT_SESSION` for account operations. Check the linked identity under `/mtproto_settings`. Use `OWNER_ACTION_PASSWORD` for protected commands.
+* Installation settings are loaded from MongoDB with environment defaults. Use the same bot identity for existing Telegram file references. Never run two receivers on the same live token or two workers on the same queue.
+* Registration is explicit. Run `postbot register-webhook` with the matching credentials and URL only when ready to switch. The command preserves pending Telegram updates. Never register the production webhook from a test environment.
 
-Keep the Python environment variable names. The essentials are `BOT_TOKEN`, `OWNER_ID` or `OWNER_IDS`, `MONGODB_URI`, `MONGODB_DATABASE` and `WEBHOOK_SECRET_TOKEN`. Keep webhook verification enabled. Preserve `BOT_INSTANCE_ID`, feature settings, passwords and MTProto credentials for the matching installation. Use the new HTTPS service origin as `WEBHOOK_URL` or let Render supply the hostname. A copied old URL would point the editor and registration to the old service. Render supplies `PORT`.
+## Storage and rollback
 
-Registration is explicit. Only after confirming the token and service URL, use `postbot register-webhook` in the matching environment. This changes Telegram routing and keeps pending updates. No production registration was performed as part of this migration.
+Back up the existing installation. Drain legacy tasks first. Pending Python tasks are not converted to native checkpoints. Native entries use `go_inbox_v1`. Each queue retains the setup ID of every task. Unconfirmed operations stay in review. Check Telegram receipts before issuing /cancel to release a blocked queue. Pending updates use the bot token to protect their content. Drain the inbox before token rotation.
 
-## Recovery
+Use the Post menu to import a copy of the latest shared or personal Python draft. The original record remains untouched. Check media and formatting before publishing. To roll back, stop the Go service, reconcile pending sends and restore the original Python service and webhook. Do not drop pending updates or delete the database.
 
-The feature inbox uses a separate collection, `go_feature_inbox_v1`. Completed entries drop the encrypted body and expire after seven days. Pending bodies depend on the same bot token. Drain before rotation. Interrupted dispatches stay in review. Inspect destination receipts and the feature journal before issuing /cancel to release a blocked owner. A completed inbox entry confirms handler handoff, not successful publication. Avoid overlapping deployments. Stop the replacement before restoring Python and registering its original webhook. Reconcile outstanding Go updates before rollback.
+## Compatibility checks
 
-See [migration work and acceptance criteria](docs/finish.md) for remaining native ports. Earlier audit documents describe the standalone preview at their recorded commits.
+`Dockerfile.compat` retains the earlier Go and Python integration for reference testing. It builds against the exact Python commit listed in `runtime/source.json`. The optional `serve-features` command needs this compatibility image. Its tests run separately from Go tests. They do not establish native behavior. Historical reports in docs describe earlier revisions.
