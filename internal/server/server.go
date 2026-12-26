@@ -115,6 +115,7 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	icons         emojiCache
 	prepared      atomic.Pointer[mediaBatch]
 	profileOnce   sync.Once
 	profileMu     sync.RWMutex
@@ -182,11 +183,13 @@ type Callback struct {
 	Message  Message
 }
 type Update struct {
-	Channel  *Message `json:"channel_post,omitempty"`
-	Edited   *Message `json:"edited_channel_post,omitempty"`
-	ID       *int64   `json:"update_id"`
-	Message  *Message
-	Callback *Callback `json:"callback_query"`
+	Widget       *widgetQuery `json:"widget_query,omitempty"`
+	SharedWidget *widgetQuery `json:"shared_widget_query,omitempty"`
+	Channel      *Message     `json:"channel_post,omitempty"`
+	Edited       *Message     `json:"edited_channel_post,omitempty"`
+	ID           *int64       `json:"update_id"`
+	Message      *Message
+	Callback     *Callback `json:"callback_query"`
 }
 type Entry struct {
 	Key            string `bson:"_id"`
@@ -291,6 +294,15 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
+	if query := u.widgetQuery(); query != nil {
+		if u.Widget != nil && u.SharedWidget != nil || u.Channel != nil || u.Edited != nil || u.Message != nil || u.Callback != nil || query.ID == "" || query.From.ID <= 0 {
+			w.WriteHeader(400)
+			return
+		}
+		if !s.Owners[query.From.ID] {
+			return
+		}
+	}
 	if u.Channel != nil || u.Edited != nil {
 		if u.Message != nil || u.Callback != nil || u.Channel != nil && u.Edited != nil {
 			w.WriteHeader(400)
@@ -306,6 +318,8 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	var uid int64
 	switch {
+	case u.widgetQuery() != nil:
+		uid = u.widgetQuery().From.ID
 	case u.Message != nil:
 		uid = u.Message.From.ID
 		if u.Message.Chat.Type != "private" || uid != u.Message.Chat.ID {
@@ -380,7 +394,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	} else {
+	} else if u.Callback != nil {
 		u.Callback.Message.Text = ""
 		u.Callback.Message.Caption = ""
 		u.Callback.Message.Entities = nil

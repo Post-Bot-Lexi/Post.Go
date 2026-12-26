@@ -38,7 +38,7 @@ if os.environ.get("POSTBOT_FIXTURE") == "1":
         if method == "getChatMember":
             result = {"status": "creator", "can_manage_chat": True, "can_post_messages": True}
         if method == "getMe":
-            result = {"id": 12, "username": "ExampleBot", "is_bot": True}
+            result = {"id": 12, "first_name": "Example Bot", "username": "ExampleBot", "is_bot": True}
         return SimpleNamespace(status_code=200, json=lambda: {"ok": True, "result": result})
 
     requests.Session.post = fake

@@ -41,6 +41,10 @@ func TestRegisterWebhook(t *testing.T) {
 					out = fmt.Sprintf(`{"ok":true,"result":{"id":%d,"is_bot":true,"first_name":"Post Bot","username":"PostBot"}}`, id)
 				case "setWebhook":
 					writes++
+					types := fmt.Sprint(data["allowed_updates"])
+					if types != "[message channel_post edited_channel_post callback_query widget_query shared_widget_query]" {
+						t.Fatal(types)
+					}
 					if data["secret_token"] != "test" || data["url"] != s.Hook || data["drop_pending_updates"] != false || data["max_connections"] != float64(5) {
 						t.Fatal("wrong webhook options")
 					}

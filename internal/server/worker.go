@@ -54,9 +54,21 @@ func denial(uid int64) M {
 	off := len(utf16.Encode([]rune(msg))) - 4
 	return M{"chat_id": uid, "text": msg, "entities": []M{{"type": "italic", "offset": 0, "length": off + 4}, {"type": "bold", "offset": off, "length": 4}, {"type": "text_link", "offset": off, "length": 4, "url": "https://t.me/lexxiowner"}}, "link_preview_options": M{"is_disabled": true}}
 }
-func button(text, data string) M { return M{"text": text, "callback_data": data} }
+
+// This builder is for internal controls only. Published keyboards retain
+// their owner-defined text, styles and custom emoji.
+func button(text, data string) M {
+	text = smallLabel(text)
+	if text == "ᴀᴅᴅ" || strings.HasPrefix(text, "ᴀᴅᴅ ") {
+		text = "✚ " + text
+	}
+	if text == "ʙᴀᴄᴋ" {
+		text = "❮❮ " + text
+	}
+	return M{"text": text, "callback_data": data}
+}
 func panel(uid int64, title, body string, rows ...[]M) M {
-	return M{"chat_id": uid, "text": "<b><u>" + strings.ToUpper(title) + "</u></b>\n\n<i>" + body + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
+	return M{"chat_id": uid, "text": "<b><u>" + strings.ToUpper(strings.TrimSpace(title)) + "</u></b>\n\n<i>" + strings.TrimSpace(body) + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
 }
 func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
 	if !s.Owners[v.User] {
@@ -318,6 +330,11 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	}
 	var u Update
 	if json.Unmarshal(v.Raw, &u) != nil {
+		s.finish(ctx, v, "review", M{"reason": "invalid stored update"})
+		return
+	}
+	if query := u.widgetQuery(); query != nil {
+		s.answerWidget(ctx, v, query)
 		return
 	}
 	if s.NativeQueues && s.Owners[v.User] && !s.cancellation(v) {
@@ -434,7 +451,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					if u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root
 					}
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "previewextra": "", "queue": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "previewextra": "", "queue": "", "closing": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 					if errors.Is(e, mongo.ErrNoDocuments) {
 						e = nil
 					}
@@ -448,6 +465,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							if old.Flow.Grant.Selector.Opening != 0 && !s.dismiss(ctx, old.Flow.Grant.Selector) {
 								state = "review"
 							}
+						}
+						if old.Closing.Opening > 0 && !s.dismiss(ctx, old.Closing) {
+							state = "review"
 						}
 						if old.Queue != nil && old.Queue.Setup.Opening > 0 && !s.dismiss(ctx, old.Queue.Setup) {
 							state = "review"
@@ -519,12 +539,14 @@ func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 	var v Entry
 	q := M{"bot": s.Bot, "state": "ready"}
-	cur, e := s.inbox().Find(ctx, q, options.Find().SetProjection(M{"videos": 0, "progress": 0}).SetSort(bson.D{{Key: "due", Value: 1}, {Key: "seq", Value: 1}}).SetBatchSize(16))
+	cur, e := s.inbox().Find(ctx, q, options.Find().SetProjection(M{"_id": 1, "bot": 1, "user": 1, "seq": 1, "raw": 1, "state": 1, "due": 1, "attempt": 1}).SetSort(bson.D{{Key: "due", Value: 1}, {Key: "seq", Value: 1}}).SetBatchSize(16))
 	if e != nil {
 		return v, 0, e
 	}
 	defer cur.Close(ctx)
 	for cur.Next(ctx) {
+		// A missing field in the next BSON row must never inherit a previous owner’s payload.
+		v = Entry{}
 		if e = cur.Decode(&v); e != nil {
 			return Entry{}, 0, e
 		}
@@ -550,7 +572,7 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		if strings.HasPrefix(v.Key, "schedule:") {
 			e = mongo.ErrNoDocuments
 		} else {
-			e = s.inbox().FindOne(ctx, prior).Err()
+			e = s.inbox().FindOne(ctx, prior, options.FindOne().SetProjection(M{"_id": 1})).Err()
 		}
 		if e == nil {
 			continue

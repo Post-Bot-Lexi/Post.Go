@@ -36,6 +36,7 @@ type mediaBatch struct {
 	key        string
 	job, start int
 	items      []Message
+	ids        []int64
 }
 
 func (x *execution) video() (Message, error) {
@@ -43,7 +44,7 @@ func (x *execution) video() (Message, error) {
 	if c.Index < 0 || c.Index >= len(c.Order) {
 		return Message{}, fmt.Errorf("invalid video index")
 	}
-	if b := x.s.prepared.Load(); b != nil && b.key == x.v.Key && b.job == c.Job && c.Index >= b.start && c.Index-b.start < len(b.items) {
+	if b := x.s.prepared.Load(); b != nil && b.key == x.v.Key && b.job == c.Job && c.Index >= b.start && c.Index-b.start < len(b.items) && b.ids[c.Index-b.start] == c.Order[c.Index] {
 		return b.items[c.Index-b.start], nil
 	}
 	workers := x.q.Config.Format.MediaWorkers
@@ -60,7 +61,16 @@ func (x *execution) video() (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	b := &mediaBatch{x.v.Key, c.Job, c.Index, make([]Message, len(ids))}
+	b := &mediaBatch{x.v.Key, c.Job, c.Index, make([]Message, len(ids)), append([]int64(nil), ids...)}
+	if len(ids) == 1 {
+		m := decodePost(data.Videos[strconv.FormatInt(ids[0], 10)])
+		if !x.q.Config.Format.accepts(m) {
+			return Message{}, fmt.Errorf("missing saved video")
+		}
+		b.items[0] = m
+		x.s.prepared.Store(b)
+		return m, nil
+	}
 	var group sync.WaitGroup
 	for i, id := range ids {
 		raw := data.Videos[strconv.FormatInt(id, 10)]

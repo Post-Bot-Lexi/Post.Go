@@ -8,6 +8,27 @@ import (
 	"strings"
 )
 
+// Match complete Telegram media tokens. A reference to "abc2" must not
+// attach an unrelated saved file named "abc".
+func referencesRichMedia(content, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, kind := range []string{"photo", "video", "audio", "document"} {
+		rest := content
+		for {
+			_, tail, ok := strings.Cut(rest, "tg://"+kind+"?id="+id)
+			if !ok {
+				break
+			}
+			if tail == "" || !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", rune(tail[0])) {
+				return true
+			}
+			rest = tail
+		}
+	}
+	return false
+}
 func (s *Server) richPreview(ctx context.Context, uid int64, id string) (string, M, error) {
 	var d Draft
 	if e := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); e != nil {
@@ -36,6 +57,7 @@ func (s *Server) richPreview(ctx context.Context, uid int64, id string) (string,
 		return method, p, e
 	}
 	content := d.Data.Body
+	blocks = s.resolveIcons(ctx, blocks)
 	embed := ""
 	if v := d.Data.Embed; v != "" && webURL(v) {
 		src := html.EscapeString(v)
@@ -105,7 +127,7 @@ func (s *Server) richPreview(ctx context.Context, uid int64, id string) (string,
 		return "sendMessage", M{"chat_id": uid, "text": "<i>Save valid content in the Virtual Editor before previewing.</i>", "parse_mode": "HTML"}, nil
 	}
 	rich := M{"html": content}
-	if d.Data.Format == "markdown" && d.Data.Heading == "" && d.Data.Title == "" && blocks == "" && d.Data.Embed == "" {
+	if d.Data.Format == "markdown" {
 		rich = M{"markdown": content}
 	}
 	if d.Data.RTL {
@@ -113,7 +135,7 @@ func (s *Server) richPreview(ctx context.Context, uid int64, id string) (string,
 	}
 	var media []M
 	for _, m := range d.Data.Media {
-		if m.File != "" && strings.Contains(content, "?id="+m.ID) {
+		if m.File != "" && referencesRichMedia(content, m.ID) {
 			media = append(media, M{"id": m.ID, "media": M{"type": m.Type, "media": m.File}})
 		}
 	}

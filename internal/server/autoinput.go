@@ -367,7 +367,7 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 	out := s.api(ctx, method, response)
 	var sent Message
 	if !out.OK || json.Unmarshal(out.Result, &sent) != nil || sent.ID <= 0 {
-		if w := out.Parameters.Wait; !out.OK && w > 0 && persist {
+		if w := out.Parameters.Wait; !out.OK && w > 0 && (persist || action == "/auto") {
 			return true, "ready", M{"due": retryDeadline(w)}
 		}
 		// A rejected UI prompt leaves the prior draft usable. No delivery was attempted.

@@ -58,6 +58,7 @@ type workQueue struct {
 	Active, Revision int64
 }
 type taskUI struct {
+	Closing      Picker
 	PreviewExtra []int64
 	Flow         conversation
 	Mid, Preview int64
@@ -331,13 +332,16 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	}
 	if cmd == "cancel" && q != nil {
 		// Cancel before acknowledging, even when Telegram rejects the response.
-		_, err = s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$unset": M{"queue": ""}})
+		update := M{"$unset": M{"queue": ""}}
+		// Fence cancellation immediately but retire the keyboard only after
+		// Telegram confirms the fresh response, including across a FloodWait.
+		if q.Setup.Opening > 0 {
+			update["$set"] = M{"closing": q.Setup}
+		}
+		_, err = s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), update)
 		if err != nil {
 			finish("review")
 			return true
-		}
-		if q.Setup.Opening > 0 {
-			s.dismiss(ctx, q.Setup)
 		}
 		return false
 	}
@@ -836,7 +840,18 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 		}
 	}
-	out := s.nested(ctx, method, p)
+	var out reply
+	if newCommand && !home && method == "sendMessage" {
+		// No UI mutation has happened yet. Preserve the old panel and release
+		// the worker while this exact slash command waits for its deadline.
+		out = s.api(ctx, method, p)
+		if !out.OK && out.Parameters.Wait > 0 {
+			s.finish(ctx, v, "ready", M{"due": retryDeadline(out.Parameters.Wait)})
+			return true
+		}
+	} else {
+		out = s.nested(ctx, method, p)
+	}
 	var sent Message
 	if out.OK && json.Unmarshal(out.Result, &sent) == nil && sent.ID > 0 {
 		j.Mid = sent.ID

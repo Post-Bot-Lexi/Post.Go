@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +77,7 @@ func TestReplaceTelegramLinks(t *testing.T) {
 }
 
 func TestNativeCommandEntry(t *testing.T) {
+	tags := regexp.MustCompile("<[^>]+>")
 	h := newNative(t)
 	for _, cmd := range strings.Fields("start post edit anime change auto copy_message copy_messages caption fake_buttons replace_media ongoing allpromo font_changer details settings post_settings auto_settings anime_settings change_settings mtproto_settings file_bots_settings ong_settings access_settings nonuser_message_settings export replace_links add_admin cancel") {
 		h.command("/" + cmd)
@@ -84,6 +87,24 @@ func TestNativeCommandEntry(t *testing.T) {
 				body := fmt.Sprint(call.Body["text"])
 				if strings.Contains(body, "unavailable in the Go preview") || !strings.Contains(body, "<i>") {
 					t.Fatal(cmd, body)
+				}
+				if markup, ok := call.Body["reply_markup"].(map[string]any); ok {
+					if rows, ok := markup["inline_keyboard"].([]any); ok && len(rows) > 0 {
+						head, text, ok := strings.Cut(body, "\n\n")
+						if !ok || !strings.HasPrefix(head, "<b><u>") || !strings.Contains(head, "</u></b>") || !strings.HasPrefix(text, "<i>") || !strings.HasSuffix(text, "</i>") || len([]rune(strings.TrimSpace(html.UnescapeString(tags.ReplaceAllString(text, ""))))) < 48 {
+							t.Errorf("/%s panel formatting or width: %s", cmd, body)
+						}
+						for _, r := range rows {
+							for _, b := range r.([]any) {
+								if strings.HasPrefix(fmt.Sprint(b.(map[string]any)["text"]), "❮❮") {
+									t.Errorf("unexpected root Back on /%s", cmd)
+								}
+							}
+						}
+					}
+					if markup["keyboard"] != nil && (!sent || body != "<i>Select a option below.👇</i>") {
+						t.Fatal("picker must follow the actual message", cmd)
+					}
 				}
 				sent = true
 			}

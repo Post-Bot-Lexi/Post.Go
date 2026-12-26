@@ -37,7 +37,7 @@ func (s *Server) RegisterWebhook(ctx context.Context) error {
 	if !s.ensureBotProfile(ctx) {
 		return errors.New("unexpected or unavailable Telegram identity")
 	}
-	data := M{"url": s.Hook, "max_connections": 5, "allowed_updates": []string{"message", "channel_post", "edited_channel_post", "callback_query"}, "drop_pending_updates": false}
+	data := M{"url": s.Hook, "max_connections": 5, "allowed_updates": []string{"message", "channel_post", "edited_channel_post", "callback_query", "widget_query", "shared_widget_query"}, "drop_pending_updates": false}
 	if s.Secret != "" {
 		data["secret_token"] = s.Secret
 	}

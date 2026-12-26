@@ -34,7 +34,7 @@ func reference(raw string) any {
 		v = "100" + v
 	}
 	id, e := strconv.ParseInt(strings.TrimPrefix(v, "-"), 10, 64)
-	if e != nil || id == 0 || strings.Trim(strings.TrimPrefix(raw, "-"), "0") == "" {
+	if e != nil || id == 0 || strings.Trim(strings.TrimPrefix(strings.TrimSpace(raw), "-"), "0") == "" {
 		return nil
 	}
 	return -id
@@ -125,15 +125,18 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 	return nil
 }
 func (s *Server) dismiss(ctx context.Context, p Picker) bool {
+	if p.Opening <= 0 || p.User <= 0 || !s.Owners[p.User] {
+		return false
+	}
 	remove := func(text string) reply {
 		return s.nested(ctx, "sendMessage", M{"chat_id": p.User, "text": text, "reply_markup": M{"remove_keyboard": true}})
 	}
 	out := remove("\u2063")
-	if !out.OK && (strings.Contains(strings.ToLower(out.Description), "text is empty") || strings.Contains(strings.ToLower(out.Description), "text must be non-empty")) {
+	if !out.OK && (strings.Contains(strings.ToLower(out.Description), "text is empty") || strings.Contains(strings.ToLower(out.Description), "text must be non-empty") || strings.Contains(strings.ToLower(out.Description), "message_text_empty")) {
 		out = remove("...")
 	}
 	var m Message
-	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 || p.Opening <= 0 {
+	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
 		return false
 	}
 	return s.nested(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": []int64{m.ID, p.Opening}}).OK

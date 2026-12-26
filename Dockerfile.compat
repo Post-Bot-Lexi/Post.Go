@@ -10,7 +10,7 @@ RUN GOMEMLIMIT=2GiB CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/po
 FROM python:3.12-slim-bookworm AS handlers
 WORKDIR /build
 COPY runtime ./runtime
-ADD https://github.com/Post-Bot-Lexi/PostBot.py.git#2574b93a473a3c86276ca53169a4d30d6beaa2a9 /reference/
+ADD https://github.com/Post-Bot-Lexi/PostBot.py.git#7acbcc70a9be16bd334656022f2d2fe94d6ebf4a /reference/
 RUN python runtime/prepare.py /reference /app && pip install --no-cache-dir --prefix=/install -r /app/requirements.txt tzdata
 
 FROM python:3.12-slim-bookworm
