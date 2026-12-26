@@ -176,7 +176,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := "rmi_" + rand.Text()
-	media := Media{id, field, file.ID, mime, h.Filename}
+	media := Media{ID: id, Type: field, File: file.ID, Mime: mime, Name: h.Filename}
 	result, e := drafts.UpdateOne(r.Context(), q, M{"$push": M{"data.rich_media": media}})
 	if e != nil || result.MatchedCount != 1 {
 		w.WriteHeader(503)

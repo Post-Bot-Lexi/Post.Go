@@ -8,6 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -48,14 +49,24 @@ func main() {
 		defer cleanup()
 	}
 	if s.Init(ctx) != nil {
-		log.Print("database initialization failed")
-		return
+		log.Fatal("database initialization failed")
 	}
 	srv := http.Server{Addr: "0.0.0.0:" + c.Port, Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 180 * time.Second, IdleTimeout: 60 * time.Second}
+	listener, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		log.Fatal("listener failed")
+	}
+	defer listener.Close()
+	if !features && c.RegisterOnStart {
+		if err := s.RegisterWebhook(ctx); err != nil {
+			log.Fatalf("Webhook startup failed: %v", err)
+		}
+		log.Print("Webhook registration verified")
+	}
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
 	go func() {
-		if e := srv.ListenAndServe(); !errors.Is(e, http.ErrServerClosed) {
+		if e := srv.Serve(listener); !errors.Is(e, http.ErrServerClosed) {
 			log.Print("listener failed")
 			stop()
 		}

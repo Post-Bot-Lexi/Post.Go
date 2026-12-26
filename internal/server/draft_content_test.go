@@ -140,3 +140,52 @@ func TestDraftTargetsIsolation(t *testing.T) {
 		t.Fatal(e, defaults)
 	}
 }
+
+func TestDraftAlbumTypes(t *testing.T) {
+	for _, pair := range [][2]string{{"audio", "audio"}, {"document", "document"}, {"photo", "video"}, {"photo", "audio"}, {"document", "video"}} {
+		var d Draft
+		d.Data.Items = []Media{{File: "A", Type: pair[0]}, {File: "B", Type: pair[1]}}
+		d.Data.Title = "Preserved"
+		method, data, err := d.plain(7, nil)
+		valid := pair[0] == pair[1] || pair[0] == "photo" && pair[1] == "video"
+		if err != nil || (method == "sendMediaGroup") != valid {
+			t.Fatal(pair, method)
+		}
+		if valid {
+			items := data["media"].([]M)
+			if items[0]["media"] != "A" || items[1]["media"] != "B" || items[0]["caption"] != "Preserved" {
+				t.Fatal(data)
+			}
+		}
+	}
+}
+
+func TestTelegramAlbumCapture(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	mid := h.ui().Mid
+	h.harness.tap("new")
+	pid := fmt.Sprintf("go_12_%d", h.seq)
+	h.harness.tap("capture:" + pid)
+	for _, caption := range []string{"First", "Second"} {
+		h.dispatch(M{"media_group_id": "group1", "audio": M{"file_id": "file" + caption}, "caption": caption, "caption_entities": []M{{"type": "italic", "offset": 0, "length": 4}}})
+	}
+	if h.ui().Mid != mid || len(h.ui().Flow.AlbumItems) != 2 {
+		t.Fatal(h.ui())
+	}
+	h.harness.tap("album_save")
+	var d Draft
+	if err := h.DB.Collection("drafts").FindOne(t.Context(), h.scope(7, pid)).Decode(&d); err != nil {
+		t.Fatal(err)
+	}
+	method, p, err := d.plain(7, nil)
+	if err != nil || method != "sendMediaGroup" {
+		t.Fatal(method, err)
+	}
+	for i, name := range []string{"First", "Second"} {
+		r := p["media"].([]M)[i]
+		if r["caption"] != name || r["media"] != "file"+name || len(r["caption_entities"].([]M)) != 1 {
+			t.Fatal(r)
+		}
+	}
+}

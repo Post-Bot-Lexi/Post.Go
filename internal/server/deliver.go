@@ -505,6 +505,11 @@ func (x *execution) links() error {
 		source = cfg.Processing[0]
 	}
 	input := helpers.Config{Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
+	if x.q.Kind == "auto" {
+		input.PromptTimeout = time.Duration(cfg.Format.PromptTimeout) * time.Second
+		input.CountTimeout = time.Duration(cfg.Format.CountTimeout) * time.Second
+		input.Delay = time.Duration(cfg.Format.ForwardDelay) * time.Millisecond
+	}
 	save := func(p helpers.Progress) error {
 		r, e := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": M{"progress.progress": p}})
 		if e != nil || r.MatchedCount != 1 {

@@ -91,6 +91,16 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			state.Flow.Source = v.Seq
 			return "editMessageText", scheduleForm(v.User, mid, state.Flow, ""), nil
 		}
+		if action == "album_save" {
+			var state uiState
+			if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&state); e != nil {
+				return "", nil, e
+			}
+			if state.Mid != mid || state.Flow.Step != "capture" || state.Flow.AlbumID == "" || len(state.Flow.AlbumItems) < 2 {
+				return "", nil, nil
+			}
+			return s.captureAlbum(ctx, v.User, mid, state.Flow, nil)
+		}
 		if pid, ok := strings.CutPrefix(action, "capture:"); ok {
 			return s.captureDraft(ctx, v.User, mid, pid, nil)
 		}

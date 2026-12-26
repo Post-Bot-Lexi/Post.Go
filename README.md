@@ -12,7 +12,19 @@ Create a single Render Docker Web Service. Use the default Dockerfile, leave the
 * Set `WEBHOOK_URL` to the new HTTPS service origin or let Render supply its external hostname. An old origin would redirect registration and editor links to the previous service.
 * Keep `API_ID`, `API_HASH` and `MT_SESSION` for account operations. Check the linked identity under `/mtproto_settings`. Use `OWNER_ACTION_PASSWORD` for protected commands.
 * Installation settings are loaded from MongoDB with environment defaults. Use the same bot identity for existing Telegram file references. Never run two receivers on the same live token or two workers on the same queue.
-* Registration is explicit. Run `postbot register-webhook` with the matching credentials and URL only when ready to switch. The command preserves pending Telegram updates. Never register the production webhook from a test environment.
+* Webhook registration is off by default. Use a dedicated test bot and test database. Remove the old service's `WEBHOOK_URL` so Render supplies the new URL. Keep a valid `WEBHOOK_SECRET_TOKEN` (1–256 letters, digits, underscores or hyphens).
+* To register without shell access, set `REGISTER_WEBHOOK_ON_START=true` only on the intended receiver. The bot binds its port after MongoDB initialization, registers and verifies the webhook, sets menus and serves requests. Check the logs for `Webhook registration verified` and wait for `/health` to return 200. This setting repeats registration on every start, so remove it after successful registration when the token, URL and secret will stay unchanged. Alternatively run the binary with `register-webhook` once. Both paths preserve pending updates.
+* For production, drain Python jobs, back up MongoDB and stop the old service before connecting the live credentials. A second worker may process pending operations even with registration disabled. Use one instance and avoid overlapping receivers during a switch.
+
+### Native Go alternative
+
+Use Go 1.27.5 from go.mod with the repository root as the working directory. Docker pins this version and is the recommended choice. For the native Go runtime use this build command.
+
+```sh
+mkdir -p bin && GOMAXPROCS=2 GOMEMLIMIT=1550MiB CGO_ENABLED=0 go build -p=1 -gcflags="github.com/gotd/td/tg=-N -l" -trimpath -ldflags="-s -w" -o bin/postbot ./cmd/postbot
+```
+
+Start with `./bin/postbot`. The same registration and environment settings apply to both runtimes.
 
 ## Storage and rollback
 

@@ -70,13 +70,16 @@ func number(re *regexp.Regexp, s string) int {
 	}
 	return n
 }
-func Parse(s string) (Slot, int) {
+func Parse(s string) (Slot, int) { return Labels{}.Parse(s) }
+func (l Labels) Parse(s string) (Slot, int) {
 	s = strings.Map(fold, norm.NFKC.String(s))
 	slot := Slot{Episode: number(episode, s)}
 	seasonID := number(season, s)
 	if seasonID == 0 {
 		seasonID = number(shorthand, s)
 	}
+	slot.Episode = mergeNumber(slot.Episode, l.ep, s)
+	seasonID = mergeNumber(seasonID, l.season, s)
 	fields := field.FindAllStringSubmatch(s, -1)
 	if len(fields) > 1 {
 		return slot, seasonID
@@ -85,7 +88,14 @@ func Parse(s string) (Slot, int) {
 		s = fields[0][1]
 	}
 	matches := resolution.FindAllString(s, -1)
-	if len(fields) > 0 {
+	if len(l.custom) > 0 {
+		s = strings.ReplaceAll(strings.ReplaceAll(s, "full hd", "fhd"), "ultra hd", "uhd")
+		for _, v := range l.custom {
+			if (!v.fieldOnly || len(fields) > 0) && v.re.MatchString(s) {
+				matches = append(matches, v.key+"p")
+			}
+		}
+	} else if len(fields) > 0 {
 		matches = append(matches, alias.FindAllString(s, -1)...)
 	}
 	for _, m := range matches {
@@ -118,6 +128,9 @@ var qualityKey = regexp.MustCompile(`^[1-9][0-9]{2,3}$`)
 func ValidQuality(key string) bool { return qualityKey.MatchString(key) }
 
 func Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
+	return Labels{}.Scan(src, first, count, qualities)
+}
+func (l Labels) Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
 	if first < 1 || count < 1 || len(qualities) == 0 || len(qualities) > MaxQualities || len(src)%len(qualities) != 0 || len(src)/len(qualities) != count {
 		return nil, fmt.Errorf("incomplete range of %d posts", len(src))
 	}
@@ -141,7 +154,7 @@ func Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
 		if p.Chat != src[0].Chat || p.ID <= 0 || p.ID != src[0].ID+int64(i) {
 			return nil, fmt.Errorf("source gap at %d", src[0].ID+int64(i))
 		}
-		slot, seasonID := Parse(p.Caption)
+		slot, seasonID := l.Parse(p.Caption)
 		if blank {
 			slot = Slot{first + i/len(qualities), qualities[i%len(qualities)]}
 		}

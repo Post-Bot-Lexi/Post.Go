@@ -12,11 +12,11 @@ import (
 
 // Only infer a missing slot from a consistent labelled range. Conflicts,
 // mixed seasons and unlabelled gaps still require a human review.
-func missingSlot(src []auto.Source, keys []string) (auto.Slot, int, bool) {
+func missingSlot(labels auto.Labels, src []auto.Source, keys []string) (auto.Slot, int, bool) {
 	var first, last, season int
 	seen := map[auto.Slot]bool{}
 	for _, m := range src {
-		slot, s := auto.Parse(m.Caption)
+		slot, s := labels.Parse(m.Caption)
 		if slot.Episode <= 0 || !slices.Contains(keys, slot.Quality) || seen[slot] || s < 0 || s > 0 && season > 0 && s != season {
 			return auto.Slot{}, 0, false
 		}
@@ -50,17 +50,22 @@ func (x *execution) validateAuto() bool {
 		x.hold("Missing quality configuration.")
 		return false
 	}
+	labels, err := x.q.Config.Format.labels()
+	if err != nil {
+		x.hold("Check the source labels in Auto settings.")
+		return false
+	}
 	first := 0
 	for _, src := range c.Sources {
-		slot, _ := auto.Parse(src.Caption)
+		slot, _ := labels.Parse(src.Caption)
 		if slot.Episode > 0 && (first == 0 || slot.Episode < first) {
 			first = slot.Episode
 		}
 	}
 	c.Offset = max(0, first-1)
-	items, e := auto.Scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys)
+	items, e := labels.Scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys)
 	if e != nil {
-		slot, season, ok := missingSlot(c.Sources, keys)
+		slot, season, ok := missingSlot(labels, c.Sources, keys)
 		if !ok {
 			x.hold("Check the episode order and missing or duplicated qualities.")
 			return false
@@ -101,7 +106,12 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 		s.resolveLinks(ctx, v, q, query, c, job, m)
 		return
 	}
-	slot, season := auto.Parse(m.Caption)
+	labels, err := q.Config.Format.labels()
+	if err != nil {
+		s.finish(ctx, v, "review", M{})
+		return
+	}
+	slot, season := labels.Parse(m.Caption)
 	if !q.Config.Format.accepts(*m) || slot != row.Missing || season < 0 || season > 0 && row.Season > 0 && season != row.Season {
 		p := autoPrompt(v.User, "Check the caption and season. "+repairText(row.Missing))
 		p["message_id"] = job.Mid

@@ -180,6 +180,13 @@ func (s *Server) autoSnapshot(ctx context.Context, d M, c *taskSettings) error {
 			}
 		}
 	}
+	for _, k := range legacyFormatKeys {
+		if raw, ok := d["go_format_"+k].(string); ok {
+			if err := json.Unmarshal([]byte(raw), &c.Format); err != nil {
+				return err
+			}
+		}
+	}
 	changes := M{}
 	for _, key := range pages["auto_settings"].Fields {
 		if v, ok := d["go_auto_"+key]; ok {

@@ -27,6 +27,8 @@ type ongConfig struct {
 	Template     ongoing.Template
 }
 type conversation struct {
+	AlbumID    string
+	AlbumItems []albumPart
 	Grant      ownerGrant
 	Recipients []int64
 	Plan       sequence
@@ -125,6 +127,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		return s.backupPage(ctx, v.User, mid, "backup:input", m)
 	}
 	if f.Step == "capture" && m != nil {
+		if m.Album != "" || f.AlbumID != "" {
+			return s.captureAlbum(ctx, v.User, mid, f, m)
+		}
 		return s.captureDraft(ctx, v.User, mid, f.Link, m)
 	}
 	if f.Step == "schedule" && m != nil {

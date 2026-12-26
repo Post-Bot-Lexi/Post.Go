@@ -125,10 +125,12 @@ func fail(w http.ResponseWriter, code int, msg string) {
 }
 
 type Media struct {
-	ID, Type string
-	File     string `bson:"file_id"`
-	Mime     string `bson:"mime_type"`
-	Name     string `bson:"file_name"`
+	Caption         string `bson:"caption,omitempty"`
+	CaptionEntities []M    `bson:"caption_entities,omitempty"`
+	ID, Type        string
+	File            string `bson:"file_id"`
+	Mime            string `bson:"mime_type"`
+	Name            string `bson:"file_name"`
 }
 type Draft struct {
 	Data struct {

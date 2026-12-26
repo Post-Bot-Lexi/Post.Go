@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-type quality struct{ Key, Name, Caption, Button, Helper string }
+type quality = auto.Quality
 type formatTemplate struct {
 	Buttons  [][]M
 	Text     string
@@ -26,7 +27,30 @@ type extraItem struct {
 	ID         string `bson:"file_id"`
 	Entities   []M
 }
+
+func defaultQuality(key, label string) quality {
+	return quality{Key: key, Name: key + "p", Caption: label, Button: label, Aliases: []string{key + "p"}, FieldAliases: map[string][]string{"480": {"sd", "standard definition"}, "720": {"hd", "high definition"}, "1080": {"fhd", "full hd"}}[key]}
+}
+func (f episodeFormat) labels() (auto.Labels, error) {
+	return auto.NewLabels(f.Qualities, f.EpisodePrefixes, f.SeasonPrefixes)
+}
+
 type episodeFormat struct {
+	EpisodePrefixes []string `bson:"episode_prefixes"`
+	SeasonPrefixes  []string `bson:"season_prefixes"`
+	TitleAliases    []string `bson:"title_aliases"`
+	RequireSeason   bool     `bson:"require_season"`
+	RequireTitle    bool     `bson:"require_title"`
+	ScanBatch       int      `bson:"scan_batch"`
+	ScanWorkers     int      `bson:"scan_workers"`
+	MediaWorkers    int      `bson:"media_workers"`
+	ScanProgress    int      `bson:"scan_progress"`
+	EpisodeProgress int      `bson:"episode_progress"`
+	MetadataBatch   int      `bson:"metadata_batch"`
+	PromptTimeout   int      `bson:"prompt_timeout"`
+	CountTimeout    int      `bson:"count_timeout"`
+	ForwardDelay    int      `bson:"forward_delay_ms"`
+
 	AllowDocuments *bool       `bson:"allow_video_documents"`
 	SeasonExtras   []extraItem `bson:"season_sticker"`
 	EpisodeExtras  []extraItem `bson:"episode_sticker"`
@@ -81,7 +105,7 @@ func (s *Server) autoDefaults(ctx context.Context, c *taskSettings) error {
 	if len(c.Format.Qualities) == 0 {
 		for i, name := range []string{"480", "720", "1080"} {
 			label := name + "p [" + []string{"SD", "HD", "FHD"}[i] + "]"
-			c.Format.Qualities = append(c.Format.Qualities, quality{name, name + "p", label, label, ""})
+			c.Format.Qualities = append(c.Format.Qualities, defaultQuality(name, label))
 		}
 	}
 	return nil

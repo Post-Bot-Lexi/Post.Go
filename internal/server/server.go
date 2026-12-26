@@ -26,6 +26,7 @@ import (
 )
 
 type Config struct {
+	RegisterOnStart                          bool
 	actionPassword                           string
 	trustedPass                              bool
 	Defaults                                 M
@@ -93,6 +94,16 @@ func Configure(env []string) (Config, error) {
 			return c, errors.New("invalid webhook URL")
 		}
 		c.Hook = strings.TrimSuffix(strings.TrimRight(base, "/"), "/webhook") + "/webhook"
+	}
+	switch strings.ToLower(values["REGISTER_WEBHOOK_ON_START"]) {
+	case "", "false", "0", "off", "no":
+	case "true", "1", "on", "yes":
+		if c.Hook == "" || !c.Required || !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`).MatchString(c.Secret) {
+			return c, errors.New("automatic registration needs HTTPS and a valid webhook secret")
+		}
+		c.RegisterOnStart = true
+	default:
+		return c, errors.New("invalid REGISTER_WEBHOOK_ON_START")
 	}
 	return c, nil
 }

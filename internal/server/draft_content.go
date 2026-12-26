@@ -165,7 +165,9 @@ func (d Draft) plain(uid int64, rows [][]M) (string, M, error) {
 		}
 		album := []M{}
 		for i, item := range x.Items {
-			if item.File == "" || item.Type != "photo" && item.Type != "video" {
+			first := x.Items[0].Type
+			visual := func(kind string) bool { return kind == "photo" || kind == "video" }
+			if item.File == "" || !(visual(first) && visual(item.Type) || (first == "audio" || first == "document") && item.Type == first) {
 				return invalidDraft(uid)
 			}
 			m := M{"type": item.Type, "media": item.File}
@@ -173,6 +175,15 @@ func (d Draft) plain(uid int64, rows [][]M) (string, M, error) {
 				m["caption"] = text
 				if len(ents) > 0 {
 					m["caption_entities"] = ents
+				}
+			}
+			if i > 0 && item.Caption != "" {
+				if len(utf16.Encode([]rune(item.Caption))) > 1024 {
+					return invalidDraft(uid)
+				}
+				m["caption"] = item.Caption
+				if len(item.CaptionEntities) > 0 {
+					m["caption_entities"] = item.CaptionEntities
 				}
 			}
 			album = append(album, m)
@@ -214,7 +225,7 @@ func countTokenInTitle(s string) bool {
 }
 
 func (s *Server) captureDraft(ctx context.Context, uid, mid int64, id string, m *Message) (string, M, error) {
-	p := panel(uid, "Telegram post", "Send a formatted message or one media item to replace the content in this draft.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
+	p := panel(uid, "Telegram post", "Send a formatted message, media item or album to replace the content in this draft.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
 	p["message_id"] = mid
 	p["_flow"] = conversation{Step: "capture", Link: id}
 	if m == nil {
@@ -238,12 +249,15 @@ func (s *Server) captureDraft(ctx context.Context, uid, mid int64, id string, m 
 		}
 		buttons = append(buttons, row)
 	}
+	return s.saveCaptured(ctx, uid, mid, id, item, media, buttons)
+}
+func (s *Server) saveCaptured(ctx context.Context, uid, mid int64, id string, item extraItem, media []M, buttons [][]M) (string, M, error) {
 	set := M{"updated_at": time.Now(), "data.title": item.Text, "data.title_entities": item.Entities, "data.media_items": media, "data.buttons": buttons, "data.buttons_mode": "inline", "data.rich_title_format": "", "data.rich_title_content": "", "data.rich_title_title_html": "", "data.embed_url": ""}
 	r, e := s.DB.Collection("drafts").UpdateOne(ctx, s.scope(uid, id), M{"$set": set, "$unset": M{"data.button_items": "", "data.media": "", "data.video_cover_id": ""}})
 	if e != nil || r.MatchedCount != 1 {
 		return "", nil, fmt.Errorf("could not save draft")
 	}
-	p = panel(uid, "Telegram post", "✨ The message is saved. Review its content and destinations before publishing.", []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)}, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
+	p := panel(uid, "Telegram post", "✨ The message is saved. Review its content and destinations before publishing.", []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)}, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
 	p["message_id"] = mid
 	return "editMessageText", p, nil
 }
@@ -273,4 +287,54 @@ func deliveryReceipt(r reply, p M) (Message, []int64, bool) {
 		ids = append(ids, m.ID)
 	}
 	return receipts[0], ids[1:], true
+}
+
+// Telegram delivers one update per item and does not announce the final count.
+// Store the group in the existing panel until the owner confirms its size.
+type albumPart struct {
+	MessageID int64
+	Item      extraItem
+}
+
+func (s *Server) captureAlbum(ctx context.Context, uid, mid int64, f conversation, m *Message) (string, M, error) {
+	show := func(note string) (string, M, error) {
+		rows := [][]M{}
+		if len(f.AlbumItems) >= 2 {
+			rows = append(rows, []M{button("ꜱᴀᴠᴇ ᴀʟʙᴜᴍ", "album_save")})
+		}
+		rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+f.Link)})
+		p := panel(uid, "Telegram album", note+fmt.Sprintf("Received %d items. Save once all items in this album have arrived.", len(f.AlbumItems)), rows...)
+		p["message_id"] = mid
+		p["_flow"] = f
+		return "editMessageText", p, nil
+	}
+	if m != nil {
+		item, ok := extraFromMessage(m)
+		if !ok || m.Album == "" || f.AlbumID != "" && m.Album != f.AlbumID || len(f.AlbumItems) >= 10 || len(m.Markup.Rows) > 0 || !slices.Contains([]string{"photo", "video", "audio", "document"}, item.Kind) {
+			return show("Send one compatible album without inline buttons. ")
+		}
+		for _, part := range f.AlbumItems {
+			if part.MessageID == m.ID {
+				return show("")
+			}
+			if part.Item.Kind != item.Kind && !(visual(part.Item.Kind) && visual(item.Kind)) {
+				return show("Keep audio and document groups separate. ")
+			}
+		}
+		f.AlbumID = m.Album
+		f.AlbumItems = append(f.AlbumItems, albumPart{m.ID, item})
+		return show("")
+	}
+	slices.SortFunc(f.AlbumItems, func(a, b albumPart) int { return int(a.MessageID - b.MessageID) })
+	var media []M
+	for i, part := range f.AlbumItems {
+		item := part.Item
+		row := M{"type": item.Kind, "file_id": item.ID}
+		if i != 0 && item.Text != "" {
+			row["caption"] = item.Text
+			row["caption_entities"] = item.Entities
+		}
+		media = append(media, row)
+	}
+	return s.saveCaptured(ctx, uid, mid, f.Link, f.AlbumItems[0].Item, media, nil)
 }

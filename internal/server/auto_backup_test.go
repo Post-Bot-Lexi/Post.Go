@@ -13,6 +13,11 @@ func TestAutoBackupCompatibility(t *testing.T) {
 	h.command("/auto")
 	cfg := h.ui().Queue.Config
 	cfg.Audio = "Hindi"
+	cfg.Format.PromptTimeout = 24
+	cfg.Format.CountTimeout = 60
+	cfg.Format.SeasonPrefixes = []string{"Part"}
+	cfg.Format.EpisodePrefixes = []string{"Chapter"}
+	cfg.Format.Qualities[0].Aliases = []string{"480p", "Compact"}
 	cfg.Format.SeasonExtras = []extraItem{{Kind: "sticker", ID: "ExampleFile"}}
 	cfg.Format.Poster = &formatTemplate{Text: "Title {episode}", Buttons: [][]M{{{"text": "Watch", "url": "https://example.org"}}}}
 	raw, e := backupBytes(cfg)
@@ -36,6 +41,17 @@ func TestAutoBackupCompatibility(t *testing.T) {
 	}
 	h.command("/auto")
 	after := h.ui().Queue.Config
+	if after.Format.PromptTimeout != 24 || after.Format.CountTimeout != 60 {
+		t.Fatal("lost timeouts")
+	}
+	labels, err := after.Format.labels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot, season := labels.Parse("Part 2 Chapter 7 Compact")
+	if slot.Episode != 7 || season != 2 || slot.Quality != "480" {
+		t.Fatal(slot, season)
+	}
 	if after.Audio != "English" || after.Format.Poster == nil || after.Processing[0] != -100552 {
 		t.Fatal(after)
 	}

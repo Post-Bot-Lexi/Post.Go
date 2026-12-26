@@ -33,6 +33,9 @@ type backupSettings struct {
 }
 
 func backupBytes(c taskSettings) ([]byte, error) {
+	if err := c.Format.normalizeBackup(); err != nil {
+		return nil, err
+	}
 	raw, e := bson.Marshal(backupSettings{c.Processing, c.Final, c.Helpers, c.Audio, c.Branding, c.Links, c.Format})
 	if e != nil {
 		return nil, e
@@ -40,6 +43,36 @@ func backupBytes(c taskSettings) ([]byte, error) {
 	var data M
 	if e = bson.Unmarshal(raw, &data); e != nil {
 		return nil, e
+	}
+	for _, key := range []string{"episode_prefixes", "season_prefixes", "title_aliases", "season_sticker", "episode_sticker"} {
+		if data[key] == nil {
+			data[key] = bson.A{}
+		}
+	}
+	for _, key := range []string{"season_heading_enabled", "episode_heading_enabled", "allow_video_documents"} {
+		if data[key] == nil {
+			data[key] = true
+		}
+	}
+	for _, key := range []string{"poster_photo", "video_cover"} {
+		if data[key] == "" {
+			data[key] = nil
+		}
+	}
+	for _, key := range []string{"qualities", "season_sticker", "episode_sticker", "season_heading", "episode_heading", "video_caption", "poster_caption"} {
+		rows, _ := data[key].(bson.A)
+		if item, ok := data[key].(M); ok {
+			rows = bson.A{item}
+		}
+		for _, v := range rows {
+			if item, ok := v.(M); ok {
+				for _, k := range []string{"aliases", "field_aliases", "entities", "buttons"} {
+					if val, exists := item[k]; exists && val == nil {
+						item[k] = bson.A{}
+					}
+				}
+			}
+		}
 	}
 	body, e := bson.MarshalExtJSON(M{"schema": 1, "defaults_version": 1, "settings": data}, false, false)
 	if len(body) > maxBackup || credentialsInBackup.Match(body) {
@@ -103,7 +136,10 @@ func parseBackup(raw []byte) (taskSettings, error) {
 			}
 		}
 	}
-	f := b.Format
+	if c.Format.normalizeBackup() != nil {
+		return c, bad
+	}
+	f := c.Format
 	for _, file := range []string{f.VideoCover, f.PosterPhoto} {
 		if file != "" && !backupReference.MatchString(file) {
 			return c, bad
@@ -322,4 +358,50 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 		return show("✨ Settings restored. New Auto tasks will use this configuration.", conversation{})
 	}
 	return show(fmt.Sprintf("Review the destinations and File Bots before replacing your Auto settings.\nProcessing · %v\nDelivery · %v\nLinks · %d\nFile Bots · %s\nQualities · %s", candidate.Processing, candidate.Final, candidate.Links, html.EscapeString(strings.Join(candidate.Helpers, ", ")), strings.Join(candidate.keys(), ", ")), conversation{Step: "restore", Link: string(raw)}, []M{button("ʀᴇꜱᴛᴏʀᴇ", "backup:apply")})
+}
+
+// Preserve schema 1 scanner settings on restoration, even when the Go
+// scheduler has no equivalent worker pool. Never change in-flight snapshots.
+var legacyFormatKeys = []string{"TitleAliases", "RequireTitle", "RequireSeason", "ScanBatch", "ScanWorkers", "MediaWorkers", "ScanProgress", "EpisodeProgress", "MetadataBatch", "PromptTimeout", "CountTimeout", "ForwardDelay"}
+
+func (f *episodeFormat) normalizeBackup() error {
+	for _, opt := range []struct {
+		dst         *int
+		lo, hi, def int
+	}{
+		{&f.ScanBatch, 1, 64, 16}, {&f.ScanWorkers, 1, 4, 4}, {&f.MediaWorkers, 1, 8, 8},
+		{&f.ScanProgress, 1, 512, 64}, {&f.EpisodeProgress, 1, 50, 5}, {&f.MetadataBatch, 1, 100, 50},
+		{&f.PromptTimeout, 5, 120, 10}, {&f.CountTimeout, 10, 300, 30}, {&f.ForwardDelay, 120, 3000, 120}, {&f.Columns, 1, 4, 2},
+	} {
+		if *opt.dst == 0 {
+			*opt.dst = opt.def
+		}
+		if *opt.dst < opt.lo || *opt.dst > opt.hi {
+			return errors.New("invalid Auto limits")
+		}
+	}
+	if len(f.TitleAliases) > 30 {
+		return errors.New("invalid title aliases")
+	}
+	for _, pair := range f.TitleAliases {
+		a, b, ok := strings.Cut(pair, "=")
+		if !ok || strings.Contains(b, "=") || strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" || len([]rune(pair)) > 100 {
+			return errors.New("invalid title alias")
+		}
+	}
+	f.Qualities = slices.Clone(f.Qualities)
+	for i, q := range f.Qualities {
+		if len(q.Aliases) == 0 {
+			q.Aliases = []string{q.Key + "p"}
+			if q.Key == "2160" {
+				q.Aliases = append(q.Aliases, "4k")
+			}
+		}
+		if !slices.Contains(q.Aliases, q.Key+"p") {
+			return errors.New("resolution alias missing")
+		}
+		f.Qualities[i] = q
+	}
+	_, err := f.labels()
+	return err
 }

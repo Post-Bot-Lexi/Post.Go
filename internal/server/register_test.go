@@ -69,3 +69,23 @@ func TestRegisterWebhook(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderCutoverConfig(t *testing.T) {
+	env := []string{"OWNER_ID=7", "BOT_TOKEN=12:dummy", "MONGODB_DATABASE=fixture", "MONGODB_URI=mongodb://localhost", "WEBHOOK_SECRET_TOKEN=test", "PORT=10000"}
+	if c, e := Configure(env); e != nil || c.RegisterOnStart {
+		t.Fatal("registration must be explicit")
+	}
+	env = append(env, "REGISTER_WEBHOOK_ON_START=true")
+	if _, e := Configure(env); e == nil {
+		t.Fatal("accepted missing URL")
+	}
+	env = append(env, "RENDER_EXTERNAL_URL=https://example.onrender.com")
+	if c, e := Configure(env); e != nil || !c.RegisterOnStart || c.Hook != "https://example.onrender.com/webhook" || c.Port != "10000" {
+		t.Fatal("invalid Render settings")
+	}
+	for _, bad := range []string{"REQUIRE_WEBHOOK_SECRET=false", "WEBHOOK_SECRET_TOKEN=bad secret", "REGISTER_WEBHOOK_ON_START=maybe"} {
+		if _, e := Configure(append(env, bad)); e == nil {
+			t.Fatal(bad)
+		}
+	}
+}

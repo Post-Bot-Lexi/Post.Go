@@ -53,6 +53,10 @@ Run `go test -run '^$' -bench 'SeasonScan|NativeTaskPanel' -benchmem ./internal/
 * TestTaskDestinationIsolation runs two jobs with distinct destinations on each of the four task commands.
 * TestCustomResolutions and TestCustomResolutionScan check Auto settings with up to eight resolutions, invalid or duplicate entries and processing order for custom sizes.
 
+* TestConfiguredLabelRepair checks custom quality aliases, field-only aliases, season and episode prefixes and conflicting labels. Auto Backup retains schema 1 worker limits for export. Go uses its own scheduler. Helper timeouts and forward delay apply to new Auto snapshots.
+* TestTelegramAlbumCapture checks file IDs, captions and entities across album updates. Save after the expected count appears. TestDraftAlbumTypes covers mixed photo/video groups, audio groups, document groups and incompatible combinations.
+* TestRenderCutoverConfig checks that webhook registration requires explicit opt-in, an HTTPS origin and a valid webhook secret.
+
 ## Release blockers
 
 The Go command entry tests exercise sample paths. They do not cover the entire Python feature set. Compare live behavior before switching.

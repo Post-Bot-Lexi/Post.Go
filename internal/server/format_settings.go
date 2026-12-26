@@ -14,6 +14,8 @@ import (
 type formatField struct{ key, label, prompt string }
 
 var formatFields = []formatField{
+	{"EpisodePrefixes", "ᴇᴘɪꜱᴏᴅᴇ ᴘʀᴇꜰɪxᴇꜱ", "Send one episode prefix per line to identify episode numbers in captions."},
+	{"SeasonPrefixes", "ꜱᴇᴀꜱᴏɴ ᴘʀᴇꜰɪxᴇꜱ", "Send one season prefix per line to identify season numbers in captions."},
 	{"Heading", "ꜱᴇᴀꜱᴏɴ ʜᴇᴀᴅɪɴɢ", "Send a formatted season heading. Use {title} and {season} for the season details."},
 	{"Counter", "ᴇᴘɪꜱᴏᴅᴇ ʜᴇᴀᴅɪɴɢ", "Send the episode heading. Use {episode} for its two-digit number."},
 	{"Video", "ᴠɪᴅᴇᴏ ᴄᴀᴘᴛɪᴏɴ", "Send the video caption. Use {episode}, {qualityD}, {audio} and {branding} as needed."},
@@ -22,7 +24,7 @@ var formatFields = []formatField{
 	{"VideoCover", "ᴠɪᴅᴇᴏ ᴄᴏᴠᴇʀ", "Send a photo to use as the video cover in future Auto tasks."},
 	{"SeasonExtras", "ꜱᴇᴀꜱᴏɴ ᴇxᴛʀᴀꜱ", "Send text, a sticker or a media message to append after the season details. Up to five items are allowed."},
 	{"EpisodeExtras", "ᴇᴘɪꜱᴏᴅᴇ ᴇxᴛʀᴀꜱ", "Send text, a sticker or a media message to append after each episode. Up to five items are allowed."},
-	{"Qualities", "ǫᴜᴀʟɪᴛɪᴇꜱ", "Send one line per resolution in delivery order. Choose up to eight resolutions from 100p to 9999p. Optional fields follow the resolution, for example 720 | HD | FileBot."},
+	{"Qualities", "ǫᴜᴀʟɪᴛɪᴇꜱ", "Send one line per resolution in delivery order. Choose up to eight resolutions from 100p to 9999p. Use resolution | button | File Bot | aliases | field aliases. Separate aliases with commas. Example 1440 | QHD | FileBot | Quad HD | QHD."},
 	{"Columns", "ʙᴜᴛᴛᴏɴ ᴄᴏʟᴜᴍɴꜱ", "Send the number of quality buttons per row, from 1 to 4."},
 	{"ShowSeason", "ꜱᴇᴀꜱᴏɴ ᴛɪᴛʟᴇ", ""},
 	{"ShowEpisode", "ᴇᴘɪꜱᴏᴅᴇ ᴛɪᴛʟᴇ", ""},
@@ -68,6 +70,14 @@ func extraFromMessage(m *Message) (extraItem, bool) {
 
 func (c taskSettings) formatValue(k string, m *Message) any {
 	switch k {
+	case "EpisodePrefixes", "SeasonPrefixes":
+		values := strings.Split(strings.TrimSpace(m.Text), "\n")
+		for i, v := range values {
+			values[i] = strings.TrimSpace(v)
+		}
+		if _, err := auto.NewLabels(nil, values, nil); err == nil {
+			return values
+		}
 	case "Video", "Poster", "Heading", "Counter":
 		text, raw := m.Text, m.TextEntities
 		if text == "" {
@@ -113,7 +123,7 @@ func (c taskSettings) formatValue(k string, m *Message) any {
 		for line := range strings.SplitSeq(strings.TrimSpace(m.Text), "\n") {
 			parts := strings.Split(line, "|")
 			key := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parts[0])), "p")
-			if len(parts) > 3 || len(rows) >= auto.MaxQualities || !auto.ValidQuality(key) || seen[key] {
+			if len(parts) > 5 || len(rows) >= auto.MaxQualities || !auto.ValidQuality(key) || seen[key] {
 				return nil
 			}
 			seen[key] = true
@@ -128,13 +138,27 @@ func (c taskSettings) formatValue(k string, m *Message) any {
 					return nil
 				}
 			}
-			if len(parts) > 2 {
+			if len(parts) > 2 && strings.TrimSpace(parts[2]) != "" {
 				q.Helper = strings.TrimPrefix(strings.TrimSpace(parts[2]), "@")
 				if !slices.ContainsFunc(c.Helpers, func(s string) bool { return strings.EqualFold(s, q.Helper) }) {
 					return nil
 				}
 			}
+			q.Aliases = []string{key + "p"}
+			if key == "2160" {
+				q.Aliases = append(q.Aliases, "4k")
+			}
+			for i, dst := range []*[]string{&q.Aliases, &q.FieldAliases} {
+				if len(parts) > 3+i && strings.TrimSpace(parts[3+i]) != "" {
+					for _, a := range strings.Split(parts[3+i], ",") {
+						*dst = append(*dst, strings.TrimSpace(a))
+					}
+				}
+			}
 			rows = append(rows, q)
+		}
+		if _, err := auto.NewLabels(rows, nil, nil); err != nil {
+			return nil
 		}
 		return rows
 	}
@@ -179,6 +203,8 @@ func (s *Server) formatPanel(ctx context.Context, uid, mid int64, action string,
 			}
 		case "clear":
 			switch k {
+			case "EpisodePrefixes", "SeasonPrefixes":
+				val = []string{}
 			case "EpisodeExtras", "SeasonExtras":
 				val = []extraItem{}
 			case "VideoCover", "PosterPhoto":
@@ -186,7 +212,7 @@ func (s *Server) formatPanel(ctx context.Context, uid, mid int64, action string,
 			case "Columns":
 				val = 2
 			case "Qualities":
-				val = []quality{{"480", "480p", "480p [SD]", "480p [SD]", ""}, {"720", "720p", "720p [HD]", "720p [HD]", ""}, {"1080", "1080p", "1080p [FHD]", "1080p [FHD]", ""}}
+				val = []quality{defaultQuality("480", "480p [SD]"), defaultQuality("720", "720p [HD]"), defaultQuality("1080", "1080p [FHD]")}
 			default:
 				val = (*formatTemplate)(nil)
 			}

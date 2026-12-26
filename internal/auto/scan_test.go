@@ -181,3 +181,26 @@ func TestCustomResolutionScan(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestConfiguredLabelRepair(t *testing.T) {
+	rows := []Quality{{Key: "1440", Aliases: []string{"1440p", "Quad HD"}, FieldAliases: []string{"QHD"}}, {Key: "360", Aliases: []string{"360p", "Compact"}}}
+	labels, err := NewLabels(rows, []string{"Chapter"}, []string{"Part"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []Source{{1, 1, "Part 2 Chapter 3 Compact"}, {1, 2, "Chapter 3\nQuality: QHD"}}
+	items, e := labels.Scan(src, 3, 1, []string{"1440", "360"})
+	if e != nil || items[0].ID != 2 || items[1].Season != 2 {
+		t.Fatal(items, e)
+	}
+	for _, bad := range []string{"Chapter 3 QHD", "Chapter 3 720p Compact", "Chapter 3 Quad HD Compact", "Episode 4 Chapter 3 Compact"} {
+		s, _ := labels.Parse(bad)
+		if s.Episode > 0 && s.Quality != "" {
+			t.Fatal(bad, s)
+		}
+	}
+	rows[1].Aliases = []string{"Quad HD"}
+	if _, e := NewLabels(rows, nil, nil); e == nil {
+		t.Fatal("duplicate alias")
+	}
+}
