@@ -17,6 +17,7 @@ func TestRegisterWebhook(t *testing.T) {
 			s.Hook = "https://example.org/webhook"
 			s.Secret = "test"
 			writes := 0
+			menus := 0
 			s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
 				var data M
 				if e := json.NewDecoder(r.Body).Decode(&data); e != nil {
@@ -24,6 +25,14 @@ func TestRegisterWebhook(t *testing.T) {
 				}
 				var out string
 				switch path.Base(r.URL.Path) {
+				case "setMyCommands":
+					menus++
+					scope := data["scope"].(map[string]any)
+					size := len(data["commands"].([]any))
+					if scope["type"] == "default" && size != 1 || scope["type"] == "chat" && (!s.Owners[int64(scope["chat_id"].(float64))] || size != 16) {
+						t.Fatal(scope, size)
+					}
+					out = `{"ok":true,"result":true}`
 				case "getMe":
 					id := s.Bot
 					if mode == "wrong bot" {
@@ -51,6 +60,9 @@ func TestRegisterWebhook(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(out))}, nil
 			})}
 			err := s.RegisterWebhook(t.Context())
+			if mode == "ok" && menus != len(s.Owners)+1 || mode != "ok" && menus != 0 {
+				t.Fatal(menus)
+			}
 			if (err == nil) != (mode == "ok") || writes > 1 || (mode == "wrong bot") != (writes == 0) {
 				t.Fatal(err, writes)
 			}

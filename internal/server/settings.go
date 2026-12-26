@@ -10,6 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"strings"
+	"time"
 )
 
 type Share struct {
@@ -101,6 +102,9 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		}
 	}
 	payload := p.keyboard()
+	if page == "accounts" {
+		payload = p.accountsKeyboard()
+	}
 	if page == "details" || fields[field].Limit == 1 {
 		kb := payload["reply_markup"].(M)
 		kb["keyboard"] = kb["keyboard"].([][]M)[:1]
@@ -144,10 +148,26 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if m == nil {
 		return "", nil, true, nil
 	}
-	confirm := action == "done" || m.Text == "ᴄᴏɴғɪʀᴍ"
+	if p.Page == "accounts" {
+		result, ok := p.accountDetails(uid, m.Accounts)
+		if !ok {
+			return "", nil, true, nil
+		}
+		if e = closePicker(); e != nil {
+			return "", nil, true, e
+		}
+		return "editMessageText", result, true, nil
+	}
+	confirm := action == "done" || m.Text == "ᴄᴏɴғɪʀᴍ" || (m.OriginID == 0 && strings.EqualFold(strings.TrimSpace(m.Text), "Confirm"))
 	notice := "Select up to three chats you manage, then confirm your destinations."
 	limit := 3
 	title, parent := "Default channels", "post_settings"
+	pid, draft := strings.CutPrefix(p.Page, "targets:")
+	if draft {
+		title = "Draft destinations"
+		parent = "draft:" + pid
+		notice = "Choose up to three chats and confirm the destinations for this draft only."
+	}
 	if p.Page == "details" {
 		limit = 1
 		title = "Chat details"
@@ -247,6 +267,22 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			result["message_id"] = p.Panel
 			return "editMessageText", result, true, nil
 		}
+		if draft {
+			targets := []M{}
+			for _, id := range p.Selected {
+				targets = append(targets, M{"id": fmt.Sprint(id), "type": "channel", "title": ""})
+			}
+			r, err := s.DB.Collection("drafts").UpdateOne(ctx, s.scope(uid, pid), M{"$set": M{"data.targets": targets, "updated_at": time.Now().UTC()}})
+			if err != nil || r.MatchedCount != 1 {
+				return "", nil, true, errors.New("draft unavailable")
+			}
+			if e = closePicker(); e != nil {
+				return "", nil, true, e
+			}
+			result := panel(uid, title, fmt.Sprintf("✨ Saved %d destinations for this draft. Other drafts keep their original destinations.", len(targets)), []M{button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", parent)})
+			result["message_id"] = p.Panel
+			return "editMessageText", result, true, nil
+		}
 		if e = s.changeDefaults(ctx, p.Selected); e != nil {
 			return "", nil, true, e
 		}
@@ -269,7 +305,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	}
 	result := panel(uid, title, notice, []M{button("❮❮ ʙᴀᴄᴋ", parent)})
 	if p.Page == "details" {
-		result = panel(uid, title, notice, []M{button("ᴍʏ ᴀᴄᴄᴏᴜɴᴛ", "my_account")})
+		result = panel(uid, title, notice, detailsRow())
 	}
 	result["message_id"] = p.Panel
 	return "editMessageText", result, true, nil

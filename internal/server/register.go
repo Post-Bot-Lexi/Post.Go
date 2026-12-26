@@ -68,5 +68,33 @@ func (s *Server) RegisterWebhook(ctx context.Context) error {
 	if !accepted {
 		return errors.New("registration not confirmed")
 	}
+	return s.registerMenus(ctx)
+}
+
+// Set menus at explicit cutover only. An idle instance never refreshes scopes.
+func (s *Server) registerMenus(ctx context.Context) error {
+	names := [][2]string{{"start", "Hello World ✨"}, {"post", "Create and publish posts"}, {"edit", "Edit a message in place"}, {"auto", "Process and publish episodes"}, {"anime", "Repeat posts and update links"}, {"change", "Change captions and video covers"}, {"ongoing", "Publish with a changing link"}, {"copy_messages", "Copy messages to selected chats"}, {"caption", "Generate three caption formats"}, {"fake_buttons", "Apply quality buttons"}, {"replace_media", "Replace media on forwarded posts"}, {"allpromo", "Broadcast to selected chats"}, {"font_changer", "Change the text style"}, {"details", "Find Telegram IDs"}, {"done", "Complete a selection"}, {"cancel", "Cancel the active task"}}
+	var commands []M
+	for _, item := range names {
+		commands = append(commands, M{"command": item[0], "description": smallLabel(item[1])})
+	}
+	apply := func(scope M, items []M) error {
+		out := s.nested(ctx, "setMyCommands", M{"scope": scope, "commands": items})
+		var ok bool
+		if !out.OK || json.Unmarshal(out.Result, &ok) != nil || !ok {
+			return errors.New("menu registration unconfirmed")
+		}
+		return nil
+	}
+	if e := apply(M{"type": "default"}, commands[:1]); e != nil {
+		return e
+	}
+	for id, allowed := range s.Owners {
+		if allowed {
+			if e := apply(M{"type": "chat", "chat_id": id}, commands); e != nil {
+				return e
+			}
+		}
+	}
 	return nil
 }

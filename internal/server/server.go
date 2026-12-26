@@ -98,6 +98,7 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	buttons       sourceButtons
 	nativeSeal    cipher.AEAD
 	interrupts    sync.Map
 	NativeQueues  bool
@@ -114,6 +115,7 @@ type Server struct {
 }
 type M = bson.M
 type Message struct {
+	Accounts  *sharedAccounts `json:"users_shared,omitempty"`
 	Sticker   *fileInfo       `json:"sticker,omitempty"`
 	Voice     *fileInfo       `json:"voice,omitempty"`
 	VideoNote *fileInfo       `json:"video_note,omitempty"`
@@ -159,7 +161,9 @@ type Callback struct {
 	Message  Message
 }
 type Update struct {
-	ID       *int64 `json:"update_id"`
+	Channel  *Message `json:"channel_post,omitempty"`
+	Edited   *Message `json:"edited_channel_post,omitempty"`
+	ID       *int64   `json:"update_id"`
 	Message  *Message
 	Callback *Callback `json:"callback_query"`
 }
@@ -264,6 +268,19 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	var u Update
 	if json.Unmarshal(b, &u) != nil || u.ID == nil || *u.ID < 0 || u.Message != nil && u.Callback != nil {
 		w.WriteHeader(400)
+		return
+	}
+	if u.Channel != nil || u.Edited != nil {
+		if u.Message != nil || u.Callback != nil || u.Channel != nil && u.Edited != nil {
+			w.WriteHeader(400)
+			return
+		}
+		if u.Edited != nil {
+			s.buttons.remember(u.Edited, *u.ID, true)
+		} else {
+			s.buttons.remember(u.Channel, *u.ID, false)
+		}
+		io.WriteString(w, "OK")
 		return
 	}
 	var uid int64

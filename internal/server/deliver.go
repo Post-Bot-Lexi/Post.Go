@@ -390,7 +390,11 @@ func (x *execution) deliver() bool {
 	}
 	markup(p, src)
 	if p["reply_markup"] == nil && j.First > 0 {
-		if id == j.First {
+		if rows, found := x.s.buttons.lookup(j.Chat, id); found {
+			if len(rows) > 0 {
+				p["reply_markup"] = M{"inline_keyboard": rows}
+			}
+		} else if id == j.First {
 			markup(p, decodePost(j.FirstButtons))
 		} else if id == j.Last {
 			markup(p, decodePost(j.LastButtons))

@@ -113,3 +113,30 @@ func TestLegacyAlbumPublication(t *testing.T) {
 	}
 	t.Fatal(h.calls)
 }
+
+func TestDraftTargetsIsolation(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	if e := h.changeDefaults(ctx, []int64{-100555}); e != nil {
+		t.Fatal(e)
+	}
+	h.command("/post")
+	mid := h.ui().Mid
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.harness.tap("targets:" + id)
+	h.command("1234567890")
+	h.command("1234567891")
+	if h.ui().Mid != mid || !strings.Contains(fmt.Sprint(h.calls), "-1001234567890") || !strings.Contains(fmt.Sprint(h.calls), "-1001234567891") {
+		t.Fatal(h.calls)
+	}
+	h.command("Confirm")
+	var row struct{ Data struct{ Targets []M } }
+	if e := h.DB.Collection("drafts").FindOne(ctx, h.scope(7, id)).Decode(&row); e != nil || len(row.Data.Targets) != 2 {
+		t.Fatal(e, row)
+	}
+	defaults, e := h.defaults(ctx)
+	if e != nil || len(defaults) != 1 || defaults[0]["id"] != "-100555" {
+		t.Fatal(e, defaults)
+	}
+}

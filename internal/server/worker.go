@@ -112,6 +112,12 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
 		return method, p, e
 	}
+	if pid, ok := strings.CutPrefix(action, "targets:"); ok && mid > 0 {
+		p := panel(v.User, "Draft destinations", "Select up to three chats, then confirm to replace the destinations for this draft only.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+pid)})
+		p["_details"] = action
+		p["message_id"] = mid
+		return "editMessageText", p, nil
+	}
 	if ownerAction(action) {
 		return s.ownerPanel(ctx, v, mid, action, nil, conversation{})
 	}
@@ -248,10 +254,13 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, nil
 		}
 		link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(pid)
-		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴛᴇʟᴇɢʀᴀᴍ ᴍᴇꜱꜱᴀɢᴇ", "capture:"+pid)}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", fallback)})
+		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴛᴇʟᴇɢʀᴀᴍ ᴍᴇꜱꜱᴀɢᴇ", "capture:"+pid), button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "targets:"+pid)}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", fallback)})
 	case "details":
-		p = panel(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.", []M{button("ᴍʏ ᴀᴄᴄᴏᴜɴᴛ", "my_account")})
-		p["_details"] = true
+		p = panel(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.", detailsRow())
+		p["_details"] = "details"
+	case "accounts":
+		p = panel(v.User, "Account details", "Choose a Telegram user or bot to view the account name and ID.", []M{button("❮❮ ʙᴀᴄᴋ", "details")})
+		p["_details"] = "accounts"
 	case "my_account":
 		p = panel(v.User, "My account", fmt.Sprintf("Your Telegram account ID is <code>%d</code>. Use the button below to copy it.", v.User), []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(v.User)}}}, []M{button("❮❮ ʙᴀᴄᴋ", "details")})
 	default:
@@ -312,7 +321,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_hold")
 		adminPicker, _ := p["_adminPicker"].(bool)
 		delete(p, "_adminPicker")
-		detailsPicker, _ := p["_details"].(bool)
+		detailsPicker, _ := p["_details"].(string)
 		delete(p, "_details")
 		root := ""
 		preview := u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:")
@@ -400,8 +409,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						s.cleanAuto(ctx, v.User, m.ID, append(old.PreviewExtra, old.Mid, old.Preview, input, source)...)
 					}
 				}
-				if e == nil && detailsPicker {
-					e = s.openPicker(ctx, v.User, m.ID, false, "details", "")
+				if e == nil && detailsPicker != "" {
+					e = s.openPicker(ctx, v.User, m.ID, false, detailsPicker, "")
 				} else if e == nil && u.Callback != nil && (strings.HasSuffix(u.Callback.Data, ":pick") || strings.HasSuffix(u.Callback.Data, ":ong_pick")) {
 					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"), "", "")
 				} else if e == nil && u.Callback != nil {
