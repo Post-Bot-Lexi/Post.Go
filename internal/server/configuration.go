@@ -140,7 +140,10 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 			}
 			p := panel(uid, pages[key].Title+" settings", body, []M{button("❮❮ ʙᴀᴄᴋ", key)})
 			p["message_id"] = mid
-			if field.Limit == 0 {
+			if field.Limit > 0 {
+				p = pickerPrompt(uid, pages[key].Title+" settings", body)
+				p["message_id"] = mid
+			} else {
 				p["_flow"] = conversation{Step: "input:" + key + ":" + k}
 			}
 			return "editMessageText", p, nil

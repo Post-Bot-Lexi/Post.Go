@@ -712,3 +712,46 @@ func TestRepeatedDetailsOpensBeforeCleanup(t *testing.T) {
 		}
 	}
 }
+
+func TestPickerUsesOnlyReplyButtons(t *testing.T) {
+	h := newNative(t)
+	verify := func(label string) {
+		t.Helper()
+		found := false
+		for _, c := range h.calls {
+			if c.Method != "sendMessage" && c.Method != "editMessageText" {
+				continue
+			}
+			body := fmt.Sprint(c.Body)
+			if strings.Contains(body, "inline_keyboard") && !strings.Contains(body, `"inline_keyboard":[]`) {
+				t.Fatal(body)
+			}
+			if strings.Contains(body, "keyboard") && strings.Contains(body, label) && c.Body["text"] == "<i>Select a option below.👇</i>" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal(h.calls)
+		}
+	}
+	h.command("/details")
+	verify(accountsLabel)
+	mid := h.ui().Mid
+	h.command(accountsLabel)
+	verify(pickerBack)
+	h.command(pickerBack)
+	verify(selfLabel)
+	h.command(selfLabel)
+	if h.ui().Mid != mid || !strings.Contains(fmt.Sprint(h.calls), "copy_text") {
+		t.Fatal(h.calls)
+	}
+	h.command("/post_settings")
+	h.harness.tap("pick")
+	verify(pickerBack)
+	h.command(pickerBack)
+	if !strings.Contains(fmt.Sprint(h.calls), "POST SETTINGS") {
+		t.Fatal(h.calls)
+	}
+	h.command("/copy_messages")
+	verify("ᴄᴏɴғɪʀᴍ")
+}

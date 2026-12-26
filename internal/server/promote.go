@@ -55,6 +55,10 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 		return show("Verify your account in /mtproto_settings before adding administrators.")
 	}
 	g.Subject = id
+	if g.Step == "chats" && m != nil && m.OriginID == 0 && m.Text == pickerBack {
+		g.Step = "home"
+		m = nil
+	}
 	if g.Step == "home" {
 		if g.Selector.Opening > 0 && !s.dismiss(ctx, g.Selector) {
 			return "", nil, errors.New("picker dismissal")
@@ -106,7 +110,7 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 			if e != nil {
 				return "", nil, e
 			}
-			method, p, err := show(note, []M{button("❮❮ ʙᴀᴄᴋ", "owner:home")})
+			method, p, err := show(note)
 			p["_adminPicker"] = true
 			return method, p, err
 		}
@@ -139,7 +143,7 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 			for _, chat := range g.Chats {
 				note += fmt.Sprintf("\n%d", chat.ID)
 			}
-			return show(note, []M{button("❮❮ ʙᴀᴄᴋ", "owner:home")})
+			return show(note)
 		}
 	}
 	if action != "owner:promote" {

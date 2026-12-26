@@ -120,6 +120,16 @@ func (q *workQueue) newJob() {
 	}
 	q.Jobs = append(q.Jobs, jobInput{Processing: slices.Clone(q.Config.Processing), Final: slices.Clone(dest)})
 }
+func (q *workQueue) picking() bool { return q.Step == "choose" || q.Step == "choose_final" }
+func (q *workQueue) pickerParent() string {
+	if q.Step == "choose_final" || q.Kind == "change" || len(q.Jobs) > 1 {
+		return "back"
+	}
+	if q.Home {
+		return "home"
+	}
+	return ""
+}
 func (q *workQueue) view(uid int64, note string) M {
 	j := q.Jobs[len(q.Jobs)-1]
 	title := strings.ReplaceAll(q.Kind, "_", " ")
@@ -156,9 +166,10 @@ func (q *workQueue) view(uid int64, note string) M {
 		for _, id := range q.Setup.Selected {
 			body += fmt.Sprintf("\n%d", id)
 		}
-		if q.Step == "choose_final" || q.Kind == "change" || len(q.Jobs) > 1 {
-			back()
+		if note != "" {
+			body = note + "\n" + body
 		}
+		return pickerPrompt(uid, title, body)
 	case "first":
 		body = "Forward the first source message or send its Telegram post link."
 		if strings.HasPrefix(q.Kind, "copy_") {
@@ -397,12 +408,18 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	j := &q.Jobs[len(q.Jobs)-1]
 	keep := false
 	if !newCommand {
+		if q.picking() && m != nil && m.OriginID == 0 && m.Text == pickerBack {
+			action = q.pickerParent()
+		}
 		if cmd == "done" {
 			action = "done"
 		}
 		switch {
 		case action == "home" && q.Home && q.Step == taskStart(q.Kind):
 			s.returnHome(ctx, v, ui.Mid, q)
+			if m != nil {
+				s.cleanAuto(ctx, uid, ui.Mid, m.ID)
+			}
 			return true
 		case q.Step == "resume":
 			switch action {
@@ -828,7 +845,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			finish("review")
 			return true
 		}
-		opening := s.nested(ctx, "sendMessage", q.Setup.keyboard())
+		payload := q.Setup.keyboard()
+		if q.pickerParent() != "" {
+			pickerControls(payload, pickerBack)
+		}
+		opening := s.nested(ctx, "sendMessage", payload)
 		var helper Message
 		if !opening.OK || json.Unmarshal(opening.Result, &helper) != nil || helper.ID <= 0 {
 			finish("review")

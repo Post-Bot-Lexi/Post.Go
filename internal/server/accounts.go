@@ -16,10 +16,6 @@ type sharedAccounts struct {
 	} `json:"users"`
 }
 
-func detailsRow() []M {
-	return []M{button("ᴜꜱᴇʀ ᴏʀ ʙᴏᴛ", "accounts"), button("ᴍʏ ᴀᴄᴄᴏᴜɴᴛ", "my_account")}
-}
-
 // Account lookup has its own screen. It is never a chat selection option.
 func (p Picker) accountsKeyboard() M {
 	option := func(label string, id int64, bot bool) M {

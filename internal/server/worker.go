@@ -134,10 +134,15 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 	}
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
-		return method, p, e
+		if method != "pickerNavigation" {
+			return method, p, e
+		}
+		action = p["action"].(string)
+		mid = p["mid"].(int64)
+		u.Message = nil
 	}
-	if pid, ok := strings.CutPrefix(action, "targets:"); ok && mid > 0 {
-		p := panel(v.User, "Draft destinations", "Select up to three chats, then confirm to replace the destinations for this draft only.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+pid)})
+	if strings.HasPrefix(action, "targets:") && mid > 0 {
+		p := pickerPrompt(v.User, "Draft destinations", "Select up to three chats, then confirm to replace the destinations for this draft only.")
 		p["_details"] = action
 		p["message_id"] = mid
 		return "editMessageText", p, nil
@@ -244,7 +249,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 		p = postSettings(v.User, body)
 	case "pick":
-		p = panel(v.User, "Default channels", "Select up to three chats you manage, then confirm your destinations.", []M{button("❮❮ ʙᴀᴄᴋ", "post_settings")})
+		p = pickerPrompt(v.User, "Default channels", "Select up to three chats you manage, then confirm your destinations.")
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
@@ -286,10 +291,10 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, err
 		}
 	case "details":
-		p = panel(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.", detailsRow())
+		p = pickerPrompt(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.")
 		p["_details"] = "details"
 	case "accounts":
-		p = panel(v.User, "Account details", "Choose a Telegram user or bot to view the account name and ID.", []M{button("❮❮ ʙᴀᴄᴋ", "details")})
+		p = pickerPrompt(v.User, "Account details", "Choose a Telegram user or bot to view the account name and ID.")
 		p["_details"] = "accounts"
 	case "my_account":
 		p = panel(v.User, "My account", fmt.Sprintf("Your Telegram account ID is <code>%d</code>. Use the button below to copy it.", v.User), []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(v.User)}}}, []M{button("❮❮ ʙᴀᴄᴋ", "details")})
@@ -405,7 +410,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			if s.Owners[v.User] {
 				var cleanup []int64
 				if adminPicker {
-					out := s.nested(ctx, "sendMessage", flow.Grant.Selector.keyboard())
+					out := s.nested(ctx, "sendMessage", pickerControls(flow.Grant.Selector.keyboard(), pickerBack))
 					var opener Message
 					if !out.OK || json.Unmarshal(out.Result, &opener) != nil || opener.ID <= 0 {
 						state = "review"
@@ -424,7 +429,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					if e == nil {
 						s.cleanAuto(ctx, v.User, m.ID, append(old.PreviewExtra, old.Preview)...)
 					}
-				} else if p["reply_markup"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
+				} else if p["reply_markup"] != nil || method == "editMessageText" && p["message_id"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
 					fields := M{"mid": m.ID, "actions": actions, "flow": flow}
 					if u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root

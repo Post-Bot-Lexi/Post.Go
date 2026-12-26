@@ -56,6 +56,27 @@ func newPicker(uid int64) (Picker, error) {
 	}
 	return Picker{User: uid, Channel: n.Int64() + 1, Group: n.Int64() + 2}, nil
 }
+
+const (
+	pickerBack    = "❮❮ ʙᴀᴄᴋ"
+	accountsLabel = "ᴜꜱᴇʀ ᴏʀ ʙᴏᴛ"
+	selfLabel     = "ᴍʏ ᴀᴄᴄᴏᴜɴᴛ"
+)
+
+func pickerPrompt(uid int64, title, body string) M {
+	return autoPrompt(uid, strings.ToUpper(title)+"\n\n"+body)
+}
+
+func pickerControls(payload M, labels ...string) M {
+	kb := payload["reply_markup"].(M)
+	row := make([]M, 0, len(labels))
+	for _, label := range labels {
+		row = append(row, M{"text": label})
+	}
+	kb["keyboard"] = append(kb["keyboard"].([][]M), row)
+	return payload
+}
+
 func (p Picker) keyboard() M {
 	option := func(text string, id int64, channel bool) M {
 		rights := M{"can_manage_chat": true}

@@ -109,6 +109,11 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		kb := payload["reply_markup"].(M)
 		kb["keyboard"] = kb["keyboard"].([][]M)[:1]
 	}
+	if page == "details" {
+		pickerControls(payload, accountsLabel, selfLabel)
+	} else {
+		pickerControls(payload, pickerBack)
+	}
 	out := s.nested(ctx, "sendMessage", payload)
 	var m Message
 	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
@@ -158,6 +163,34 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	}
 	if m == nil {
 		return "", nil, true, nil
+	}
+	if m.OriginID == 0 && m.Shared == nil && m.Accounts == nil {
+		next := ""
+		switch {
+		case p.Page == "details" && m.Text == accountsLabel:
+			next = "accounts"
+		case p.Page == "details" && m.Text == selfLabel:
+			next = "my_account"
+		case m.Text == pickerBack && p.Page != "details":
+			switch {
+			case p.Page == "accounts":
+				next = "details"
+			case p.Ongoing:
+				next = "ong_targets"
+			case p.Field != "":
+				next = p.Page
+			case strings.HasPrefix(p.Page, "targets:"):
+				next = "draft:" + strings.TrimPrefix(p.Page, "targets:")
+			default:
+				next = "post_settings"
+			}
+		}
+		if next != "" {
+			if err := closePicker(); err != nil {
+				return "", nil, true, err
+			}
+			return "pickerNavigation", M{"action": next, "mid": p.Panel}, true, nil
+		}
 	}
 	if p.Page == "accounts" {
 		result, ok := p.accountDetails(uid, m.Accounts)
@@ -314,10 +347,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if len(ids) > 0 {
 		notice += "\nSelected · " + strings.Join(ids, ", ")
 	}
-	result := panel(uid, title, notice, []M{button("❮❮ ʙᴀᴄᴋ", parent)})
-	if p.Page == "details" {
-		result = panel(uid, title, notice, detailsRow())
-	}
+	result := pickerPrompt(uid, title, notice)
 	result["message_id"] = p.Panel
 	return "editMessageText", result, true, nil
 }

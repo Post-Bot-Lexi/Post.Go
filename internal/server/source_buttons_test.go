@@ -36,7 +36,7 @@ func TestSeparateAccountLookup(t *testing.T) {
 	if strings.Contains(fmt.Sprint(h.calls), "request_users") {
 		t.Fatal("account buttons in chat selector")
 	}
-	h.harness.tap("accounts")
+	h.command(accountsLabel)
 	var state struct{ Picker Picker }
 	if e := h.DB.Collection("go_pickers_v1").FindOne(t.Context(), h.pickerKey(7)).Decode(&state); e != nil {
 		t.Fatal(e)
@@ -49,7 +49,7 @@ func TestSeparateAccountLookup(t *testing.T) {
 		t.Fatal(h.calls)
 	}
 	h.harness.tap("accounts")
-	h.harness.tap("details")
+	h.command(pickerBack)
 	if h.ui().Mid != mid || strings.Contains(fmt.Sprint(h.calls), "request_users") {
 		t.Fatal(h.calls)
 	}

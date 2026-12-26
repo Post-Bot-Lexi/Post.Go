@@ -213,7 +213,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		}
 		return show(panel(uid, "Destinations", body, append(rows, back)...), conversation{})
 	case "ong_pick":
-		return show(panel(uid, "Select destination", "Choose channels or groups for your ongoing posts, then confirm.", []M{button("❮❮ ʙᴀᴄᴋ", "ong_targets")}), conversation{})
+		return show(pickerPrompt(uid, "Select destination", "Choose channels or groups for your ongoing posts, then confirm."), conversation{})
 	case "ong_format":
 		return show(ongFormatPanel(uid, ""), conversation{Step: "format"})
 	case "ong_button":
