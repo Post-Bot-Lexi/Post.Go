@@ -154,3 +154,23 @@ func TestAmbiguous(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+func TestMetadata(t *testing.T) {
+	for s, n := range map[string]int{"➥ 𝐒ᴇᴀsᴏɴ: 01": 1, "Season: 1": 1, "Season 06": 6, "S01E395": 1, "s06e002": 6, "Episode'- 1 S¹": 1} {
+		_, v := Parse(s)
+		if v != n {
+			t.Fatal(s, v)
+		}
+	}
+	for _, s := range []string{"➥ 𝐄ᴘɪsᴏᴅᴇ: 395", "Episode 0395", "S01E395"} {
+		slot, _ := Parse(s)
+		if slot.Episode != 395 {
+			t.Fatal(s)
+		}
+	}
+	for s, q := range map[string]string{"Audio: HD Audio\nQuality: 480p [SD]": "480", "Audio: HD Audio\nQuality: HD": "720", "Quality: 720p [HD]": "720", "Quality: 1080p [FHD]": "1080", "Quality: 480p / 720p / 1080p": "", "Quality: 720p\nQuality: 1080p": "", "Quality: 4K": "2160"} {
+		v, _ := Parse(s)
+		if v.Quality != q {
+			t.Fatal(s, v)
+		}
+	}
+}

@@ -1,0 +1,168 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"strings"
+)
+
+type Share struct {
+	Request int64 `json:"request_id"`
+	Chat    int64 `json:"chat_id"`
+}
+
+func (s *Server) installation(ctx context.Context) (M, error) {
+	for _, collection := range []string{"settings", "feature_settings"} {
+		var doc M
+		e := s.DB.Collection(collection).FindOne(ctx, M{"_id": "installation"}).Decode(&doc)
+		if e == nil {
+			return doc, nil
+		}
+		if !errors.Is(e, mongo.ErrNoDocuments) {
+			return nil, e
+		}
+	}
+	return M{}, nil
+}
+func (s *Server) defaults(ctx context.Context) ([]M, error) {
+	d, e := s.installation(ctx)
+	if e != nil {
+		return nil, e
+	}
+	value, ok := d["post_chat"]
+	if !ok {
+		value = s.PostDefault
+	}
+	var targets []M
+	add := func(v any) {
+		if v != nil && fmt.Sprint(v) != "" && fmt.Sprint(v) != "0" && len(targets) < 3 {
+			targets = append(targets, M{"type": "channel", "id": fmt.Sprint(v), "title": ""})
+		}
+	}
+	switch t := value.(type) {
+	case bson.A:
+		for _, v := range t {
+			add(v)
+		}
+	default:
+		add(value)
+	}
+	if targets == nil {
+		targets = []M{}
+	}
+	return targets, nil
+}
+func (s *Server) changeDefaults(ctx context.Context, ids []int64) error {
+	d, e := s.installation(ctx)
+	if e != nil {
+		return e
+	}
+	delete(d, "_id")
+	delete(d, "post_chat")
+	update := M{"$set": M{"post_chat": ids}}
+	if len(d) > 0 {
+		update["$setOnInsert"] = d
+	}
+	_, e = s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, update, options.UpdateOne().SetUpsert(true))
+	return e
+}
+func (s *Server) pickerKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
+func (s *Server) openPicker(ctx context.Context, uid, mid int64) error {
+	p, e := newPicker(uid)
+	if e != nil {
+		return e
+	}
+	p.Panel = mid
+	out := s.api(ctx, "sendMessage", p.keyboard())
+	var m Message
+	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
+		return errors.New("picker opening failed")
+	}
+	p.Opening = m.ID
+	_, e = s.DB.Collection("go_pickers_v1").UpdateOne(ctx, s.pickerKey(uid), M{"$set": M{"picker": p}}, options.UpdateOne().SetUpsert(true))
+	return e
+}
+func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action string) (string, M, bool, error) {
+	var d struct{ Picker Picker }
+	col := s.DB.Collection("go_pickers_v1")
+	key := s.pickerKey(uid)
+	e := col.FindOne(ctx, key).Decode(&d)
+	if errors.Is(e, mongo.ErrNoDocuments) {
+		return "", nil, false, nil
+	}
+	if e != nil {
+		return "", nil, true, e
+	}
+	p := d.Picker
+	key["picker.opening"] = p.Opening
+	closePicker := func() error {
+		if !s.dismiss(ctx, p) {
+			return errors.New("picker close failed")
+		}
+		_, e := col.DeleteOne(ctx, key)
+		return e
+	}
+	if action != "" && action != "done" {
+		return "", nil, false, closePicker()
+	}
+	if m == nil {
+		return "", nil, true, nil
+	}
+	confirm := action == "done" || m.Text == "ᴄᴏɴғɪʀᴍ"
+	notice := "Select up to three chats you manage, then confirm your destinations."
+	if !confirm {
+		var ref any
+		var req int64
+		if m.Shared != nil {
+			ref = m.Shared.Chat
+			req = m.Shared.Request
+			if req == 0 {
+				ref = nil
+			}
+		} else if m.OriginID < 0 {
+			ref = m.OriginID
+		} else {
+			ref = reference(m.Text)
+		}
+		if s.selectDestination(ctx, &p, uid, req, ref, 3) != nil {
+			notice = "Choose a different channel or group where you and the bot have permission to post."
+		} else {
+			_, e = col.UpdateOne(ctx, key, M{"$set": M{"picker.selected": p.Selected}})
+			if e != nil {
+				return "", nil, true, e
+			}
+		}
+	}
+	if len(p.Selected) == 3 || confirm && len(p.Selected) > 0 {
+		if e = s.changeDefaults(ctx, p.Selected); e != nil {
+			return "", nil, true, e
+		}
+		if e = closePicker(); e != nil {
+			return "", nil, true, e
+		}
+		result := postSettings(uid, fmt.Sprintf("✨ Saved %d default destinations for new drafts. You can replace them here.", len(p.Selected)))
+		result["message_id"] = p.Panel
+		return "editMessageText", result, true, nil
+	}
+	if confirm {
+		notice = "Select at least one channel or group before confirming your choices."
+	}
+	ids := []string{}
+	for _, v := range p.Selected {
+		ids = append(ids, fmt.Sprint(v))
+	}
+	if len(ids) > 0 {
+		notice += "\nSelected · " + strings.Join(ids, ", ")
+	}
+	result := panel(uid, "Default channels", notice, []M{button("❮❮ ʙᴀᴄᴋ", "post_settings")})
+	result["message_id"] = p.Panel
+	return "editMessageText", result, true, nil
+}
+func postSettings(uid int64, body string) M {
+	return panel(uid, "Post settings", body, []M{button("✚ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "pick"), button("ʀᴇᴍᴏᴠᴇ", "remove_targets")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+}

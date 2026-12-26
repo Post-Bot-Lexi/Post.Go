@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 )
 
 type Config struct {
+	PostDefault                              string
 	Token, Secret, Hook, Port, URI, Database string
 	Required                                 bool
 	Owners                                   map[int64]bool
@@ -43,6 +45,7 @@ func Configure(env []string) (Config, error) {
 			}
 		}
 	}
+	c.PostDefault = values["POST_DESTINATION_ID"]
 	c.Token = values["BOT_TOKEN"]
 	c.Secret = values["WEBHOOK_SECRET_TOKEN"]
 	id, key, _ := strings.Cut(c.Token, ":")
@@ -83,6 +86,8 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	Boot      string
+	StartAuto func(context.Context, int64, []Season) error
 	Config
 	DB     *mongo.Database
 	Wake   chan struct{}
@@ -90,9 +95,21 @@ type Server struct {
 }
 type M = bson.M
 type Message struct {
-	ID   int64 `json:"message_id"`
-	From struct{ ID int64 }
-	Chat struct {
+	OriginMessage int64           `json:"origin_message"`
+	Caption       string          `json:"caption"`
+	Entities      json.RawMessage `json:"caption_entities"`
+	Spoiler       bool            `json:"has_media_spoiler"`
+	Above         bool            `json:"show_caption_above_media"`
+	Photo         []fileInfo      `json:"photo"`
+	Document      *struct {
+		ID   string `json:"file_id"`
+		Mime string `json:"mime_type"`
+	} `json:"document"`
+	Shared   *Share `json:"chat_shared"`
+	OriginID int64  `json:"origin_id"`
+	ID       int64  `json:"message_id"`
+	From     struct{ ID int64 }
+	Chat     struct {
 		ID   int64
 		Type string
 	}
@@ -119,6 +136,9 @@ type Entry struct {
 
 func (s *Server) inbox() *mongo.Collection { return s.DB.Collection("go_inbox_v1") }
 func (s *Server) Init(ctx context.Context) error {
+	if s.Boot == "" {
+		s.Boot = rand.Text()
+	}
 	_, err := s.inbox().Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "state", Value: 1}, {Key: "due", Value: 1}, {Key: "seq", Value: 1}}},
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "user", Value: 1}, {Key: "seq", Value: 1}}},
@@ -173,7 +193,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case u.Message != nil:
 		uid = u.Message.From.ID
-		if u.Message.Chat.Type != "private" || uid != u.Message.Chat.ID || len(u.Message.Forward) > 0 {
+		if u.Message.Chat.Type != "private" || uid != u.Message.Chat.ID {
 			return
 		}
 	case u.Callback != nil:
@@ -191,16 +211,54 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	// Store only the supported command and routing fields. Never retain
 	// arbitrary message bodies, caption text or forwarded credentials.
 	if u.Message != nil {
+		u.Message.OriginID = 0
+		u.Message.OriginMessage = 0
+		if len(u.Message.Forward) > 0 {
+			var origin struct {
+				Message int64 `json:"message_id"`
+				Type    string
+				Chat    struct{ ID int64 }
+				Sender  struct{ ID int64 } `json:"sender_chat"`
+			}
+			if json.Unmarshal(u.Message.Forward, &origin) != nil {
+				return
+			}
+			if origin.Type == "channel" {
+				u.Message.OriginID = origin.Chat.ID
+				u.Message.OriginMessage = origin.Message
+			} else if origin.Type == "chat" {
+				u.Message.OriginID = origin.Sender.ID
+			}
+			if u.Message.OriginID >= 0 {
+				return
+			}
+			u.Message.Forward = nil
+			u.Message.Text = ""
+		}
+		if !s.Owners[uid] || len(u.Message.Photo) == 0 && u.Message.Document == nil {
+			u.Message.Caption = ""
+			u.Message.Entities = nil
+		}
 		fields := strings.Fields(u.Message.Text)
 		u.Message.Text = ""
 		if len(fields) > 0 {
+			if strings.HasPrefix(fields[0], "/") {
+				fields[0], _, _ = strings.Cut(strings.ToLower(fields[0]), "@")
+			}
 			switch fields[0] {
-			case "/post", "/start", "/details":
+			case "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
+			default:
+				if len(fields) == 1 && reference(fields[0]) != nil {
+					u.Message.Text = fields[0]
+				}
 			}
 		}
 	} else {
 		u.Callback.Message.Text = ""
+		u.Callback.Message.Caption = ""
+		u.Callback.Message.Entities = nil
+		u.Callback.Message.Forward = nil
 	}
 	b, e = json.Marshal(u)
 	if e != nil {

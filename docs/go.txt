@@ -1,0 +1,17 @@
+go version go1.27.5 linux/amd64
+=== RUN   TestParserTiming
+    scan_test.go:29: 4ea6468e2d2cddf3639c8a5de98780b276f7f6bd51d6e4896cbb3f90c0ec3fe7
+    scan_test.go:38: 0 11144341
+    scan_test.go:38: 1 11095540
+    scan_test.go:38: 2 10415335
+    scan_test.go:38: 3 12350414
+    scan_test.go:38: 4 9170812
+    scan_test.go:38: 5 8920209
+--- PASS: TestParserTiming (0.06s)
+=== RUN   TestDrain
+    scan_test.go:136: 1 145 503.938µs
+    scan_test.go:136: 2 290 786.02µs
+    scan_test.go:136: 22 3190 44.255211ms
+--- PASS: TestDrain (0.05s)
+PASS
+ok  	github.com/Post-Bot-Lexi/Post.Go/internal/auto	0.124s

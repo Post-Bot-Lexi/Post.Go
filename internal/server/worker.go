@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,9 +20,10 @@ import (
 )
 
 type reply struct {
-	OK         bool
-	Result     json.RawMessage
-	Parameters struct {
+	Description string
+	OK          bool
+	Result      json.RawMessage
+	Parameters  struct {
 		Wait int64 `json:"retry_after"`
 	}
 }
@@ -82,14 +84,40 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 	} else if u.Message != nil {
 		fields := strings.Fields(u.Message.Text)
-		if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
-			return "", nil, nil
+		if len(fields) > 0 && strings.HasPrefix(fields[0], "/") {
+			action = strings.TrimPrefix(fields[0], "/")
 		}
-		action = strings.TrimPrefix(fields[0], "/")
+	}
+	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
+		return method, p, e
 	}
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
 	var p M
 	switch action {
+	case "settings":
+		p = panel(v.User, "Settings", "Select Post to manage the default destinations for new drafts.", []M{button("ᴘᴏꜱᴛ", "post_settings")}, back)
+	case "post_settings", "remove_targets":
+		if action == "remove_targets" && mid > 0 {
+			if e := s.changeDefaults(ctx, []int64{}); e != nil {
+				return "", nil, e
+			}
+		}
+		targets, e := s.defaults(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		body := "Choose up to three default destinations for new drafts."
+		for _, target := range targets {
+			body += "\n" + html.EscapeString(fmt.Sprint(target["id"]))
+		}
+		if action == "remove_targets" {
+			body = "✨ Default destinations removed. New drafts will start without a destination."
+		}
+		p = postSettings(v.User, body)
+	case "pick":
+		p = panel(v.User, "Default channels", "Select up to three chats you manage, then confirm your destinations.", []M{button("❮❮ ʙᴀᴄᴋ", "post_settings")})
+	case "cancel":
+		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
 		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post")})
 	case "post":
@@ -101,7 +129,11 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		pid := fmt.Sprintf("go_%d_%d", s.Bot, v.Seq)
 		drafts := s.DB.Collection("drafts")
 		if action == "new" {
-			_, e := drafts.UpdateOne(ctx, M{"id": pid, "admin_id": v.User, "go_bot": s.Bot}, M{"$setOnInsert": M{"data": M{"id": pid, "name": "Post"}, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}}, options.UpdateOne().SetUpsert(true))
+			targets, e := s.defaults(ctx)
+			if e != nil {
+				return "", nil, e
+			}
+			_, e = drafts.UpdateOne(ctx, M{"id": pid, "admin_id": v.User, "go_bot": s.Bot}, M{"$setOnInsert": M{"data": M{"id": pid, "name": "Post", "targets": targets}, "created_at": time.Now().UTC(), "updated_at": time.Now().UTC()}}, options.UpdateOne().SetUpsert(true))
 			if e != nil {
 				return "", nil, e
 			}
@@ -138,6 +170,12 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	if u.Callback != nil {
 		s.api(ctx, "answerCallbackQuery", M{"callback_query_id": u.Callback.ID})
 	}
+	if s.Owners[v.User] {
+		if handled, state, set := s.autoInput(ctx, v, u); handled {
+			s.finish(ctx, v, state, set)
+			return
+		}
+	}
 	method, p, e := s.payload(ctx, v, u)
 	state := "done"
 	set := M{}
@@ -152,6 +190,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			set["mid"] = m.ID
 			if p["reply_markup"] != nil {
 				_, e = s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}, M{"$set": M{"mid": m.ID, "actions": actions}}, options.UpdateOne().SetUpsert(true))
+				if e == nil && u.Callback != nil && strings.HasSuffix(u.Callback.Data, ":pick") {
+					e = s.openPicker(ctx, v.User, m.ID)
+				}
 				if e != nil {
 					state = "review"
 				}
@@ -163,6 +204,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			state = "review"
 		}
 	}
+	s.finish(ctx, v, state, set)
+}
+func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 	set["state"] = state
 	change := M{"$set": set}
 	if state == "done" {
@@ -207,6 +251,7 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 	return Entry{}, 0, cur.Err()
 }
 func (s *Server) Run(ctx context.Context) {
+	s.RecoverAuto(ctx)
 	done := make(chan struct{}, 4)
 	active := 0
 	defer func() {

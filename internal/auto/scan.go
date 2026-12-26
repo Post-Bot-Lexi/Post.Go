@@ -27,10 +27,11 @@ type Item struct {
 func (s Slot) Heading() string { return fmt.Sprintf("Episode %02d", s.Episode) }
 
 var episode = regexp.MustCompile(`\b(?:(?:episode|ep)\s*(?:number|no\.?)?[:#._ '’‘\s-]*|s\d{1,3}\s*e\s*)0*(\d{1,4})\b`)
-var season = regexp.MustCompile(`\b(?:season\s*(?:number|no\.?)?[:#=\s-]*|(?:episode|ep)[:#._ ’‘\s-]*\d+\s+s)(\d{1,3})\b`)
+var season = regexp.MustCompile(`\b(?:season\s*(?:number|no\.?)?[:#=\s-]*|(?:episode|ep)[:#._ '’‘\s-]*\d+\s+s)(\d{1,3})\b`)
+var shorthand = regexp.MustCompile(`\bs(\d{1,3})\s*e\s*\d`)
 var resolution = regexp.MustCompile(`\b(?:\d{3,4}\s*[pрρϱᑭ🅿🅟]|4k)\b`)
 var field = regexp.MustCompile(`(?m)^[^\w\n]*quality[ \t]*[:=-][ \t]*(.*)$`)
-var alias = regexp.MustCompile(`\b(?:sd|hd|fhd|uhd|full\s*hd|ultra\s*hd)\b`)
+var alias = regexp.MustCompile(`\b(?:sd|hd|fhd|uhd|standard\s*definition|high\s*definition|full\s*hd|ultra\s*hd)\b`)
 var caps = []rune("ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡˣʏᴢ")
 
 func fold(r rune) rune {
@@ -73,6 +74,9 @@ func Parse(s string) (Slot, int) {
 	s = strings.Map(fold, norm.NFKC.String(s))
 	slot := Slot{Episode: number(episode, s)}
 	seasonID := number(season, s)
+	if seasonID == 0 {
+		seasonID = number(shorthand, s)
+	}
 	fields := field.FindAllStringSubmatch(s, -1)
 	if len(fields) > 1 {
 		return slot, seasonID
@@ -87,9 +91,9 @@ func Parse(s string) (Slot, int) {
 	for _, m := range matches {
 		q := strings.Join(strings.Fields(m), "")
 		switch q {
-		case "sd":
+		case "sd", "standarddefinition":
 			q = "480"
-		case "hd":
+		case "hd", "highdefinition":
 			q = "720"
 		case "fullhd", "fhd":
 			q = "1080"

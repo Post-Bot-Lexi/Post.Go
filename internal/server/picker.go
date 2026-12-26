@@ -1,0 +1,112 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+var numeric = regexp.MustCompile(`^-?[0-9]{1,16}$`)
+var link = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/(?:c/([0-9]{1,13})|(?:s/)?([a-z][a-z0-9_]{3,31}))(?:/[0-9]+){0,2}/?(?:[?#]\S*)?$`)
+var username = regexp.MustCompile(`(?i)^@[a-z][a-z0-9_]{3,31}$`)
+
+func reference(raw string) any {
+	v := strings.TrimSpace(raw)
+	if username.MatchString(v) {
+		return v
+	}
+	if m := link.FindStringSubmatch(v); m != nil {
+		if m[1] == "" {
+			return "@" + m[2]
+		}
+		v = "-100" + m[1]
+	}
+	if !numeric.MatchString(v) {
+		return nil
+	}
+	if v[0] != '-' && !(len(v) > 10 && strings.HasPrefix(v, "100")) {
+		v = "100" + v
+	}
+	id, e := strconv.ParseInt(strings.TrimPrefix(v, "-"), 10, 64)
+	if e != nil || id == 0 || strings.Trim(strings.TrimPrefix(raw, "-"), "0") == "" {
+		return nil
+	}
+	return -id
+}
+
+type Picker struct {
+	Panel                         int64
+	User, Channel, Group, Opening int64
+	Selected                      []int64
+}
+
+func newPicker(uid int64) (Picker, error) {
+	n, e := rand.Int(rand.Reader, big.NewInt(1800000000))
+	if e != nil {
+		return Picker{}, e
+	}
+	return Picker{User: uid, Channel: n.Int64() + 1, Group: n.Int64() + 2}, nil
+}
+func (p Picker) keyboard() M {
+	option := func(text string, id int64, channel bool) M {
+		rights := M{"can_manage_chat": true}
+		for _, name := range strings.Fields("is_anonymous can_delete_messages can_manage_video_chats can_restrict_members can_promote_members can_change_info can_invite_users can_post_stories can_edit_stories can_delete_stories") {
+			rights[name] = false
+		}
+		return M{"text": text, "request_chat": M{"request_id": id, "chat_is_channel": channel, "bot_is_member": true, "request_title": true, "request_username": true, "user_administrator_rights": rights}}
+	}
+	return M{"chat_id": p.User, "text": "<i>Select a option below.👇</i>", "parse_mode": "HTML", "reply_markup": M{"keyboard": [][]M{{option("Cʜᴀɴɴᴇʟ", p.Channel, true), option("Gʀᴏᴜᴘ", p.Group, false)}, {{"text": "ᴄᴏɴғɪʀᴍ"}}}, "resize_keyboard": true, "is_persistent": true, "one_time_keyboard": false}}
+}
+func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestID int64, ref any, limit int) error {
+	invalid := errors.New("destination unavailable")
+	if p.User != uid || !s.Owners[uid] || ref == nil || len(p.Selected) >= limit || requestID != 0 && requestID != p.Channel && requestID != p.Group {
+		return invalid
+	}
+	var chat struct {
+		ID   int64
+		Type string
+	}
+	out := s.api(ctx, "getChat", M{"chat_id": ref})
+	if !out.OK || json.Unmarshal(out.Result, &chat) != nil || chat.ID >= 0 || !slices.Contains([]string{"channel", "group", "supergroup"}, chat.Type) || slices.Contains(p.Selected, chat.ID) {
+		return invalid
+	}
+	if n, ok := ref.(int64); ok && n != chat.ID {
+		return invalid
+	}
+	if requestID != 0 && (requestID == p.Channel) != (chat.Type == "channel") {
+		return invalid
+	}
+	for _, id := range []int64{uid, s.Bot} {
+		var m struct {
+			Status string
+			Manage bool `json:"can_manage_chat"`
+			Post   bool `json:"can_post_messages"`
+		}
+		out = s.api(ctx, "getChatMember", M{"chat_id": chat.ID, "user_id": id})
+		if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.Status != "creator" && (m.Status != "administrator" || !m.Manage || id == s.Bot && chat.Type == "channel" && !m.Post) {
+			return invalid
+		}
+	}
+	p.Selected = append(p.Selected, chat.ID)
+	return nil
+}
+func (s *Server) dismiss(ctx context.Context, p Picker) bool {
+	remove := func(text string) reply {
+		return s.api(ctx, "sendMessage", M{"chat_id": p.User, "text": text, "reply_markup": M{"remove_keyboard": true}})
+	}
+	out := remove("\u2063")
+	if !out.OK && strings.Contains(strings.ToLower(out.Description), "message text is empty") {
+		out = remove("...")
+	}
+	var m Message
+	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 || p.Opening <= 0 {
+		return false
+	}
+	return s.api(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": []int64{m.ID, p.Opening}}).OK
+}
