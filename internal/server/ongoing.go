@@ -27,13 +27,14 @@ type ongConfig struct {
 	Template     ongoing.Template
 }
 type conversation struct {
-	Plan     sequence
-	Batch    editBatch
-	Step     string
-	Source   int64
-	Link     string
-	Rendered M
-	Config   ongConfig
+	Recipients []int64
+	Plan       sequence
+	Batch      editBatch
+	Step       string
+	Source     int64
+	Link       string
+	Rendered   M
+	Config     ongConfig
 }
 type uiState struct {
 	Mid  int64
@@ -116,6 +117,12 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
+	if strings.HasPrefix(f.Step, "promo_") {
+		return s.promo(ctx, v, mid, m, f)
+	}
+	if strings.HasPrefix(f.Step, "font_style:") && m != nil {
+		return s.fontFlow(ctx, v, mid, f.Step, m)
+	}
 	if strings.HasPrefix(f.Step, "caption") {
 		return s.captionFlow(ctx, v, mid, m, f, action)
 	}

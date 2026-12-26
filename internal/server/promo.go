@@ -1,0 +1,129 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func promoIDs(text string) []int64 {
+	seen := map[int64]bool{}
+	var ids []int64
+	for token := range strings.SplitSeq(text, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(token), 10, 64)
+		if err != nil || id == 0 {
+			return nil
+		}
+		if !seen[id] {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+	}
+	return ids
+}
+
+// Each recipient consumes one claim. Yield to the dispatcher after saving
+// the receipt so a cancellation can preempt all remaining work.
+func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f conversation) (string, M, error) {
+	show := func(body string, next conversation) (string, M, error) {
+		var rows [][]M
+		if next.Step == "promo_source" {
+			rows = [][]M{{button("❮❮ ʙᴀᴄᴋ", "allpromo")}}
+		}
+		if next.Step == "" {
+			rows = [][]M{{button("✚ ɴᴇᴡ ʙʀᴏᴀᴅᴄᴀꜱᴛ", "allpromo")}}
+		}
+		var p M
+		if len(rows) > 0 {
+			p = panel(v.User, "All Promo", body, rows...)
+		} else {
+			p = autoPrompt(v.User, body)
+		}
+		p["_flow"] = next
+		if mid > 0 {
+			p["message_id"] = mid
+			return "editMessageText", p, nil
+		}
+		return "sendMessage", p, nil
+	}
+	if f.Step == "" {
+		return show("Send the destination chat IDs separated by commas. Each chat receives one copy.", conversation{Step: "promo_ids"})
+	}
+	if m == nil {
+		return "", nil, nil
+	}
+	if f.Step == "promo_ids" {
+		ids := promoIDs(m.Text)
+		if len(ids) == 0 {
+			return show("Enter nonzero numeric chat IDs separated by commas.", f)
+		}
+		f.Step = "promo_source"
+		f.Recipients = ids
+		return show(fmt.Sprintf("✨ Saved %d destinations. Send one message to copy to these chats. Use /cancel to stop delivery.", len(ids)), f)
+	}
+	col := s.inbox()
+	key := M{"_id": v.Key, "state": "sending"}
+	var record struct {
+		Offset    int
+		Failed    []int64
+		Uncertain bool
+	}
+	if err := col.FindOne(ctx, key).Decode(&record); err != nil {
+		return "", nil, err
+	}
+	if record.Offset < 0 || record.Offset > len(f.Recipients) {
+		return "", nil, errors.New("invalid broadcast position")
+	}
+	if record.Offset == len(f.Recipients) || record.Uncertain {
+		summary := fmt.Sprintf("Delivered %d of %d copies. Failed destinations: %d.", record.Offset-len(record.Failed), len(f.Recipients), len(record.Failed))
+		if record.Uncertain && record.Offset < len(f.Recipients) {
+			summary += fmt.Sprintf(" Check chat %d before resending. Its delivery is unconfirmed. The remaining queue is paused for review.", f.Recipients[record.Offset])
+		}
+		for i, id := range record.Failed {
+			if i == 20 {
+				break
+			}
+			summary += fmt.Sprintf("\n%d", id)
+		}
+		if len(record.Failed) == 0 && !record.Uncertain {
+			summary = "✨ " + summary + " All destinations received the message."
+		}
+		if record.Uncertain {
+			p := autoPrompt(v.User, summary+" Use /cancel to close this review.")
+			p["message_id"] = mid
+			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
+			p["_keep"], p["_hold"] = true, true
+			return "editMessageText", p, nil
+		}
+		method, p, err := show(summary, conversation{})
+		if len(record.Failed) > 0 {
+			p["_keep"] = true
+		}
+		return method, p, err
+	}
+	dest := f.Recipients[record.Offset]
+	payload := M{"chat_id": dest, "from_chat_id": v.User, "message_id": m.ID}
+	if len(m.Markup.Rows) > 0 {
+		payload["reply_markup"] = M{"inline_keyboard": m.Markup.Rows}
+	}
+	out := s.api(ctx, "copyMessage", payload)
+	if !out.OK && out.Parameters.Wait > 0 {
+		return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
+	}
+	var sent Message
+	fields := M{"due": time.Now().UTC(), "offset": record.Offset + 1}
+	switch {
+	case out.OK && json.Unmarshal(out.Result, &sent) == nil && sent.ID > 0:
+		fields["last_receipt"] = sent.ID
+	case !out.OK && out.Code >= 400 && out.Code < 500 && out.Code != 429:
+		fields["failed"] = append(record.Failed, dest)
+	default:
+		fields["offset"] = record.Offset
+		fields["uncertain"] = true
+	}
+	return "wait", fields, nil
+}

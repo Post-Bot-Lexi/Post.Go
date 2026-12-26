@@ -171,7 +171,7 @@ func (s *Server) Init(ctx context.Context) error {
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "user", Value: 1}, {Key: "seq", Value: 1}}},
 		{Keys: bson.D{{Key: "expires", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)},
 	})
-	if err == nil && s.Features != nil {
+	if err == nil {
 		// Single Render instance. A crash after a worker handoff is ambiguous.
 		_, err = s.inbox().UpdateMany(ctx, M{"bot": s.Bot, "state": "sending"}, M{"$set": M{"state": "review"}})
 	}
@@ -307,9 +307,9 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			switch fields[0] {
 			case "/fake_buttons_settings":
 				u.Message.Text = "/fake_settings"
-			case "/anime", "/edit", "/change", "/copy_messages", "/copy_message", "/font_changer", "/allpromo":
+			case "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
 				u.Message.Text = "/unavailable"
-			case "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
+			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
 				if s.Owners[uid] && !strings.HasPrefix(fields[0], "/") {

@@ -22,6 +22,7 @@ import (
 )
 
 type reply struct {
+	Code        int `json:"error_code"`
 	Description string
 	OK          bool
 	Result      json.RawMessage
@@ -88,6 +89,12 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
 		return method, p, e
 	}
+	if action == "allpromo" {
+		return s.promo(ctx, v, mid, u.Message, conversation{})
+	}
+	if action == "font_changer" || mid != 0 && (action == "font_menu" || strings.HasPrefix(action, "font_style:")) {
+		return s.fontFlow(ctx, v, mid, action, nil)
+	}
 	if action == "caption" {
 		return s.captionFlow(ctx, v, mid, u.Message, conversation{}, action)
 	}
@@ -133,7 +140,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
-		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption")})
+		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption"), button("ғᴏɴᴛ", "font_menu")})
 	case "post":
 		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, back)
 	case "new", "drafts":
@@ -207,12 +214,19 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_flow")
 		source, _ := p["_source"].(int64)
 		delete(p, "_source")
+		keepSource, _ := p["_keep"].(bool)
+		delete(p, "_keep")
+		hold, _ := p["_hold"].(bool)
+		delete(p, "_hold")
 		actions := panelActions(p, v.Seq)
 		out := s.api(ctx, method, p)
 		var m Message
 		switch {
 		case out.OK && json.Unmarshal(out.Result, &m) == nil && m.ID > 0:
 			set["mid"] = m.ID
+			if hold {
+				state = "review"
+			}
 			if u.Message != nil && u.Message.OriginID == 0 && s.Owners[v.User] && switchesFeature(u.Message.Text) {
 				if err := s.leaveAuto(ctx, v.User, m.ID); err != nil {
 					state = "review"
@@ -241,6 +255,10 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						}
 						if source == input {
 							source = 0
+						}
+						if keepSource {
+							source = 0
+							input = 0
 						}
 						s.cleanAuto(ctx, v.User, m.ID, old.Mid, old.Preview, input, source)
 					}
