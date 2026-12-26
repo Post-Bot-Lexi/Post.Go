@@ -110,13 +110,20 @@ func Parse(s string) (Slot, int) {
 	}
 	return slot, seasonID
 }
+
+const MaxQualities = 8
+
+var qualityKey = regexp.MustCompile(`^[1-9][0-9]{2,3}$`)
+
+func ValidQuality(key string) bool { return qualityKey.MatchString(key) }
+
 func Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
-	if first < 1 || count < 1 || len(qualities) == 0 || len(src)%len(qualities) != 0 || len(src)/len(qualities) != count {
+	if first < 1 || count < 1 || len(qualities) == 0 || len(qualities) > MaxQualities || len(src)%len(qualities) != 0 || len(src)/len(qualities) != count {
 		return nil, fmt.Errorf("incomplete range of %d posts", len(src))
 	}
 	allowed := map[string]bool{}
 	for _, q := range qualities {
-		if allowed[q] || !(q == "480" || q == "720" || q == "1080" || q == "2160") {
+		if allowed[q] || !ValidQuality(q) {
 			return nil, fmt.Errorf("invalid quality %q", q)
 		}
 		allowed[q] = true

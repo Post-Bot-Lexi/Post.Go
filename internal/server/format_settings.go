@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ var formatFields = []formatField{
 	{"VideoCover", "ᴠɪᴅᴇᴏ ᴄᴏᴠᴇʀ", "Send a photo to use as the video cover in future Auto tasks."},
 	{"SeasonExtras", "ꜱᴇᴀꜱᴏɴ ᴇxᴛʀᴀꜱ", "Send text, a sticker or a media message to append after the season details. Up to five items are allowed."},
 	{"EpisodeExtras", "ᴇᴘɪꜱᴏᴅᴇ ᴇxᴛʀᴀꜱ", "Send text, a sticker or a media message to append after each episode. Up to five items are allowed."},
-	{"Qualities", "ǫᴜᴀʟɪᴛɪᴇꜱ", "Send one line per resolution in delivery order. Use 480, 720, 1080 or 2160. Optional fields follow the resolution, for example 720 | HD | FileBot."},
+	{"Qualities", "ǫᴜᴀʟɪᴛɪᴇꜱ", "Send one line per resolution in delivery order. Choose up to eight resolutions from 100p to 9999p. Optional fields follow the resolution, for example 720 | HD | FileBot."},
 	{"Columns", "ʙᴜᴛᴛᴏɴ ᴄᴏʟᴜᴍɴꜱ", "Send the number of quality buttons per row, from 1 to 4."},
 	{"ShowSeason", "ꜱᴇᴀꜱᴏɴ ᴛɪᴛʟᴇ", ""},
 	{"ShowEpisode", "ᴇᴘɪꜱᴏᴅᴇ ᴛɪᴛʟᴇ", ""},
@@ -111,8 +112,8 @@ func (c taskSettings) formatValue(k string, m *Message) any {
 		seen := map[string]bool{}
 		for line := range strings.SplitSeq(strings.TrimSpace(m.Text), "\n") {
 			parts := strings.Split(line, "|")
-			key := strings.TrimSpace(parts[0])
-			if len(parts) > 3 || !slices.Contains([]string{"480", "720", "1080", "2160"}, key) || seen[key] {
+			key := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parts[0])), "p")
+			if len(parts) > 3 || len(rows) >= auto.MaxQualities || !auto.ValidQuality(key) || seen[key] {
 				return nil
 			}
 			seen[key] = true

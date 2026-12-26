@@ -51,6 +51,7 @@ Run `go test -run '^$' -bench 'SeasonScan|NativeTaskPanel' -benchmem ./internal/
 
 * TestDirectChangeStream checks direct videos, counts and completion on the original message across restarts.
 * TestTaskDestinationIsolation runs two jobs with distinct destinations on each of the four task commands.
+* TestCustomResolutions and TestCustomResolutionScan check Auto settings with up to eight resolutions, invalid or duplicate entries and processing order for custom sizes.
 
 ## Release blockers
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
@@ -116,11 +117,11 @@ func parseBackup(raw []byte) (taskSettings, error) {
 	if _, e := backupBytes(c); e != nil {
 		return c, bad
 	}
-	if len(f.Qualities) == 0 || len(f.Qualities) > 4 || f.Columns < 0 || f.Columns > 4 {
+	if len(f.Qualities) == 0 || len(f.Qualities) > auto.MaxQualities || f.Columns < 0 || f.Columns > 4 {
 		return c, bad
 	}
 	for i, q := range f.Qualities {
-		if !slices.Contains([]string{"480", "720", "1080", "2160"}, q.Key) || slices.Contains(c.keys()[:i], q.Key) || q.Name == "" || q.Caption == "" || q.Button == "" || len([]rune(q.Button)) > 64 || q.Helper != "" && !slices.Contains(c.Helpers, q.Helper) {
+		if !auto.ValidQuality(q.Key) || slices.Contains(c.keys()[:i], q.Key) || q.Name == "" || q.Caption == "" || q.Button == "" || len([]rune(q.Button)) > 64 || q.Helper != "" && !slices.Contains(c.Helpers, q.Helper) {
 			return c, bad
 		}
 	}

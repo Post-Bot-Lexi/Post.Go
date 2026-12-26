@@ -174,3 +174,10 @@ func TestMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomResolutionScan(t *testing.T) {
+	rows, err := Scan([]Source{{1, 1, "Episode 01 1440p"}, {1, 2, "Episode 01 360p"}}, 1, 1, []string{"360", "1440"})
+	if err != nil || len(rows) != 2 || rows[0].ID != 2 || rows[1].ID != 1 {
+		t.Fatal(rows, err)
+	}
+}

@@ -77,3 +77,17 @@ func TestNativeFixedRoot(t *testing.T) {
 	hasBack(true)
 	h.harness.tap("root")
 }
+
+func TestCustomResolutions(t *testing.T) {
+	c := taskSettings{}
+	input := "240p\n360\n480\n540p\n720\n1080\n1440P | QHD\n2160"
+	rows, ok := c.formatValue("Qualities", &Message{Text: input}).([]quality)
+	if !ok || len(rows) != 8 || rows[6].Key != "1440" || rows[6].Button != "QHD" {
+		t.Fatal(rows)
+	}
+	for _, bad := range []string{input + "\n4320", "099", "10000", "360p\n360", "360pp"} {
+		if c.formatValue("Qualities", &Message{Text: bad}) != nil {
+			t.Fatal(bad)
+		}
+	}
+}
