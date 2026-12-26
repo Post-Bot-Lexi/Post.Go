@@ -143,6 +143,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if action == "mtproto_settings" || mid > 0 && strings.HasPrefix(action, "mt_") {
 		return s.accountPanel(ctx, v.User, mid, action)
 	}
+	if mid > 0 && strings.HasPrefix(action, "backup:") {
+		return s.backupPage(ctx, v.User, mid, action, nil)
+	}
 	if mid != 0 && strings.HasPrefix(action, "fmt:") {
 		return s.formatPanel(ctx, v.User, mid, action, nil)
 	}
@@ -337,7 +340,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			actions = panelActions(p, v.Seq)
 		}
 		var out reply
-		if flow.Step == "protected" || u.Callback != nil && strings.Contains(u.Callback.Data, ":owner:") {
+		if u.Callback != nil && strings.Contains(u.Callback.Data, ":backup:") || flow.Step == "protected" || u.Callback != nil && strings.Contains(u.Callback.Data, ":owner:") {
 			out = s.nested(ctx, method, p)
 		} else {
 			out = s.api(ctx, method, p)

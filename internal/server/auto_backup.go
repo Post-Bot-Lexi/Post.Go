@@ -1,0 +1,324 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"html"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+const maxBackup = 98304 + 512
+
+var backupReference = regexp.MustCompile(`^[A-Za-z0-9_-]{1,512}$`)
+var credentialsInBackup = regexp.MustCompile(`(?i)mongodb(?:\+srv)?://|\b\d{6,}:[A-Za-z0-9_-]{24,}|(?:api_hash|mt_session|bot_token|password)\s*[:=]`)
+
+type backupSettings struct {
+	Processing, Delivery []int64
+	Helpers              []string
+	Audio, Branding      string
+	Links                int64         `bson:"links_channel"`
+	Format               episodeFormat `bson:",inline"`
+}
+
+func backupBytes(c taskSettings) ([]byte, error) {
+	raw, e := bson.Marshal(backupSettings{c.Processing, c.Final, c.Helpers, c.Audio, c.Branding, c.Links, c.Format})
+	if e != nil {
+		return nil, e
+	}
+	var data M
+	if e = bson.Unmarshal(raw, &data); e != nil {
+		return nil, e
+	}
+	body, e := bson.MarshalExtJSON(M{"schema": 1, "defaults_version": 1, "settings": data}, false, false)
+	if len(body) > maxBackup || credentialsInBackup.Match(body) {
+		return nil, errors.New("invalid backup")
+	}
+	return body, e
+}
+func uniqueJSON(dec *json.Decoder, depth int) bool {
+	if depth > 24 {
+		return false
+	}
+	token, e := dec.Token()
+	if e != nil {
+		return false
+	}
+	if token != json.Delim('{') && token != json.Delim('[') {
+		return true
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if token == json.Delim('{') {
+			key, err := dec.Token()
+			k, ok := key.(string)
+			if err != nil || !ok || seen[k] || strings.HasPrefix(k, "$") || strings.Contains(k, ".") {
+				return false
+			}
+			seen[k] = true
+		}
+		if !uniqueJSON(dec, depth+1) {
+			return false
+		}
+	}
+	_, e = dec.Token()
+	return e == nil
+}
+func parseBackup(raw []byte) (taskSettings, error) {
+	var c taskSettings
+	bad := errors.New("invalid backup")
+	var root struct {
+		Schema   int
+		Version  int `json:"defaults_version"`
+		Settings json.RawMessage
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if len(raw) > maxBackup || credentialsInBackup.Match(raw) || !uniqueJSON(json.NewDecoder(bytes.NewReader(raw)), 0) || dec.Decode(&root) != nil || dec.Decode(new(any)) != io.EOF || root.Schema != 1 || root.Version != 1 {
+		return c, bad
+	}
+	var b backupSettings
+	if bson.UnmarshalExtJSON(root.Settings, false, &b) != nil || len(b.Helpers) == 0 || parseSetting("helpers", strings.Join(b.Helpers, ",")) == nil || b.Links >= 0 {
+		return c, bad
+	}
+	c = taskSettings{Processing: b.Processing, Final: b.Delivery, Links: b.Links, Helpers: b.Helpers, Audio: b.Audio, Branding: b.Branding, Format: b.Format}
+	for _, ids := range [][]int64{c.Processing, c.Final} {
+		if len(ids) == 0 || len(ids) > 8 {
+			return c, bad
+		}
+		for i, id := range ids {
+			if id >= 0 || id <= -(1<<52) || slices.Contains(ids[:i], id) {
+				return c, bad
+			}
+		}
+	}
+	f := b.Format
+	for _, file := range []string{f.VideoCover, f.PosterPhoto} {
+		if file != "" && !backupReference.MatchString(file) {
+			return c, bad
+		}
+	}
+	for _, name := range b.Helpers {
+		if !helperName.MatchString(name) {
+			return c, bad
+		}
+	}
+	if _, e := backupBytes(c); e != nil {
+		return c, bad
+	}
+	if len(f.Qualities) == 0 || len(f.Qualities) > 4 || f.Columns < 0 || f.Columns > 4 {
+		return c, bad
+	}
+	for i, q := range f.Qualities {
+		if !slices.Contains([]string{"480", "720", "1080", "2160"}, q.Key) || slices.Contains(c.keys()[:i], q.Key) || q.Name == "" || q.Caption == "" || q.Button == "" || len([]rune(q.Button)) > 64 || q.Helper != "" && !slices.Contains(c.Helpers, q.Helper) {
+			return c, bad
+		}
+	}
+	for _, t := range []*formatTemplate{f.Video, f.Poster, f.Counter, f.Heading} {
+		if t == nil {
+			continue
+		}
+		if t.Text == "" || len([]rune(t.Text)) > 4096 {
+			return c, bad
+		}
+		if len(t.Buttons) > 0 {
+			rows, err := keyboard(t.Buttons)
+			if err != nil {
+				return c, bad
+			}
+			t.Buttons = rows
+		}
+	}
+	for _, group := range [][]extraItem{f.SeasonExtras, f.EpisodeExtras} {
+		if len(group) > 5 {
+			return c, bad
+		}
+		for _, item := range group {
+			if item.Kind != "text" && !backupReference.MatchString(item.ID) {
+				return c, bad
+			}
+			if _, _, e := item.request(1); e != nil {
+				return c, bad
+			}
+		}
+	}
+	for _, v := range []string{c.Audio, c.Branding} {
+		if v != "" && parseSetting("audio", v) == nil {
+			return c, bad
+		}
+	}
+	return c, nil
+}
+func (s *Server) readBackup(ctx context.Context, id string) ([]byte, error) {
+	r := s.nested(ctx, "getFile", M{"file_id": id})
+	var file struct {
+		Path string `json:"file_path"`
+		Size int64  `json:"file_size"`
+	}
+	if !r.OK || json.Unmarshal(r.Result, &file) != nil || file.Size > maxBackup || !telegramPath.MatchString(file.Path) {
+		return nil, errors.New("invalid file")
+	}
+	req, e := http.NewRequestWithContext(ctx, "GET", "https://api.telegram.org/file/bot"+s.Token+"/"+file.Path, nil)
+	if e != nil {
+		return nil, e
+	}
+	response, e := s.fileResponse(req)
+	if e != nil {
+		return nil, e
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		return nil, errors.New("file unavailable")
+	}
+	return io.ReadAll(io.LimitReader(response.Body, maxBackup+1))
+}
+func (s *Server) sendBackup(ctx context.Context, uid int64, data []byte) error {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if e := w.WriteField("chat_id", fmt.Sprint(uid)); e != nil {
+		return e
+	}
+	part, e := w.CreateFormFile("document", "auto-settings.json")
+	if e != nil {
+		return e
+	}
+	if _, e = part.Write(data); e != nil {
+		return e
+	}
+	if e = w.Close(); e != nil {
+		return e
+	}
+	r := retryRejected(ctx, func() reply {
+		return s.request(ctx, "sendDocument", w.FormDataContentType(), bytes.NewReader(buf.Bytes()))
+	})
+	var receipt Message
+	if !r.OK || json.Unmarshal(r.Result, &receipt) != nil || receipt.ID <= 0 {
+		return errors.New("unconfirmed export")
+	}
+	return nil
+}
+func (s *Server) applyBackup(ctx context.Context, uid int64, c, prior taskSettings) error {
+	if !s.Owners[uid] {
+		return errors.New("unauthorized")
+	}
+	for _, route := range []struct {
+		ids   []int64
+		field string
+	}{{c.Processing, "change_chats"}, {c.Final, "anime_chats"}, {[]int64{c.Links}, "links_chat"}} {
+		p := Picker{User: uid, Field: route.field}
+		for _, id := range route.ids {
+			if e := s.selectDestination(ctx, &p, uid, 0, id, 8); e != nil {
+				return e
+			}
+		}
+	}
+	set := M{"go_auto_change_chats": c.Processing, "go_auto_anime_chats": c.Final, "go_auto_helpers": c.Helpers, "go_auto_links_chat": c.Links, "go_auto_audio": c.Audio, "go_auto_branding": c.Branding}
+	f := c.Format
+	raw, e := json.Marshal(f)
+	if e != nil {
+		return e
+	}
+	var fields map[string]json.RawMessage
+	if e = json.Unmarshal(raw, &fields); e != nil {
+		return e
+	}
+	for k, v := range fields {
+		set["go_format_"+k] = fmt.Sprintf(`{"%s":%s}`, k, v)
+	}
+	old, e := backupBytes(prior)
+	if e != nil {
+		return e
+	}
+	current, e := s.installation(ctx)
+	if e != nil {
+		return e
+	}
+	delete(current, "_id")
+	for key := range set {
+		delete(current, key)
+	}
+	filter := M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}
+	if _, e = s.DB.Collection("settings").UpdateOne(ctx, filter, M{"$push": M{"versions": M{"$each": []M{{"data": old, "time": time.Now().UTC(), "owner": uid}}, "$position": 0, "$slice": 10}}}, options.UpdateOne().SetUpsert(true)); e != nil {
+		return e
+	}
+	_, e = s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, M{"$set": set, "$setOnInsert": current}, options.UpdateOne().SetUpsert(true))
+	return e
+}
+
+func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, m *Message) (string, M, error) {
+	if !s.Owners[uid] {
+		return "", nil, errors.New("owner required")
+	}
+	show := func(body string, flow conversation, rows ...[]M) (string, M, error) {
+		p := panel(uid, "Auto backup", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "auto_settings")})...)
+		p["message_id"] = mid
+		p["_flow"] = flow
+		return "editMessageText", p, nil
+	}
+	d, e := s.installation(ctx)
+	if e != nil {
+		return "", nil, e
+	}
+	var current taskSettings
+	b, e := json.Marshal(d)
+	if e != nil {
+		return "", nil, e
+	}
+	if e = json.Unmarshal(b, &current); e != nil {
+		return "", nil, e
+	}
+	if e = s.autoSnapshot(ctx, d, &current); e != nil {
+		return "", nil, e
+	}
+	var raw []byte
+	switch action {
+	case "backup:save":
+		raw, e = backupBytes(current)
+		if e != nil {
+			return show("Check your settings for sensitive values or excessive content before exporting.", conversation{})
+		}
+		if e = s.sendBackup(ctx, uid, raw); e != nil {
+			return "", nil, e
+		}
+		return show("✨ The current Auto settings were sent as a JSON document.", conversation{})
+	case "backup:load":
+		return show("Send the Auto settings JSON backup to review its destinations before restoring.", conversation{Step: "backup"})
+	case "backup:input":
+		if m != nil && m.Document != nil {
+			raw, e = s.readBackup(ctx, m.Document.ID)
+		}
+	case "backup:previous":
+		var history struct{ Versions []struct{ Data []byte } }
+		if s.DB.Collection("settings").FindOne(ctx, M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}, options.FindOne().SetProjection(M{"versions": M{"$slice": 1}})).Decode(&history) != nil || len(history.Versions) == 0 {
+			return show("There is no earlier import available for this installation.", conversation{})
+		}
+		raw = history.Versions[0].Data
+	case "backup:apply":
+		ui, err := s.readUI(ctx, uid)
+		if err != nil || ui.Mid != mid || ui.Flow.Step != "restore" {
+			return "", nil, err
+		}
+		raw = []byte(ui.Flow.Link)
+	}
+	candidate, err := parseBackup(raw)
+	if e != nil || err != nil {
+		return show("This backup is incomplete or unsupported. Send a valid Auto settings JSON document.", conversation{Step: "backup"})
+	}
+	if action == "backup:apply" {
+		if err = s.applyBackup(ctx, uid, candidate, current); err != nil {
+			return show("Could not restore the settings. Check storage and chat permissions before trying again.", conversation{})
+		}
+		return show("✨ Settings restored. New Auto tasks will use this configuration.", conversation{})
+	}
+	return show(fmt.Sprintf("Review the destinations and File Bots before replacing your Auto settings.\nProcessing · %v\nDelivery · %v\nLinks · %d\nFile Bots · %s\nQualities · %s", candidate.Processing, candidate.Final, candidate.Links, html.EscapeString(strings.Join(candidate.Helpers, ", ")), strings.Join(candidate.keys(), ", ")), conversation{Step: "restore", Link: string(raw)}, []M{button("ʀᴇꜱᴛᴏʀᴇ", "backup:apply")})
+}

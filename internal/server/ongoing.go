@@ -121,6 +121,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 	if strings.HasPrefix(f.Step, "fmt:input:") && m != nil {
 		return s.formatPanel(ctx, v.User, mid, f.Step, m)
 	}
+	if f.Step == "backup" && m != nil {
+		return s.backupPage(ctx, v.User, mid, "backup:input", m)
+	}
 	if f.Step == "capture" && m != nil {
 		return s.captureDraft(ctx, v.User, mid, f.Link, m)
 	}

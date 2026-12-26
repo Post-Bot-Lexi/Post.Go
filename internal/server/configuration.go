@@ -102,7 +102,7 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		rows = append(rows, row)
 	}
 	if key == "auto_settings" && s.NativeQueues {
-		rows = append(rows, []M{button("ᴛᴇᴍᴘʟᴀᴛᴇꜱ ᴀɴᴅ ᴍᴇᴅɪᴀ", "fmt:home")})
+		rows = append(rows, []M{button("ᴛᴇᴍᴘʟᴀᴛᴇꜱ ᴀɴᴅ ᴍᴇᴅɪᴀ", "fmt:home")}, []M{button("ᴇxᴘᴏʀᴛ", "backup:save"), button("ɪᴍᴘᴏʀᴛ", "backup:load"), button("ᴘʀᴇᴠɪᴏᴜꜱ", "backup:previous")})
 	}
 	rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
 	return panel(uid, page.Title+" settings", body, rows...), nil
