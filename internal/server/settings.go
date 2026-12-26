@@ -207,7 +207,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			if limit == 1 {
 				value = p.Selected[0]
 			}
-			if e = s.installationSet(ctx, p.Field, value); e != nil {
+			if e = s.saveSetting(ctx, p.Page, p.Field, value); e != nil {
 				return "", nil, true, e
 			}
 			if e = closePicker(); e != nil {

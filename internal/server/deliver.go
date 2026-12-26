@@ -87,6 +87,22 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			return
 		}
 		c.Phase = "deliver"
+		if q.Kind == "anime" {
+			if len(x.j.Manual) > 0 {
+				links, e := x.j.orderedLinks()
+				if e != nil {
+					x.hold("Check episode links.")
+					return
+				}
+				c.Links = links
+			}
+			if x.j.LinkLast > 0 {
+				for id := x.j.LinkFirst; id <= x.j.LinkLast; id++ {
+					c.Receipts = append(c.Receipts, helpers.Input{ID: id})
+				}
+				c.Phase = "helpers"
+			}
+		}
 		if x.j.First > 0 {
 			c.Phase = "probe"
 		}
@@ -125,7 +141,15 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 				x.hold("Missing quality configuration.")
 				return
 			}
-			items, err := auto.Scan(c.Sources, 1, len(c.Sources)/len(keys), keys)
+			first := 0
+			for _, source := range c.Sources {
+				slot, _ := auto.Parse(source.Caption)
+				if slot.Episode > 0 && (first == 0 || first > slot.Episode) {
+					first = slot.Episode
+				}
+			}
+			c.Offset = max(0, first-1)
+			items, err := auto.Scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys)
 			if err != nil {
 				x.hold("Check the episode order and missing or duplicated qualities.")
 				return
@@ -155,6 +179,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		c.Index = 0
 		c.Target = 0
 		c.Phase = "publish"
+		if q.Kind == "anime" {
+			c.Phase = "deliver"
+		}
 	case "publish":
 		if !x.publish() {
 			return
@@ -235,8 +262,11 @@ func (x *execution) deliver() bool {
 			}
 		}
 		if q.Kind == "auto" {
+			if q.Config.Format.VideoCover != "" {
+				p["cover"] = q.Config.Format.VideoCover
+			}
 			n := len(q.Config.Format.Qualities)
-			if err := q.Config.applyFormat(p, cover, "video", c.Index/n, c.Index%n); err != nil {
+			if err := q.Config.applyFormat(p, cover, "video", c.Offset+c.Index/n, c.Index%n); err != nil {
 				x.hold("Check the season details and video caption template.")
 				return false
 			}
@@ -247,8 +277,8 @@ func (x *execution) deliver() bool {
 				caption, entities = cover.Text, cover.TextEntities
 			}
 			if caption != "" && !strings.EqualFold(caption, "none") {
-				span := j.ToQuality - j.FromQuality + 1
-				value, formatted, e := expandPost(caption, entities, c.Index/span, j.FromQuality+c.Index%span)
+				position, stage := j.qualityPosition(c.Index)
+				value, formatted, e := expandPost(caption, entities, position, stage)
 				if e != nil {
 					x.hold("The caption formatting could not be preserved.")
 					return false
@@ -262,6 +292,10 @@ func (x *execution) deliver() bool {
 		}
 	}
 	if q.Kind == "anime" && c.Index >= j.Intro {
+		if len(c.Links) > 0 && j.applyLinks(&src, ordinal, c.Links) != nil {
+			x.hold("Check generated links.")
+			return false
+		}
 		text, raw := src.Text, src.TextEntities
 		if text == "" {
 			text, raw = src.Caption, src.Entities
@@ -372,7 +406,11 @@ func (x *execution) links() error {
 	defer func() { x.ctx = parent }()
 
 	cfg := x.q.Config
-	input := helpers.Config{Source: cfg.Processing[0], Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
+	source := x.j.LinkChat
+	if x.q.Kind == "auto" {
+		source = cfg.Processing[0]
+	}
+	input := helpers.Config{Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
 	save := func(p helpers.Progress) error {
 		r, e := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": M{"progress.progress": p}})
 		if e != nil || r.MatchedCount != 1 {
@@ -408,6 +446,9 @@ func (x *execution) publish() bool {
 	dest := x.q.Config.Final[c.Target]
 	p := M{"chat_id": dest, "photo": cover.Photo[len(cover.Photo)-1].ID}
 	method := "sendPhoto"
+	if c.Part == 0 && c.Offset > 0 {
+		c.Part = 2
+	}
 	if c.Part == 0 && f.ShowSeason != nil && !*f.ShowSeason {
 		c.Part = 1
 	}
@@ -429,16 +470,42 @@ func (x *execution) publish() bool {
 	case 2:
 		method = "sendMessage"
 		p = M{"chat_id": dest}
-		e = cfg.applyFormat(p, cover, "episode", c.Index, 0)
+		e = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0)
 	case 3:
 		var row []M
 		for i, quality := range f.Qualities {
 			label := quality.Button
 			row = append(row, M{"text": label, "url": c.Links[c.Index*n+i].URL})
 		}
-		e = cfg.applyFormat(p, cover, "poster", c.Index, 0)
+		e = cfg.applyFormat(p, cover, "poster", c.Offset+c.Index, 0)
 		p["show_caption_above_media"] = f.Above
-		p["reply_markup"] = M{"inline_keyboard": [][]M{row}}
+		if f.PosterPhoto != "" {
+			p["photo"] = f.PosterPhoto
+		}
+		var rows [][]M
+		columns := f.Columns
+		if columns < 1 || columns > 4 {
+			columns = 2
+		}
+		for len(row) > 0 {
+			k := min(len(row), columns)
+			rows = append(rows, row[:k])
+			row = row[k:]
+		}
+		if f.Poster != nil {
+			rows = append(rows, f.Poster.Buttons...)
+		}
+		p["reply_markup"] = M{"inline_keyboard": rows}
+	case 4, 5:
+		extras := f.SeasonExtras
+		if c.Part == 5 {
+			extras = f.EpisodeExtras
+		}
+		if c.Extra >= len(extras) {
+			x.hold("Check saved extra items.")
+			return false
+		}
+		method, p, e = extras[c.Extra].request(dest)
 	}
 	if e != nil {
 		x.hold("Check the saved caption template.")
@@ -455,8 +522,33 @@ func (x *execution) publish() bool {
 		c.After = "publish"
 		c.Phase = "pin"
 	}
-	c.Part++
-	if c.Part == 4 {
+	switch c.Part {
+	case 0, 2:
+		c.Part++
+	case 1:
+		c.Part = 2
+		if len(f.SeasonExtras) > 0 {
+			c.Part = 4
+		}
+	case 3:
+		c.Part = 6
+		if len(f.EpisodeExtras) > 0 {
+			c.Part = 5
+		}
+	case 4:
+		c.Extra++
+		if c.Extra == len(f.SeasonExtras) {
+			c.Part = 2
+			c.Extra = 0
+		}
+	case 5:
+		c.Extra++
+		if c.Extra == len(f.EpisodeExtras) {
+			c.Part = 6
+			c.Extra = 0
+		}
+	}
+	if c.Part == 6 {
 		c.Index++
 		c.Part = 2
 		if c.Index*n == len(c.Links) {

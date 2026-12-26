@@ -351,3 +351,115 @@ func TestNativeEnvironment(t *testing.T) {
 		t.Fatal(d, e)
 	}
 }
+
+func TestNativeAnimeLinks(t *testing.T) {
+	for _, mode := range []string{"bulk", "generate"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newNative(t)
+			h.command("/anime")
+			mid := h.ui().Mid
+			h.tap("posts")
+			h.dispatch(M{"text": "Episode {0count}", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "480p", "url": "https://example.org/low"}, {"text": "720p", "url": "https://example.org/mid"}, {"text": "1080p", "url": "https://example.org/high"}, {"text": "More", "url": "https://example.org/more"}}}}})
+			h.tap("done")
+			h.tap(mode)
+			want := []string{"100", "101", "102"}
+			if mode == "bulk" {
+				h.command("Episode 01 1080p https://t.me/FileBot?start=high")
+				h.command("Episode 01 480p https://t.me/FileBot?start=low")
+				h.command("Episode 01 720p https://t.me/FileBot?start=mid")
+				h.tap("done")
+				want = []string{"low", "mid", "high"}
+			} else {
+				h.forward(100)
+				h.forward(102)
+			}
+			if h.ui().Queue.Step != "ready" {
+				t.Fatal(h.ui().Queue.Step, h.calls)
+			}
+			h.tap("start")
+			h.drain()
+			sent, report := 0, 0
+			for _, c := range h.calls {
+				if c.Method == "sendMessage" && c.Body["text"] == "Episode 01" {
+					sent++
+					row := c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)[0].([]any)
+					for i, v := range append(want, "more") {
+						url := "https://t.me/FileBot?start=" + v
+						if i == 3 {
+							url = "https://example.org/more"
+						}
+						if row[i].(map[string]any)["url"] != url {
+							t.Fatal(row)
+						}
+					}
+				}
+				if c.Method == "editMessageText" && int64(c.Body["message_id"].(float64)) == mid && strings.Contains(fmt.Sprint(c.Body["text"]), "✨ Delivery complete") {
+					report++
+				}
+			}
+			if sent != 1 || report != 1 {
+				t.Fatal(h.calls)
+			}
+		})
+	}
+}
+
+func TestNativeAutoExtras(t *testing.T) {
+	h := newNative(t)
+	cfg := M{"audio": "Original", "season_sticker": []M{{"kind": "sticker", "file_id": "startSticker"}}, "episode_sticker": []M{{"kind": "text", "text": "Episode footer"}, {"kind": "video_note", "file_id": "note"}}, "poster_photo": "customPoster", "video_cover": "customCover", "button_columns": 1, "poster_caption": M{"text": "Episode {0count}", "buttons": [][]M{{{"text": "My Channel", "url": "https://example.org"}}}}}
+	if _, e := h.DB.Collection("settings").InsertOne(t.Context(), M{"_id": "auto", "settings": cfg, "revision": 3}); e != nil {
+		t.Fatal(e)
+	}
+	h.command("/auto_settings")
+	h.harness.tap("cfg:auto_settings:audio")
+	h.command("Updated")
+	h.command("/auto")
+	if h.ui().Queue.Config.Audio != "Updated" {
+		t.Fatal(h.ui().Queue.Config)
+	}
+	h.rangeTask("auto", 100)
+	h.tap("start")
+	h.drain()
+	var events []string
+	for _, c := range h.calls {
+		switch c.Method {
+		case "sendVideo":
+			if c.Body["cover"] != "customCover" {
+				t.Fatal(c)
+			}
+		case "sendSticker":
+			events = append(events, fmt.Sprint(c.Body["sticker"]))
+		case "sendVideoNote":
+			events = append(events, fmt.Sprint(c.Body["video_note"]))
+		case "sendMessage":
+			if c.Body["text"] == "Episode footer" {
+				events = append(events, "footer")
+			}
+		case "sendPhoto":
+			if c.Body["photo"] == "customPoster" {
+				rows := c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
+				if len(rows) != 4 || !strings.Contains(fmt.Sprint(rows[3]), "My Channel") {
+					t.Fatal(rows)
+				}
+				events = append(events, "poster")
+			}
+		}
+	}
+	if fmt.Sprint(events) != "[startSticker poster footer note]" {
+		t.Fatal(events, h.calls)
+	}
+}
+
+func TestChangeQualityPositions(t *testing.T) {
+	j := jobInput{FromQuality: 1, ToQuality: 2, Shift: 2}
+	for i, w := range [][2]int{{0, 1}, {1, 1}, {0, 2}, {1, 2}, {0, 2}} {
+		a, b := j.qualityPosition(i)
+		if a != w[0] || b != w[1] {
+			t.Fatal(i, a, b)
+		}
+	}
+	j.Shift = 0
+	if a, b := j.qualityPosition(3); a != 1 || b != 2 {
+		t.Fatal(a, b)
+	}
+}

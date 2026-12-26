@@ -29,11 +29,14 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
-	Intro, Repeat, FromQuality, ToQuality int
-	Mid, Chat, First, Last                int64
-	Cover                                 []byte
-	Posts                                 [][]byte
-	FirstButtons, LastButtons             []byte
+	Manual                                       []episodeLink
+	Keys                                         []string
+	LinkChat, LinkFirst, LinkLast                int64
+	Intro, Repeat, FromQuality, ToQuality, Shift int
+	Mid, Chat, First, Last                       int64
+	Cover                                        []byte
+	Posts                                        [][]byte
+	FirstButtons, LastButtons                    []byte
 }
 type workQueue struct {
 	Kind, Step       string
@@ -48,17 +51,17 @@ type taskUI struct {
 	Queue        *workQueue
 }
 type deliveryCursor struct {
-	Phase                     string
-	Job                       int
-	Pin, PinChat              int64
-	After                     string
-	Order                     []int64
-	Sources                   []auto.Source
-	Index, Target, Part, Sent int
-	Probe                     []byte
-	Receipts                  []helpers.Input
-	Links                     []helpers.Link
-	Progress                  helpers.Progress
+	Phase                                    string
+	Job                                      int
+	Pin, PinChat                             int64
+	After                                    string
+	Order                                    []int64
+	Sources                                  []auto.Source
+	Index, Target, Part, Sent, Extra, Offset int
+	Probe                                    []byte
+	Receipts                                 []helpers.Input
+	Links                                    []helpers.Link
+	Progress                                 helpers.Progress
 }
 
 func (s *Server) taskKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
@@ -140,11 +143,21 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "replacement":
 		body = "Send the replacement text, caption or media for the selected post."
 		back()
+	case "bulk":
+		body = fmt.Sprintf("Send Telegram links labelled with the episode and quality. Saved links · %d", len(j.Manual))
+		add("ᴅᴏɴᴇ", "done")
+		back()
+	case "link_first":
+		body = "Forward the first video to send to the configured File Bots."
+		back()
+	case "link_last":
+		body = "Forward the final video in the same chat. Include all configured qualities."
+		back()
 	case "repeat":
 		body = "Send the number of times to publish the episode templates. Introductory posts are sent once."
 		back()
 	case "qualities":
-		body = "Send the first and last quality for each episode, for example 480 1080. Available resolutions are 480, 720, 1080 and 2160."
+		body = "Send the first and last resolutions, such as 480 1080. For groups of 12 episodes per quality, send 480 1080 12. Choose from 480, 720, 1080 and 2160."
 		back()
 	case "ready":
 		body = fmt.Sprintf("✨ Task %d saved. Start delivery or add another task to this queue.", len(q.Jobs))
@@ -154,6 +167,16 @@ func (q *workQueue) view(uid int64, note string) M {
 		if q.Kind == "anime" && len(j.Posts) > j.Intro {
 			body += fmt.Sprintf("\nTemplate repetitions · %d", max(1, j.Repeat))
 			add("ʀᴇᴘᴇᴛɪᴛɪᴏɴꜱ", "repeat")
+			if len(j.templateQualities()) > 0 {
+				add("✚ ᴀᴅᴅ ʟɪɴᴋꜱ", "bulk")
+				add("ɢᴇɴᴇʀᴀᴛᴇ ʟɪɴᴋꜱ", "generate")
+			}
+			if len(j.Manual) > 0 {
+				body += fmt.Sprintf("\nSaved links · %d", len(j.Manual))
+			}
+			if j.LinkLast > 0 {
+				body += fmt.Sprintf("\nVideo range · %d–%d", j.LinkFirst, j.LinkLast)
+			}
 		}
 		if q.Kind == "change" {
 			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "qualities")
@@ -232,7 +255,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 		q.newJob()
 		if cmd == "auto" {
-			if s.autoDefaults(ctx, &q.Config) != nil {
+			if s.autoSnapshot(ctx, d, &q.Config) != nil {
 				finish("review")
 				return true
 			}
@@ -255,6 +278,21 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 		switch {
 		case action == "start" && q.Step == "ready":
+			for _, job := range q.Jobs {
+				if len(job.Manual) > 0 {
+					if _, e := job.orderedLinks(); e != nil {
+						note = e.Error()
+						break
+					}
+				}
+				if job.LinkLast > 0 && (job.LinkLast-job.LinkFirst+1 != int64(max(1, job.Repeat)*len(job.Keys)) || q.Config.Links >= 0) {
+					note = "Check your video range and links channel."
+					break
+				}
+			}
+			if note != "" {
+				break
+			}
 			if (q.Kind == "change" || q.Kind == "auto") && len(q.Config.Processing) == 0 {
 				note = "Set a processing chat in /change_settings first."
 			} else if (q.Kind == "anime" || q.Kind == "auto") && len(q.Config.Final) == 0 {
@@ -273,7 +311,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			}
 		case action == "back":
 			switch q.Step {
-			case "qualities", "repeat":
+			case "link_last":
+				q.Step = "link_first"
+			case "qualities", "repeat", "bulk", "link_first":
 				q.Step = "ready"
 			case "ready":
 				switch q.Kind {
@@ -303,6 +343,23 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			default:
 				finish("done")
 				return true
+			}
+		case (action == "bulk" || action == "generate") && q.Kind == "anime" && q.Step == "ready":
+			j.Keys = j.templateQualities()
+			if len(j.Keys) == 0 || len(q.Config.Helpers) == 0 {
+				note = "Configure File Bots and use labelled quality buttons."
+			} else if action == "bulk" {
+				q.Step = "bulk"
+			} else {
+				q.Step = "link_first"
+			}
+		case action == "done" && q.Step == "bulk":
+			if _, e := j.orderedLinks(); e != nil {
+				note = e.Error()
+			} else {
+				j.LinkFirst = 0
+				j.LinkLast = 0
+				q.Step = "ready"
 			}
 		case action == "repeat" && q.Kind == "anime" && q.Step == "ready" && len(j.Posts) > j.Intro:
 			q.Step = "repeat"
@@ -360,6 +417,30 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						note = "✨ Destination added."
 					}
 				}
+			case "bulk":
+				items, e := linkInputs(m, q.Config.Helpers)
+				if e != nil || !j.addLinks(items) {
+					note = "Check the helper, episode and quality. Each slot needs a unique link."
+				} else {
+					note = "✨ Links saved."
+				}
+			case "link_first", "link_last":
+				chat, id := s.bounds(ctx, m)
+				if chat >= 0 || id <= 0 {
+					note = "Choose a video with a visible source."
+				} else if q.Step == "link_first" {
+					j.LinkChat = chat
+					j.LinkFirst = id
+					j.LinkLast = 0
+					q.Step = "link_last"
+				} else if len(j.Keys) == 0 || chat != j.LinkChat || id < j.LinkFirst || id-j.LinkFirst >= 10000 || (id-j.LinkFirst+1)%int64(len(j.Keys)) != 0 {
+					note = "Choose a complete range with all video qualities."
+				} else {
+					j.LinkLast = id
+					j.Repeat = int(id-j.LinkFirst+1) / len(j.Keys)
+					j.Manual = nil
+					q.Step = "ready"
+				}
 			case "repeat":
 				n, e := strconv.Atoi(strings.TrimSpace(m.Text))
 				if e != nil || n < 1 || n > 10000 {
@@ -371,9 +452,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			case "qualities":
 				names := []string{"480", "720", "1080", "2160"}
 				parts := strings.Fields(m.Text)
-				if len(parts) != 2 || slices.Index(names, parts[0]) < 0 || slices.Index(names, parts[1]) < slices.Index(names, parts[0]) {
+				shift := 0
+				if len(parts) == 3 {
+					shift, _ = strconv.Atoi(parts[2])
+				}
+				if len(parts) < 2 || len(parts) > 3 || len(parts) == 3 && (shift < 1 || shift > 10000) || slices.Index(names, parts[0]) < 0 || slices.Index(names, parts[1]) < slices.Index(names, parts[0]) {
 					note = "Choose a valid range in ascending order."
 				} else {
+					j.Shift = shift
 					j.FromQuality = slices.Index(names, parts[0])
 					j.ToQuality = slices.Index(names, parts[1])
 					q.Step = "ready"
@@ -513,4 +599,12 @@ func (s *Server) nativeRaw(v *Entry) error {
 		v.Raw = raw
 	}
 	return err
+}
+
+func (j jobInput) qualityPosition(index int) (int, int) {
+	if j.Shift > 0 {
+		return index % j.Shift, min(j.ToQuality, j.FromQuality+index/j.Shift)
+	}
+	span := max(1, j.ToQuality-j.FromQuality+1)
+	return index / span, j.FromQuality + index%span
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html"
 	"regexp"
@@ -74,6 +75,20 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 	if e != nil {
 		return nil, e
 	}
+	if key == "auto_settings" && s.NativeQueues {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		var c taskSettings
+		if err = json.Unmarshal(raw, &c); err != nil {
+			return nil, err
+		}
+		if err = s.autoSnapshot(ctx, doc, &c); err != nil {
+			return nil, err
+		}
+		doc = M{"audio": c.Audio, "branding": c.Branding, "helpers": c.Helpers, "change_chats": c.Processing, "anime_chats": c.Final, "links_chat": c.Links}
+	}
 	body := note + "Select a setting to update it or remove a saved value."
 	rows := [][]M{}
 	for _, k := range page.Fields {
@@ -127,7 +142,7 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 			}
 			return "editMessageText", p, nil
 		}
-		if e := s.installationSet(ctx, k, value); e != nil {
+		if e := s.saveSetting(ctx, key, k, value); e != nil {
 			return "", nil, e
 		}
 		note = "✨ Settings updated.\n"
@@ -141,4 +156,29 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 		return "editMessageText", p, nil
 	}
 	return "sendMessage", p, nil
+}
+
+// Keep native Auto overrides separate from the shared installation and the
+// Python revision history. Apply them only when taking a new queue snapshot.
+func (s *Server) saveSetting(ctx context.Context, page, key string, value any) error {
+	if page == "auto_settings" && s.NativeQueues {
+		key = "go_auto_" + key
+	}
+	return s.installationSet(ctx, key, value)
+}
+func (s *Server) autoSnapshot(ctx context.Context, d M, c *taskSettings) error {
+	if e := s.autoDefaults(ctx, c); e != nil {
+		return e
+	}
+	changes := M{}
+	for _, key := range pages["auto_settings"].Fields {
+		if v, ok := d["go_auto_"+key]; ok {
+			changes[key] = v
+		}
+	}
+	b, e := json.Marshal(changes)
+	if e != nil {
+		return e
+	}
+	return json.Unmarshal(b, c)
 }

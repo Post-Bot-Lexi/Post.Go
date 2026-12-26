@@ -17,18 +17,29 @@ import (
 
 type quality struct{ Key, Name, Caption, Button, Helper string }
 type formatTemplate struct {
+	Buttons  [][]M
 	Text     string
 	Entities []M
 }
+type extraItem struct {
+	Kind, Text string
+	ID         string `bson:"file_id"`
+	Entities   []M
+}
 type episodeFormat struct {
-	Qualities   []quality
-	Video       *formatTemplate `bson:"video_caption"`
-	Poster      *formatTemplate `bson:"poster_caption"`
-	Heading     *formatTemplate `bson:"season_heading"`
-	Counter     *formatTemplate `bson:"episode_heading"`
-	ShowSeason  *bool           `bson:"season_heading_enabled"`
-	ShowEpisode *bool           `bson:"episode_heading_enabled"`
-	Above       bool            `bson:"caption_above"`
+	SeasonExtras  []extraItem `bson:"season_sticker"`
+	EpisodeExtras []extraItem `bson:"episode_sticker"`
+	Columns       int         `bson:"button_columns"`
+	PosterPhoto   string      `bson:"poster_photo"`
+	VideoCover    string      `bson:"video_cover"`
+	Qualities     []quality
+	Video         *formatTemplate `bson:"video_caption"`
+	Poster        *formatTemplate `bson:"poster_caption"`
+	Heading       *formatTemplate `bson:"season_heading"`
+	Counter       *formatTemplate `bson:"episode_heading"`
+	ShowSeason    *bool           `bson:"season_heading_enabled"`
+	ShowEpisode   *bool           `bson:"episode_heading_enabled"`
+	Above         bool            `bson:"caption_above"`
 }
 
 func (s *Server) autoDefaults(ctx context.Context, c *taskSettings) error {
@@ -210,6 +221,9 @@ func (c taskSettings) applyFormat(p M, cover Message, part string, index, slot i
 		p["parse_mode"] = "HTML"
 		return nil
 	}
+	if len(tmpl.Buttons) > 0 {
+		p["reply_markup"] = M{"inline_keyboard": tmpl.Buttons}
+	}
 	vars := map[string]string{"title": d.Title, "season": d.Season, "episodes": d.Episodes, "episode": ep, "audio": c.Audio, "branding": c.Branding, "qualities": all, "quality": q.Name, "qualityD": q.Caption, "fullquality": "𝐐ᴜᴀʟɪᴛʏ: " + q.Name, "fullqualityD": "𝐐ᴜᴀʟɪᴛʏ: " + q.Caption, "resolution": q.Key + "p"}
 	text, entities := renderTemplate(tmpl, vars, index)
 	if text == "" || field == "caption" && len([]rune(text)) > 1024 {
@@ -220,4 +234,25 @@ func (c taskSettings) applyFormat(p M, cover Message, part string, index, slot i
 		p[ents] = entities
 	}
 	return nil
+}
+
+func (i extraItem) request(dest int64) (string, M, error) {
+	method := map[string]string{"text": "sendMessage", "video_note": "sendVideoNote", "photo": "sendPhoto", "video": "sendVideo", "document": "sendDocument", "voice": "sendVoice", "animation": "sendAnimation", "audio": "sendAudio", "sticker": "sendSticker"}[i.Kind]
+	if method == "" || i.Kind != "text" && i.ID == "" || i.Kind == "text" && strings.TrimSpace(i.Text) == "" {
+		return "", nil, errors.New("invalid extra")
+	}
+	p := M{"chat_id": dest}
+	content, entities := "caption", "caption_entities"
+	if i.Kind == "text" {
+		content, entities = "text", "entities"
+	} else {
+		p[i.Kind] = i.ID
+	}
+	if i.Text != "" {
+		p[content] = i.Text
+		if len(i.Entities) > 0 {
+			p[entities] = i.Entities
+		}
+	}
+	return method, p, nil
 }
