@@ -90,7 +90,7 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 			p.Selected = append(p.Selected, d.ID)
 		}
 	}
-	out := s.api(ctx, "sendMessage", p.keyboard())
+	out := s.nested(ctx, "sendMessage", p.keyboard())
 	var m Message
 	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
 		return errors.New("picker opening failed")

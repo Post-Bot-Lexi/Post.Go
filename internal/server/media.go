@@ -54,7 +54,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		if v.ID != p[2] {
 			continue
 		}
-		result := s.api(r.Context(), "getFile", M{"file_id": v.File})
+		result := s.nested(r.Context(), "getFile", M{"file_id": v.File})
 		var file struct {
 			Path string `json:"file_path"`
 		}
@@ -67,7 +67,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(502)
 			return
 		}
-		res, e := s.Client.Do(req)
+		res, e := s.fileResponse(req)
 		if e != nil {
 			w.WriteHeader(502)
 			return
@@ -154,7 +154,9 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	out := s.request(r.Context(), method, mw.FormDataContentType(), &buf)
+	out := retryRejected(r.Context(), func() reply {
+		return s.request(r.Context(), method, mw.FormDataContentType(), bytes.NewReader(buf.Bytes()))
+	})
 	var body map[string]json.RawMessage
 	if !out.OK || json.Unmarshal(out.Result, &body) != nil {
 		fail(w, 502, "Telegram upload failed.")
@@ -182,7 +184,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	var mid int64
 	if json.Unmarshal(body["message_id"], &mid) == nil && mid > 0 {
-		s.api(r.Context(), "deleteMessage", M{"chat_id": uid, "message_id": mid})
+		s.nested(r.Context(), "deleteMessage", M{"chat_id": uid, "message_id": mid})
 	}
 	respond(w, 200, M{"ok": true, "id": id, "tag": tag, "src": "tg://" + scheme + "?id=" + id, "preview_url": s.previewURL(uid, pid, id), "file_name": h.Filename})
 }

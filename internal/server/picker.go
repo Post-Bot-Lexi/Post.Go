@@ -74,7 +74,7 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 		ID   int64
 		Type string
 	}
-	out := s.api(ctx, "getChat", M{"chat_id": ref})
+	out := s.nested(ctx, "getChat", M{"chat_id": ref})
 	if !out.OK || json.Unmarshal(out.Result, &chat) != nil || chat.ID >= 0 || !slices.Contains([]string{"channel", "group", "supergroup"}, chat.Type) || slices.Contains(p.Selected, chat.ID) {
 		return invalid
 	}
@@ -93,7 +93,7 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 			Manage bool `json:"can_manage_chat"`
 			Post   bool `json:"can_post_messages"`
 		}
-		out = s.api(ctx, "getChatMember", M{"chat_id": chat.ID, "user_id": id})
+		out = s.nested(ctx, "getChatMember", M{"chat_id": chat.ID, "user_id": id})
 		if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.Status != "creator" && (m.Status != "administrator" || !m.Manage || id == s.Bot && chat.Type == "channel" && !m.Post) {
 			return invalid
 		}
@@ -103,15 +103,15 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 }
 func (s *Server) dismiss(ctx context.Context, p Picker) bool {
 	remove := func(text string) reply {
-		return s.api(ctx, "sendMessage", M{"chat_id": p.User, "text": text, "reply_markup": M{"remove_keyboard": true}})
+		return s.nested(ctx, "sendMessage", M{"chat_id": p.User, "text": text, "reply_markup": M{"remove_keyboard": true}})
 	}
 	out := remove("\u2063")
-	if !out.OK && strings.Contains(strings.ToLower(out.Description), "message text is empty") {
+	if !out.OK && (strings.Contains(strings.ToLower(out.Description), "text is empty") || strings.Contains(strings.ToLower(out.Description), "text must be non-empty")) {
 		out = remove("...")
 	}
 	var m Message
 	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 || p.Opening <= 0 {
 		return false
 	}
-	return s.api(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": []int64{m.ID, p.Opening}}).OK
+	return s.nested(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": []int64{m.ID, p.Opening}}).OK
 }

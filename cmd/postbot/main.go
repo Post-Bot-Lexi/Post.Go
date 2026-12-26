@@ -22,7 +22,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if len(os.Args) > 1 {
+	features := len(os.Args) == 2 && os.Args[1] == "serve-features"
+	if !features && len(os.Args) > 1 {
 		if len(os.Args) != 2 || os.Args[1] != "register-webhook" {
 			log.Fatal("unknown command")
 		}
@@ -39,10 +40,18 @@ func main() {
 	}
 	defer db.Disconnect(context.Background())
 	s := server.Server{Config: c, DB: db.Database(c.Database), Wake: make(chan struct{}, 1), Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	if s.Init(ctx) != nil {
-		log.Fatal("database initialization failed")
+	if features {
+		cleanup, err := startFeatures(ctx, stop, &s)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer cleanup()
 	}
-	srv := http.Server{Addr: "0.0.0.0:" + c.Port, Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	if s.Init(ctx) != nil {
+		log.Print("database initialization failed")
+		return
+	}
+	srv := http.Server{Addr: "0.0.0.0:" + c.Port, Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 180 * time.Second, IdleTimeout: 60 * time.Second}
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
 	go func() {

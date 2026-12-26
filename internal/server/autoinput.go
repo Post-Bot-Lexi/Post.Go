@@ -104,7 +104,7 @@ func (s *Server) bounds(ctx context.Context, m *Message) (int64, int64) {
 		ID   int64
 		Type string
 	}
-	out := s.api(ctx, "getChat", M{"chat_id": ref})
+	out := s.nested(ctx, "getChat", M{"chat_id": ref})
 	if !out.OK || json.Unmarshal(out.Result, &chat) != nil || chat.Type != "channel" || chat.ID >= 0 {
 		return 0, 0
 	}
@@ -158,7 +158,7 @@ func (s *Server) cleanAuto(ctx context.Context, uid, fresh int64, ids ...int64) 
 		}
 	}
 	if len(list) > 0 {
-		s.api(ctx, "deleteMessages", M{"chat_id": uid, "message_ids": list})
+		s.nested(ctx, "deleteMessages", M{"chat_id": uid, "message_ids": list})
 	}
 }
 func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string, M) {

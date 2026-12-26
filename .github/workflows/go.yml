@@ -39,3 +39,34 @@ jobs:
           name: postbot-linux-amd64-review
           path: postbot-linux-amd64.tar.gz
           if-no-files-found: error
+  feature-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mongo:
+        image: mongo:7.0.24
+        ports: ['27091:27017']
+    env:
+      LOCAL_MONGO_TEST: '1'
+      GOMEMLIMIT: 3GiB
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Post-Bot-Lexi/PostBot.py
+          ref: ced7ee0a2bfadaebf7dff3c5be0f0684f97f5e25
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python runtime/prepare.py reference staged
+      - run: python -m pip install -r staged/requirements.txt pytest && python -m pip check
+      - run: cp -R reference/Tests reference/scripts staged/ && cd staged && python -m pytest -q Tests
+      - run: go build -trimpath -o bin/postbot ./cmd/postbot
+      - run: python Tests/runtime.py bin/postbot staged

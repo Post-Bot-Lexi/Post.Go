@@ -90,6 +90,7 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	Features      *Features
 	verifyAccount func(context.Context) (int64, error)
 	Boot          string
 	runs          sync.Map
@@ -155,7 +156,12 @@ type Entry struct {
 	Due            time.Time
 }
 
-func (s *Server) inbox() *mongo.Collection { return s.DB.Collection("go_inbox_v1") }
+func (s *Server) inbox() *mongo.Collection {
+	if s.Features != nil {
+		return s.DB.Collection("go_feature_inbox_v1")
+	}
+	return s.DB.Collection("go_inbox_v1")
+}
 func (s *Server) Init(ctx context.Context) error {
 	if s.Boot == "" {
 		s.Boot = rand.Text()
@@ -165,17 +171,33 @@ func (s *Server) Init(ctx context.Context) error {
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "user", Value: 1}, {Key: "seq", Value: 1}}},
 		{Keys: bson.D{{Key: "expires", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)},
 	})
+	if err == nil && s.Features != nil {
+		// Single Render instance. A crash after a worker handoff is ambiguous.
+		_, err = s.inbox().UpdateMany(ctx, M{"bot": s.Bot, "state": "sending"}, M{"$set": M{"state": "review"}})
+	}
 	return err
 }
 func (s *Server) Routes() http.Handler {
 	m := http.NewServeMux()
 	health := func(w http.ResponseWriter, r *http.Request) {
+		if s.Features != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if !s.FeatureReady(ctx) {
+				w.WriteHeader(503)
+				return
+			}
+		}
 		respond(w, 200, M{"ok": true, "system": "Post", "bot_id": s.Bot, "telegram_configured": s.Token != "", "admin_configured": len(s.Owners) > 0, "database_configured": s.DB != nil, "user_access_system": true, "public_mode": false})
 	}
 	m.HandleFunc("GET /{$}", health)
 	m.HandleFunc("GET /health", health)
 	m.HandleFunc("POST /webhook", s.webhook)
-	s.editorRoutes(m)
+	if s.Features != nil {
+		s.featureEditor(m)
+	} else {
+		s.editorRoutes(m)
+	}
 	return m
 }
 func respond(w http.ResponseWriter, status int, v any) {
@@ -203,6 +225,17 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if e != nil {
 		w.WriteHeader(413)
+		return
+	}
+	if s.Features != nil {
+		v, err := s.admit(b)
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		if v.Key != "" {
+			s.enqueue(w, r, v)
+		}
 		return
 	}
 	var u Update
@@ -298,9 +331,16 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := Entry{fmt.Sprintf("%d:%d", s.Bot, *u.ID), s.Bot, uid, *u.ID, b, "ready", time.Unix(0, 0)}
+	s.enqueue(w, r, v)
+}
+func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, v Entry) {
+	if s.DB == nil {
+		w.WriteHeader(503)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
-	_, e = s.inbox().InsertOne(ctx, v)
+	_, e := s.inbox().InsertOne(ctx, v)
 	if e != nil && !mongo.IsDuplicateKeyError(e) {
 		w.WriteHeader(503)
 		return

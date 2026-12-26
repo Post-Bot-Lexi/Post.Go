@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,12 +40,7 @@ func (s *Server) request(ctx context.Context, method, content string, body io.Re
 	if e != nil {
 		return reply{}
 	}
-	defer res.Body.Close()
-	var out reply
-	if json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&out) != nil {
-		return reply{}
-	}
-	return out
+	return readReply(res)
 }
 func (s *Server) api(ctx context.Context, method string, v M) reply {
 	b, e := json.Marshal(v)
@@ -181,12 +177,16 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	return "sendMessage", p, nil
 }
 func (s *Server) process(ctx context.Context, v Entry) {
+	if s.Features != nil {
+		s.dispatch(ctx, v)
+		return
+	}
 	var u Update
 	if json.Unmarshal(v.Raw, &u) != nil {
 		return
 	}
 	if u.Callback != nil {
-		s.api(ctx, "answerCallbackQuery", M{"callback_query_id": u.Callback.ID})
+		s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": u.Callback.ID})
 	}
 	if s.Owners[v.User] {
 		if handled, state, set := s.autoInput(ctx, v, u); handled {
@@ -273,7 +273,17 @@ func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 		set["expires"] = time.Now().Add(7 * 24 * time.Hour)
 		change["$unset"] = M{"raw": "", "progress": ""}
 	}
-	_, _ = s.inbox().UpdateOne(context.WithoutCancel(ctx), M{"_id": v.Key, "state": "sending"}, change)
+	// Retry only the conditional database receipt, never the Telegram operation.
+	for attempt := 0; attempt < 3; attempt++ {
+		_, err := s.inbox().UpdateOne(context.WithoutCancel(ctx), M{"_id": v.Key, "state": "sending"}, change)
+		if err == nil {
+			return
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	log.Printf("Inbox receipt unavailable for update %d. Retained for review.", v.Seq)
 }
 
 // An ambiguous in-flight send
@@ -293,13 +303,15 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		if d := time.Until(v.Due); d > 0 {
 			return Entry{}, d, nil
 		}
-		var u Update
-		cancel := json.Unmarshal(v.Raw, &u) == nil && s.Owners[v.User] && u.Message != nil && u.Message.OriginID == 0 && u.Message.Text == "/cancel"
+		cancel := s.cancellation(v)
 		prior := M{"bot": s.Bot, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held"}}}
 		// Only an explicit cancellation may overtake a confirmed wait or a held review.
 		// Never replay ambiguous entries or race an active send.
 		if cancel {
 			prior["state"] = "sending"
+			if s.Features != nil {
+				prior["cancelling"] = true
+			}
 		}
 		e = s.inbox().FindOne(ctx, prior).Err()
 		if e == nil {
@@ -308,7 +320,8 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		if !errors.Is(e, mongo.ErrNoDocuments) {
 			return Entry{}, 0, e
 		}
-		res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "ready", "due": v.Due}, M{"$set": M{"state": "sending", "started": time.Now()}, "$inc": M{"attempt": 1}})
+		delete(prior, "cancelling")
+		res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "ready", "due": v.Due}, M{"$set": M{"state": "sending", "started": time.Now(), "cancelling": cancel}, "$inc": M{"attempt": 1}})
 		if e != nil {
 			return Entry{}, 0, e
 		}
@@ -336,6 +349,9 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 func (s *Server) Run(ctx context.Context) {
 	var recovery sync.WaitGroup
 	for uid := range s.Owners {
+		if s.Features != nil {
+			break
+		}
 		recovery.Go(func() {
 			for {
 				due := s.recoverOwner(ctx, uid)

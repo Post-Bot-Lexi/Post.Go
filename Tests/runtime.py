@@ -1,0 +1,154 @@
+"""Run with a local disposable Mongo on 27091 and staged handlers. No live accounts."""
+import json
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+import pymongo
+import requests
+
+assert os.environ.get("LOCAL_MONGO_TEST") == "1"
+uri = "mongodb://127.0.0.1:27091"
+db = pymongo.MongoClient(uri, serverSelectionTimeoutMS=3000)["test_" + uuid.uuid4().hex]
+root = "http://127.0.0.1:18326"
+headers = {"X-Telegram-Bot-Api-Secret-Token": "fixture"}
+session = requests.Session()
+session.trust_env = False
+with tempfile.TemporaryDirectory() as folder:
+    log = Path(folder, "calls")
+    env = dict(PATH=os.environ["PATH"], BOT_TOKEN="12:dummy", OWNER_ID="7", WEBHOOK_SECRET_TOKEN="fixture",
+               PORT="18326", MONGODB_URI=uri, MONGODB_DATABASE=db.name, POSTBOT_FIXTURE="1",
+               FIXTURE_LOG=str(log), PYTHONPATH=str(Path(__file__).resolve().parent / "offline"),
+               WEBHOOK_URL="https://example.invalid/webhook")
+    env.update(API_ID="123", API_HASH="fixture", MT_SESSION="fake")
+    identity = hashlib.sha256("\0".join(env[k] for k in ("API_ID", "API_HASH", "MT_SESSION")).encode()).hexdigest()
+    db.settings.insert_one(dict(_id="installation", verified={"session": identity},
+        change_chats=[-1001111111112], anime_chats=[-1001111111114], links_chat=-1001111111115,
+        helpers=["OneFileBot"], audio="Hindi #Official", branding="@Example", button_url="https://t.me/Example"))
+    proc = subprocess.Popen([str(Path(sys.argv[1]).resolve()), "serve-features"], env=env, cwd=sys.argv[2])
+    try:
+        for _ in range(400):
+            assert proc.poll() is None
+            try:
+                if session.get(root + "/health", timeout=1).ok:
+                    break
+            except requests.ConnectionError:
+                pass
+            time.sleep(.1)
+        else:
+            raise AssertionError("startup failed")
+        assert session.get(root + "/internal/ready").status_code == 404
+        assert session.post(root + "/webhook", json={}).status_code == 403
+        for index, cmd in enumerate(("start post edit anime change auto copy_message copy_messages caption "
+                                    "fake_buttons replace_media ongoing allpromo font_changer details settings "
+                                    "post_settings auto_settings anime_settings change_settings mtproto_settings "
+                                    "file_bots_settings ong_settings access_settings cancel").split(), 1):
+            old = len(log.read_text().splitlines()) if log.exists() else 0
+            data = {"update_id": index, "message": {"message_id": index, "date": int(time.time()),
+                    "from": {"id": 7, "is_bot": False, "first_name": "Owner"},
+                    "chat": {"type": "private", "id": 7}, "text": "/" + cmd}}
+            for _ in range(2):
+                assert session.post(root + "/webhook", headers=headers, json=data, timeout=5).ok
+            for _ in range(200):
+                row = db.go_feature_inbox_v1.find_one({"seq": index})
+                if row and row["state"] in {"done", "review"}:
+                    break
+                time.sleep(.03)
+            assert row["state"] == "done" and row["attempt"] == 1 and "raw" not in row, (cmd, row["state"])
+            calls = [json.loads(line) for line in log.read_text().splitlines()[old:]]
+            sent = [p for method, p in calls if method == "sendMessage" and p.get("text") not in ("\u2063", "...")]
+            assert sent and "Go preview" not in sent[0]["text"], (cmd, calls)
+            print(cmd, sent[0]["text"][:45])
+        assert db.go_feature_inbox_v1.count_documents({}) == index
+        print(index, "commands passed, duplicate deliveries suppressed")
+        def send(tap=None, **payload):
+            global index
+            index += 1
+            old = len(log.read_text().splitlines())
+            data = {"update_id": index, "message": {"message_id": index, "date": int(time.time()),
+                    "from": {"id": 7, "is_bot": False, "first_name": "Owner"},
+                    "chat": {"type": "private", "id": 7}, **payload}}
+            if tap:
+                msg = data.pop("message")
+                actor = msg["from"]
+                msg.update(message_id=tap[0], text="Anime", **{"from": {"id": 12, "is_bot": True, "first_name": "Bot"}})
+                data["callback_query"] = {"from": actor, "id": str(index), "chat_instance": "fixture",
+                                          "message": msg, "data": tap[1]}
+            assert session.post(root + "/webhook", headers=headers, json=data, timeout=5).ok
+            for _ in range(200):
+                if db.go_feature_inbox_v1.find_one({"seq": index, "state": "done"}):
+                    break
+                time.sleep(.03)
+            else:
+                raise AssertionError(("incomplete input", index))
+            return [json.loads(line) for line in log.read_text().splitlines()[old:]]
+
+        def forward(mid):
+            return send(text="Example", forward_origin={"type": "channel", "chat": {"type": "channel",
+                "id": -1001111111119}, "message_id": mid, "date": int(time.time())})
+
+        cover = [{"file_id": "photo", "file_unique_id": "unique", "width": 320, "height": 180}]
+        for name in ("change", "auto", "copy_message"):
+            trace = send(text="/" + name)
+            if name == "copy_message":
+                trace += forward(7)
+                trace += send(text="Confirm")
+            for mid in (100, 200):
+                if name == "change":
+                    trace += send(photo=cover, caption="Cover")
+                trace += forward(mid)
+                trace += forward(mid + 1)
+                if name == "auto":
+                    trace += send(photo=cover, caption="‣ Example Series\n➥ 𝐒ᴇᴀsᴏɴ: 01 Complete Series\n➥ 𝐄ᴘɪsᴏᴅᴇ: 500\n➥ 𝐀ᴜᴅɪᴏ: Hindi #Official\n➥ 𝐐ᴜᴀʟɪᴛʏ: Multi Quality\n◉ Presented By: @Example")
+            tasks = {"auto": db.auto_jobs_temp, "change": db.change_task_queue_items,
+                     "copy_message": db.copy_task_queue_items}[name]
+            def panel_id(item):
+                return item.get("mid") or item.get("panel_message_id") or item.get("task", {}).get("change_report_message_id")
+            ids = {panel_id(row) for row in tasks.find({"uid": 7})}
+            edits = {p.get("message_id") for method, p in trace if method == "editMessageText"}
+            assert len(ids) == 2 and ids <= edits, (name, ids, edits, [p.get("text","")[:100] for _,p in trace])
+            if name == "copy_message":
+                last = tasks.find_one({"sequence": 2})
+                send(tap=(last["mid"], "copyq:start:" + last["_id"]))
+                for _ in range(200):
+                    if not tasks.find_one():
+                        break
+                    time.sleep(.03)
+                assert not tasks.find_one(), "worker did not finish"
+                history = [json.loads(line) for line in log.read_text().splitlines()]
+                copied = [p["message_id"] for method, p in history if method == "copyMessage"]
+                assert copied == [100, 101, 200, 201], copied
+                assert ids == {p["message_id"] for method, p in history
+                               if method == "editMessageText" and "✨ Complete" in p["text"]}
+                print("copy reports verified")
+            send(text="/cancel")
+            assert not tasks.find_one({"uid": 7, "status": {"$ne": "cancelled"}})
+            print(name, "two independent task IDs verified")
+        send(text="/anime")
+        def collection(suffix):
+            return db[next(k for k in db.list_collection_names() if k.endswith(suffix))]
+        def anime_id():
+            return collection("anime_sessions").find_one()["state"]["animeT_process_message_id"]
+        first = anime_id()
+        send(tap=(first, "animeT:starter:none"))
+        send(text="First post")
+        send(tap=(first, "anime:done"))
+        send(tap=(first, "animeT:queue:no-starters"))
+        second = anime_id()
+        assert first != second, (first, second)
+        send(text="Second post")
+        send(tap=(second, "anime:done"))
+        saved = collection("anime_task_queue_items")
+        assert {row["task"]["animeT_process_message_id"] for row in saved.find()} == {first, second}
+        send(text="/cancel")
+        assert not saved.find_one()
+        print("anime two independent task IDs verified")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=35)
+        db.client.drop_database(db.name)
