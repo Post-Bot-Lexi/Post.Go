@@ -43,13 +43,17 @@ func envSettings(values map[string]string) M {
 
 // Import a copy on explicit owner request. Do not claim or mutate legacy rows,
 // including shared admin_id=0 rows, during startup or when viewing the menu.
-func (s *Server) importDraft(ctx context.Context, uid int64, pid string) error {
+func (s *Server) importDraft(ctx context.Context, uid int64, pid string, source ...any) error {
 	if !s.Owners[uid] {
 		return errors.New("owner required")
 	}
 	col := s.DB.Collection("drafts")
 	var record struct{ Data M }
-	e := col.FindOne(ctx, M{"admin_id": M{"$in": []int64{uid, 0}}, "go_bot": M{"$exists": false}, "data": M{"$type": "object"}}, options.FindOne().SetSort(bson.D{{Key: "updated_at", Value: -1}})).Decode(&record)
+	query := libraryFilter(uid, s.Bot, true)
+	if len(source) > 0 {
+		query["_id"] = source[0]
+	}
+	e := col.FindOne(ctx, query, options.FindOne().SetSort(bson.D{{Key: "updated_at", Value: -1}})).Decode(&record)
 	if e != nil {
 		return e
 	}

@@ -77,6 +77,20 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, e
 		}
 		_, action, _ = strings.Cut(cb.Data, ":")
+		if action == "scheduled" || strings.HasPrefix(action, "unschedule:") {
+			return s.scheduledList(ctx, v, mid, strings.TrimPrefix(strings.TrimPrefix(action, "scheduled"), "unschedule:"))
+		}
+		if pid, ok := strings.CutPrefix(action, "schedule:"); ok {
+			var state uiState
+			if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&state); e != nil {
+				return "", nil, e
+			}
+			if state.Flow.Step != "publication" || state.Flow.Link != pid {
+				return "", nil, nil
+			}
+			state.Flow.Source = v.Seq
+			return "editMessageText", scheduleForm(v.User, mid, state.Flow, ""), nil
+		}
 		if pid, ok := strings.CutPrefix(action, "review:"); ok {
 			return s.reviewDraft(ctx, v.User, mid, pid)
 		}
@@ -129,6 +143,38 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if (captionAction(action) || action == "batch_apply") && mid > 0 || action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
 		return s.ongoing(ctx, v, u.Message, action, mid)
 	}
+	fallback := "post"
+	var source []any
+	if mid > 0 {
+		prefix, page, _ := strings.Cut(action, ":")
+		if prefix == "drafts" || prefix == "legacy" {
+			p, e := s.library(ctx, v.User, action)
+			if e != nil {
+				return "", nil, e
+			}
+			p["message_id"] = mid
+			return "editMessageText", p, nil
+		}
+
+		page, id, ok := strings.Cut(page, ":")
+		if ok && prefix == "open" {
+			fallback = "drafts:" + page
+			action = "draft:" + id
+		}
+		if ok && (prefix == "load" || prefix == "loadstr") {
+			fallback = "legacy:" + page
+			action = "import_draft"
+			if prefix == "load" {
+				oid, err := bson.ObjectIDFromHex(id)
+				if err != nil {
+					return "", nil, err
+				}
+				source = []any{oid}
+			} else {
+				source = []any{id}
+			}
+		}
+	}
 	draftID, existing := strings.CutPrefix(action, "draft:")
 	if existing && mid > 0 {
 		action = "drafts"
@@ -165,7 +211,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "root", "start":
 		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption"), button("ғᴏɴᴛ", "font_menu")})
 	case "post":
-		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, []M{button("ɪᴍᴘᴏʀᴛ ʟᴀᴛᴇꜱᴛ ᴘʏᴛʜᴏɴ ᴅʀᴀꜰᴛ", "import_draft")}, back)
+		p = panel(v.User, "Post", "Create a post, browse saved drafts or import a copy of a Python draft.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, []M{button("ɪᴍᴘᴏʀᴛ ᴘʏᴛʜᴏɴ ᴅʀᴀꜰᴛ", "legacy:0")}, []M{button("ꜱᴄʜᴇᴅᴜʟᴇᴅ ᴘᴏꜱᴛꜱ", "scheduled")}, back)
 	case "new", "drafts", "import_draft":
 		if mid == 0 || s.Hook == "" {
 			return "", nil, nil
@@ -175,7 +221,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if existing {
 			pid = draftID
 		} else if action == "import_draft" {
-			e := s.importDraft(ctx, v.User, pid)
+			e := s.importDraft(ctx, v.User, pid, source...)
 			if errors.Is(e, mongo.ErrNoDocuments) {
 				p = panel(v.User, "Import draft", "There are no previous drafts available for this account.", []M{button("❮❮ ʙᴀᴄᴋ", "post")})
 				break
@@ -193,19 +239,10 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 				return "", nil, e
 			}
 		} else {
-			var d struct{ ID string }
-			e := drafts.FindOne(ctx, M{"admin_id": v.User, "go_bot": s.Bot}, options.FindOne().SetSort(bson.D{{Key: "updated_at", Value: -1}})).Decode(&d)
-			if errors.Is(e, mongo.ErrNoDocuments) {
-				p = panel(v.User, "Drafts", "You have no saved drafts. Return to Post to create your first draft.", []M{button("❮❮ ʙᴀᴄᴋ", "post")})
-				break
-			}
-			if e != nil {
-				return "", nil, e
-			}
-			pid = d.ID
+			return "", nil, nil
 		}
 		link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(pid)
-		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", fallback)})
 	case "details":
 		p = panel(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.", []M{button("ᴍʏ ᴀᴄᴄᴏᴜɴᴛ", "my_account")})
 		p["_details"] = true
@@ -223,6 +260,10 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 func (s *Server) process(ctx context.Context, v Entry) {
 	if s.Features != nil {
 		s.dispatch(ctx, v)
+		return
+	}
+	if strings.HasPrefix(v.Key, "schedule:") {
+		s.runScheduled(ctx, v)
 		return
 	}
 	var u Update
@@ -404,7 +445,7 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 			continue
 		}
 		cancel := s.cancellation(v)
-		prior := M{"bot": s.Bot, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held"}}}
+		prior := M{"bot": s.Bot, "scheduled": M{"$ne": true}, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held"}}}
 		// Only an explicit cancellation may overtake a confirmed wait or a held review.
 		// Never replay ambiguous entries or race an active send.
 		if cancel {
@@ -413,7 +454,11 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 				prior["cancelling"] = true
 			}
 		}
-		e = s.inbox().FindOne(ctx, prior).Err()
+		if strings.HasPrefix(v.Key, "schedule:") {
+			e = mongo.ErrNoDocuments
+		} else {
+			e = s.inbox().FindOne(ctx, prior).Err()
+		}
 		if e == nil {
 			continue
 		}

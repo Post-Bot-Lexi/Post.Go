@@ -118,6 +118,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
+	if f.Step == "schedule" && m != nil {
+		return s.scheduleInput(ctx, v, mid, f, m)
+	}
 	if f.Step == "protected" {
 		return s.ownerPanel(ctx, v, mid, "", m, f)
 	}
