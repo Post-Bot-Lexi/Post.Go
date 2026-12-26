@@ -77,6 +77,12 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, e
 		}
 		_, action, _ = strings.Cut(cb.Data, ":")
+		if pid, ok := strings.CutPrefix(action, "review:"); ok {
+			return s.reviewDraft(ctx, v.User, mid, pid)
+		}
+		if pid, ok := strings.CutPrefix(action, "publish:"); ok {
+			return s.publishDraft(ctx, v, mid, pid)
+		}
 		if pid, ok := strings.CutPrefix(action, "preview:"); ok {
 			return s.richPreview(ctx, v.User, pid)
 		}
@@ -110,10 +116,14 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if (captionAction(action) || action == "batch_apply") && mid > 0 || action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
 		return s.ongoing(ctx, v, u.Message, action, mid)
 	}
+	draftID, existing := strings.CutPrefix(action, "draft:")
+	if existing && mid > 0 {
+		action = "drafts"
+	}
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
 	var p M
 	switch action {
-	case "unavailable":
+	case "anime", "edit", "change", "copy_message", "copy_messages":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
 		p = panel(v.User, "Settings", "Select a feature to manage its destinations and publishing preferences.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, []M{button("ᴀᴜᴛᴏ", "auto_settings"), button("ᴀɴɪᴍᴇ", "anime_settings")}, []M{button("ᴄʜᴀɴɢᴇ", "change_settings"), button("ᴄᴀᴘᴛɪᴏɴ", "caption_settings")}, []M{button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_settings"), button("ғɪʟᴇ ʙᴏᴛs", "file_bots_settings")}, []M{button("ᴍᴛᴘʀᴏᴛᴏ", "mtproto_settings")}, back)
@@ -142,14 +152,25 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "root", "start":
 		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption"), button("ғᴏɴᴛ", "font_menu")})
 	case "post":
-		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, back)
-	case "new", "drafts":
+		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, []M{button("ɪᴍᴘᴏʀᴛ ʟᴀᴛᴇꜱᴛ ᴘʏᴛʜᴏɴ ᴅʀᴀꜰᴛ", "import_draft")}, back)
+	case "new", "drafts", "import_draft":
 		if mid == 0 || s.Hook == "" {
 			return "", nil, nil
 		}
 		pid := fmt.Sprintf("go_%d_%d", s.Bot, v.Seq)
 		drafts := s.DB.Collection("drafts")
-		if action == "new" {
+		if existing {
+			pid = draftID
+		} else if action == "import_draft" {
+			e := s.importDraft(ctx, v.User, pid)
+			if errors.Is(e, mongo.ErrNoDocuments) {
+				p = panel(v.User, "Import draft", "There are no previous drafts available for this account.", []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+				break
+			}
+			if e != nil {
+				return "", nil, e
+			}
+		} else if action == "new" {
 			targets, e := s.defaults(ctx)
 			if e != nil {
 				return "", nil, e
@@ -171,9 +192,12 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			pid = d.ID
 		}
 		link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(pid)
-		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", "post")})
 	case "details":
-		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": fmt.Sprintf("<i>Your Telegram ID is</i> <code>%d</code>", v.User)}
+		p = panel(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.", []M{button("ᴍʏ ᴀᴄᴄᴏᴜɴᴛ", "my_account")})
+		p["_details"] = true
+	case "my_account":
+		p = panel(v.User, "My account", fmt.Sprintf("Your Telegram account ID is <code>%d</code>. Use the button below to copy it.", v.User), []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(v.User)}}}, []M{button("❮❮ ʙᴀᴄᴋ", "details")})
 	default:
 		return "", nil, nil
 	}
@@ -192,10 +216,18 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	if json.Unmarshal(v.Raw, &u) != nil {
 		return
 	}
-	if u.Callback != nil {
+	if s.Owners[v.User] && s.NativeQueues && u.Callback != nil && strings.HasPrefix(u.Callback.Data, "job:") {
+		if s.queueUpdate(ctx, v, u) {
+			return
+		}
+	}
+	if u.Callback != nil && v.Attempt == 0 {
 		s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": u.Callback.ID})
 	}
 	if s.Owners[v.User] {
+		if s.NativeQueues && u.Callback == nil && s.queueUpdate(ctx, v, u) {
+			return
+		}
 		if handled, state, set := s.autoInput(ctx, v, u); handled {
 			s.finish(ctx, v, state, set)
 			return
@@ -218,6 +250,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_keep")
 		hold, _ := p["_hold"].(bool)
 		delete(p, "_hold")
+		detailsPicker, _ := p["_details"].(bool)
+		delete(p, "_details")
 		actions := panelActions(p, v.Seq)
 		out := s.api(ctx, method, p)
 		var m Message
@@ -234,7 +268,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			}
 			if s.Owners[v.User] {
 				key := M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}
-				var old struct{ Mid, Preview int64 }
+				var old taskUI
 				var input int64
 				if u.Message != nil {
 					input = u.Message.ID
@@ -245,11 +279,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						s.cleanAuto(ctx, v.User, m.ID, old.Preview)
 					}
 				} else if p["reply_markup"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"mid": m.ID, "actions": actions, "flow": flow}, "$unset": M{"preview": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"mid": m.ID, "actions": actions, "flow": flow}, "$unset": M{"preview": "", "queue": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 					if errors.Is(e, mongo.ErrNoDocuments) {
 						e = nil
 					}
 					if e == nil {
+						if old.Queue != nil && old.Queue.Setup.Opening > 0 && !s.dismiss(ctx, old.Queue.Setup) {
+							state = "review"
+						}
 						if flow.Source == input {
 							input = 0
 						}
@@ -263,7 +300,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						s.cleanAuto(ctx, v.User, m.ID, old.Mid, old.Preview, input, source)
 					}
 				}
-				if e == nil && u.Callback != nil && (strings.HasSuffix(u.Callback.Data, ":pick") || strings.HasSuffix(u.Callback.Data, ":ong_pick")) {
+				if e == nil && detailsPicker {
+					e = s.openPicker(ctx, v.User, m.ID, false, "details", "")
+				} else if e == nil && u.Callback != nil && (strings.HasSuffix(u.Callback.Data, ":pick") || strings.HasSuffix(u.Callback.Data, ":ong_pick")) {
 					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"), "", "")
 				} else if e == nil && u.Callback != nil {
 					parts := strings.Split(u.Callback.Data, ":")
@@ -289,7 +328,7 @@ func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 	change := M{"$set": set}
 	if state == "done" {
 		set["expires"] = time.Now().Add(7 * 24 * time.Hour)
-		change["$unset"] = M{"raw": "", "progress": ""}
+		change["$unset"] = M{"raw": "", "progress": "", "videos": ""}
 	}
 	// Retry only the conditional database receipt, never the Telegram operation.
 	for attempt := 0; attempt < 3; attempt++ {
@@ -309,7 +348,7 @@ func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 	var v Entry
 	q := M{"bot": s.Bot, "state": "ready"}
-	cur, e := s.inbox().Find(ctx, q, options.Find().SetSort(bson.D{{Key: "due", Value: 1}, {Key: "seq", Value: 1}}).SetBatchSize(16))
+	cur, e := s.inbox().Find(ctx, q, options.Find().SetProjection(M{"videos": 0, "progress": 0}).SetSort(bson.D{{Key: "due", Value: 1}, {Key: "seq", Value: 1}}).SetBatchSize(16))
 	if e != nil {
 		return v, 0, e
 	}
@@ -346,7 +385,7 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		if res.ModifiedCount == 1 {
 			if cancel {
 				prior["state"] = "ready"
-				_, err := s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "done", "cancelled": true, "expires": time.Now().Add(7 * 24 * time.Hour)}, "$unset": M{"raw": ""}})
+				_, err := s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "done", "cancelled": true, "expires": time.Now().Add(7 * 24 * time.Hour)}, "$unset": M{"raw": "", "progress": "", "videos": ""}})
 				if err != nil {
 					s.finish(ctx, v, "ready", M{"due": time.Now().Add(time.Second)})
 					return Entry{}, 0, err

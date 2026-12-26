@@ -123,7 +123,7 @@ func (s *Server) admit(raw []byte) (Entry, error) {
 		return Entry{}, nil
 	}
 	key := fmt.Sprintf("%d:%d", s.Bot, *u.ID)
-	return Entry{key, s.Bot, uid, *u.ID, s.Features.seal.Seal(nil, nil, raw, []byte(key)), "ready", time.Unix(0, 0)}, nil
+	return Entry{key, s.Bot, uid, *u.ID, s.Features.seal.Seal(nil, nil, raw, []byte(key)), "ready", time.Unix(0, 0), 0}, nil
 }
 
 func (s *Server) unpack(v Entry) ([]byte, error) {

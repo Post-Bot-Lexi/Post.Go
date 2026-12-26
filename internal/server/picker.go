@@ -41,6 +41,7 @@ func reference(raw string) any {
 }
 
 type Picker struct {
+	Title, Username, Type         string
 	Page, Field                   string
 	Ongoing                       bool
 	Panel                         int64
@@ -71,8 +72,8 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 		return invalid
 	}
 	var chat struct {
-		ID   int64
-		Type string
+		ID                    int64
+		Type, Title, Username string
 	}
 	out := s.nested(ctx, "getChat", M{"chat_id": ref})
 	if !out.OK || json.Unmarshal(out.Result, &chat) != nil || chat.ID >= 0 || !slices.Contains([]string{"channel", "group", "supergroup"}, chat.Type) || slices.Contains(p.Selected, chat.ID) {
@@ -98,6 +99,7 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 			return invalid
 		}
 	}
+	p.Title, p.Username, p.Type = chat.Title, chat.Username, chat.Type
 	p.Selected = append(p.Selected, chat.ID)
 	return nil
 }

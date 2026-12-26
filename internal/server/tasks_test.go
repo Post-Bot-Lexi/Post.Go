@@ -1,0 +1,350 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
+	"io"
+	"net/http"
+	"path"
+	"strings"
+	"testing"
+	"time"
+)
+
+type nativeTest struct {
+	*harness
+	failAt  int
+	failure string
+	videos  int
+}
+
+func newNative(t *testing.T) *nativeTest {
+	h := &nativeTest{harness: fixture(t)}
+	h.NativeQueues = true
+	_, err := h.DB.Collection("settings").InsertOne(t.Context(), M{"_id": "installation", "change_chats": []int64{-100123}, "anime_chats": []int64{-100111}, "links_chat": -100333, "helpers": []string{"FileBot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.collectLinks = func(ctx context.Context, cfg helpers.Config, c *deliveryCursor, save helpers.Save) error {
+		if len(cfg.Items) != 3 {
+			t.Fatal(cfg)
+		}
+		for _, m := range cfg.Items {
+			c.Links = append(c.Links, helpers.Link{Source: m.ID, URL: fmt.Sprintf("https://t.me/FileBot?start=%d", m.ID)})
+		}
+		return save(helpers.Progress{Assigned: true})
+	}
+	h.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+		var p M
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		method := path.Base(r.URL.Path)
+		h.calls = append(h.calls, recorded{method, p})
+		h.next++
+		var result any = M{"message_id": h.next}
+		switch method {
+		case "editMessageText":
+			result = M{"message_id": p["message_id"]}
+		case "forwardMessage":
+			id := int(p["message_id"].(float64))
+			result = M{"message_id": h.next, "video": M{"file_id": fmt.Sprintf("file%d", id)}, "caption": fmt.Sprintf("Episode 01 %dp", []int{480, 720, 1080}[id%100]), "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Original Label", "url": "https://example.org"}}}}}
+		case "getChat":
+			result = M{"id": p["chat_id"], "type": "channel"}
+		case "getChatMember":
+			result = M{"status": "creator"}
+		}
+		b, _ := json.Marshal(M{"ok": true, "result": result})
+		if method == "sendVideo" {
+			h.videos++
+			if h.videos == h.failAt {
+				b = []byte(h.failure)
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
+	})}
+	return h
+}
+func (h *nativeTest) ui() taskUI {
+	h.t.Helper()
+	u, e := h.readUI(h.t.Context(), 7)
+	if e != nil {
+		h.t.Fatal(e)
+	}
+	return u
+}
+func (h *nativeTest) advance() time.Duration {
+	h.t.Helper()
+	v, d, e := h.Server.next(h.t.Context())
+	if e != nil {
+		h.t.Fatal(e)
+	}
+	if v.Key == "" {
+		if d == 0 {
+			h.t.Fatal("missing operation", h.ui(), h.calls)
+		}
+		return d
+	}
+	h.process(h.t.Context(), v)
+	return 0
+}
+func (h *nativeTest) tap(a string) {
+	h.t.Helper()
+	state := h.ui()
+	h.seq++
+	cb := M{"from": M{"id": 7}, "id": "cb", "message": M{"message_id": state.Mid, "chat": M{"id": 7, "type": "private"}, "from": M{"id": 12}}, "data": fmt.Sprintf("job:%d:%s", state.Queue.Revision, a)}
+	b, _ := json.Marshal(M{"update_id": h.seq, "callback_query": cb})
+	if post(h.Server, "/webhook", string(b), "test").Code != 200 {
+		h.t.Fatal("webhook")
+	}
+	h.calls = nil
+	h.advance()
+}
+func (h *nativeTest) drain() time.Duration {
+	h.t.Helper()
+	for range 160 {
+		if h.ui().Queue == nil {
+			return 0
+		}
+		if d := h.advance(); d > 0 {
+			return d
+		}
+	}
+	h.t.Fatal("queue did not drain")
+	return 0
+}
+func (h *nativeTest) rangeTask(kind string, id int) {
+	if kind == "change" {
+		h.command("None")
+	}
+	h.forward(id)
+	if kind == "auto" {
+		h.forward(id + 2)
+		h.dispatch(M{"photo": []M{{"file_id": "poster"}}, "caption": "Example\nSeason: 1\nEpisodes: 1"})
+	} else {
+		h.forward(id + 1)
+	}
+}
+func TestNativeTaskReports(t *testing.T) {
+	for _, k := range []string{"copy_message", "copy_messages", "change", "anime", "auto"} {
+		t.Run(k, func(t *testing.T) {
+			h := newNative(t)
+			h.command("/" + k)
+			if strings.HasPrefix(k, "copy") {
+				mid := h.ui().Mid
+				h.command("1234567890")
+				h.command("1001234567891")
+				if h.ui().Mid != mid || len(h.ui().Queue.Setup.Selected) != 2 {
+					t.Fatal("destination selection")
+				}
+				h.command("Confirm")
+			}
+			for _, first := range []int{100, 200} {
+				if k == "anime" {
+					if first == 200 {
+						h.tap("add")
+					}
+					h.tap("posts")
+					h.command(fmt.Sprint(first))
+					h.tap("done")
+				} else {
+					h.rangeTask(k, first)
+				}
+			}
+			q := h.ui().Queue
+			if len(q.Jobs) != 2 || q.Jobs[0].Mid == q.Jobs[1].Mid {
+				t.Fatal(q)
+			}
+			h.tap("start")
+			if h.drain() > 0 {
+				t.Fatal("wait")
+			}
+			var reports []int64
+			ack, copies, links := 0, 0, 0
+			for _, call := range h.calls {
+				switch call.Method {
+				case "answerCallbackQuery":
+					ack++
+				case "copyMessage":
+					copies++
+					if k != "anime" && !strings.Contains(fmt.Sprint(call.Body["reply_markup"]), "Original Label") {
+						t.Fatal(call)
+					}
+				case "sendPhoto":
+					links += strings.Count(fmt.Sprint(call.Body["reply_markup"]), "FileBot?start=")
+				case "editMessageText":
+					if strings.Contains(call.Body["text"].(string), "✨ Delivery complete") {
+						reports = append(reports, int64(call.Body["message_id"].(float64)))
+					}
+				}
+			}
+			if ack != 1 || len(reports) != 2 || reports[0] != q.Jobs[0].Mid || reports[1] != q.Jobs[1].Mid {
+				t.Fatal(ack, reports, h.calls)
+			}
+			if k == "auto" && (h.videos != 6 || links != 6) || k == "change" && h.videos != 4 || k == "anime" && copies != 2 || strings.HasPrefix(k, "copy") && copies != 8 {
+				t.Fatal(k, h.videos, copies, links)
+			}
+		})
+	}
+}
+func TestNativeTaskRecovery(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		h := newNative(t)
+		h.command("/change")
+		h.rangeTask("change", 100)
+		h.failAt = 2
+		h.failure = `{"ok":false,"parameters":{"retry_after":95}}`
+		h.tap("start")
+		if d := h.drain(); d < 90*time.Second || d > 95*time.Second+time.Millisecond {
+			t.Fatal(d)
+		}
+		if e := h.Init(t.Context()); e != nil {
+			t.Fatal(e)
+		}
+		if cancel {
+			h.command("/cancel")
+			if h.ui().Queue != nil {
+				t.Fatal("queue retained")
+			}
+			if v, d, e := h.Server.next(t.Context()); v.Key != "" || d != 0 || e != nil {
+				t.Fatal(v, d, e)
+			}
+			continue
+		}
+		if _, e := h.inbox().UpdateOne(t.Context(), M{"state": "ready"}, M{"$set": M{"due": time.Now().Add(-time.Second)}}); e != nil {
+			t.Fatal(e)
+		}
+		h.drain()
+		var files []any
+		for _, call := range h.calls {
+			if call.Method == "sendVideo" {
+				files = append(files, call.Body["video"])
+			}
+		}
+		if fmt.Sprint(files) != "[file100 file101 file101]" {
+			t.Fatal(files)
+		}
+	}
+}
+
+func TestNativePublish(t *testing.T) {
+	for _, unknown := range []bool{false, true} {
+		h := newNative(t)
+		ctx := t.Context()
+		if e := h.changeDefaults(ctx, []int64{-100555, -100666}); e != nil {
+			t.Fatal(e)
+		}
+		h.command("/post")
+		h.harness.tap("new")
+		id := fmt.Sprintf("go_12_%d", h.seq)
+		save := func(text string) {
+			r, e := h.DB.Collection("drafts").UpdateOne(ctx, h.scope(7, id), M{"$set": M{"data.rich_title_content": text}})
+			if e != nil || r.MatchedCount != 1 {
+				t.Fatal(e)
+			}
+		}
+		save("Original version")
+		h.harness.tap("review:" + id)
+		save("Changed version")
+		if unknown {
+			orig := h.Client.Transport
+			h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+				res, e := orig.RoundTrip(r)
+				if path.Base(r.URL.Path) == "sendRichMessage" {
+					res.Body.Close()
+					res.Body = io.NopCloser(strings.NewReader(`{"ok":false,"description":"timeout"}`))
+				}
+				return res, e
+			})
+		}
+		h.harness.tap("publish:" + id)
+		if !unknown {
+			h.advance()
+			h.advance()
+		}
+		var destinations []any
+		for _, call := range h.calls {
+			if call.Method == "sendRichMessage" {
+				if !strings.Contains(fmt.Sprint(call.Body["rich_message"]), "Original version") {
+					t.Fatal(call)
+				}
+				destinations = append(destinations, call.Body["chat_id"])
+			}
+		}
+		if unknown {
+			if len(destinations) != 1 || h.inbox().FindOne(ctx, M{"state": "review", "uncertain": true}).Err() != nil {
+				t.Fatal(h.calls)
+			}
+			if v, _, err := h.Server.next(ctx); err != nil || v.Key != "" {
+				t.Fatal("replayed uncertain publication")
+			}
+		} else if fmt.Sprint(destinations) != "[-100555 -100666]" {
+			t.Fatal(h.calls)
+		}
+	}
+}
+func TestNativeDetails(t *testing.T) {
+	h := newNative(t)
+	h.command("/details")
+	mid := h.ui().Mid
+	if !strings.Contains(fmt.Sprint(h.calls), "Select a option below.👇") {
+		t.Fatal(h.calls)
+	}
+	h.command("1001234567890")
+	if h.ui().Mid != mid || !strings.Contains(fmt.Sprint(h.calls), "copy_text") || !strings.Contains(fmt.Sprint(h.calls), "remove_keyboard") {
+		t.Fatal(h.calls)
+	}
+	h.harness.tap("details")
+	if h.ui().Mid != mid {
+		t.Fatal("changed panel")
+	}
+}
+func TestNativeEdit(t *testing.T) {
+	h := newNative(t)
+	h.command("/edit")
+	h.forward(100)
+	h.command("New caption")
+	h.tap("start")
+	h.drain()
+	for _, call := range h.calls {
+		if call.Method == "editMessageCaption" && call.Body["caption"] == "New caption" && call.Body["message_id"] == float64(100) && strings.Contains(fmt.Sprint(call.Body), "Original Label") {
+			return
+		}
+	}
+	t.Fatal(h.calls)
+}
+
+func TestLegacyDraftIsolation(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	d := h.DB.Collection("drafts")
+	if _, err := d.InsertOne(ctx, M{"id": "legacy", "admin_id": 0, "data": M{"id": "legacy", "rich_title_content": "Content", "custom": "other"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.importDraft(ctx, 7, "converted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.importDraft(ctx, 8, "unauthorized"); err == nil {
+		t.Fatal("non-owner import")
+	}
+	if d.FindOne(ctx, M{"admin_id": 0, "id": "legacy", "data.id": "legacy"}).Err() != nil || d.FindOne(ctx, M{"admin_id": 7, "id": "converted", "data.id": "converted", "data.custom": "other"}).Err() != nil {
+		t.Fatal("data loss")
+	}
+}
+func TestNativeEnvironment(t *testing.T) {
+	h := fixture(t)
+	h.Config.Defaults = envSettings(map[string]string{"CHANGE_DESTINATION_IDS": "-1001, -1002", "ANIME_DESTINATION_ID": "-1003", "FILE_BOTS": "@ExampleBot, OtherBot", "LINKS_CHANNEL_ID": "-1004"})
+	d, e := h.installation(t.Context())
+	if e != nil || fmt.Sprint(d["change_chats"]) != "[-1001 -1002]" || fmt.Sprint(d["helpers"]) != "[ExampleBot OtherBot]" {
+		t.Fatal(d, e)
+	}
+	if e = h.installationSet(t.Context(), "change_chats", []int64{}); e != nil {
+		t.Fatal(e)
+	}
+	d, e = h.installation(t.Context())
+	if e != nil || fmt.Sprint(d["change_chats"]) != "[]" {
+		t.Fatal(d, e)
+	}
+}

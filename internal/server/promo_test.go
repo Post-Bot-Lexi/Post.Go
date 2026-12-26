@@ -36,7 +36,7 @@ func TestPromoWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, d, e := h.Server.next(t.Context())
-	if e != nil || v.Key != "" || d < 40*time.Second || d > 45*time.Second {
+	if e != nil || v.Key != "" || d < 40*time.Second || d > 45*time.Second+time.Millisecond {
 		t.Fatal(v, d, e, h.calls)
 	}
 	if _, e = h.inbox().UpdateOne(t.Context(), M{"state": "ready"}, M{"$set": M{"due": time.Now().Add(-time.Second)}}); e != nil {

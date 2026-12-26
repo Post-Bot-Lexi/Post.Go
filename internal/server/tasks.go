@@ -1,0 +1,437 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// Each queued task owns its original setup message, including during recovery.
+// Keep the UI in the same document as the current task list, so replacing a
+// panel and retiring its callbacks is one database operation.
+type taskSettings struct {
+	Processing []int64 `json:"change_chats"`
+	Final      []int64 `json:"anime_chats"`
+	Helpers    []string
+	Links      int64 `json:"links_chat"`
+}
+type jobInput struct {
+	Mid, Chat, First, Last    int64
+	Cover                     []byte
+	Posts                     [][]byte
+	FirstButtons, LastButtons []byte
+}
+type workQueue struct {
+	Kind, Step       string
+	Setup            Picker
+	Config           taskSettings
+	Jobs             []jobInput
+	Active, Revision int64
+}
+type taskUI struct {
+	Mid, Preview int64
+	Queue        *workQueue
+}
+type deliveryCursor struct {
+	Phase                     string
+	Job                       int
+	Pin, PinChat              int64
+	After                     string
+	Order                     []int64
+	Sources                   []auto.Source
+	Index, Target, Part, Sent int
+	Probe                     []byte
+	Receipts                  []helpers.Input
+	Links                     []helpers.Link
+	Progress                  helpers.Progress
+}
+
+func (s *Server) taskKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
+func (s *Server) readUI(ctx context.Context, uid int64) (taskUI, error) {
+	var ui taskUI
+	err := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(uid)).Decode(&ui)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		err = nil
+	}
+	return ui, err
+}
+func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
+	mid := q.Jobs[len(q.Jobs)-1].Mid
+	_, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$set": M{"queue": q, "mid": mid}, "$unset": M{"preview": "", "actions": "", "flow": ""}}, options.UpdateOne().SetUpsert(true))
+	return err
+}
+func taskStart(k string) string {
+	switch k {
+	case "copy_message", "copy_messages":
+		return "choose"
+	case "change":
+		return "cover"
+	case "anime":
+		return "starters"
+	case "edit":
+		return "edit_target"
+	}
+	return "first"
+}
+func (q *workQueue) newJob() {
+	q.Step = taskStart(q.Kind)
+	if q.Step == "choose" && len(q.Setup.Selected) > 0 {
+		q.Step = "first"
+	}
+	q.Jobs = append(q.Jobs, jobInput{})
+}
+func (q *workQueue) view(uid int64, note string) M {
+	j := q.Jobs[len(q.Jobs)-1]
+	title := strings.ReplaceAll(q.Kind, "_", " ")
+	body := ""
+	var rows [][]M
+	add := func(label, action string) {
+		rows = append(rows, []M{button(label, fmt.Sprintf("job:%d:%s", q.Revision, action))})
+	}
+	back := func() { add("❮❮ ʙᴀᴄᴋ", "back") }
+	switch q.Step {
+	case "choose":
+		title = "Select destination"
+		body = "Choose up to ten channels or groups, then confirm your selection."
+		for _, id := range q.Setup.Selected {
+			body += fmt.Sprintf("\n%d", id)
+		}
+	case "first":
+		body = "Forward the first source message or send its Telegram post link."
+		if strings.HasPrefix(q.Kind, "copy_") {
+			body += " You can also send a message directly."
+			back()
+		}
+		if q.Kind == "change" {
+			back()
+		}
+	case "last":
+		body = fmt.Sprintf("First message · %d\nForward the last message from the same chat or send its post link.", j.First)
+		back()
+	case "details":
+		body = "Send the poster with the season details and episode count in its caption."
+		back()
+	case "cover":
+		body = "Send a cover photo or a new caption. Type None to retain the original caption."
+	case "starters":
+		body = fmt.Sprintf("Add introductory messages before the anime posts, or continue without them.\nSaved introductions · %d", len(j.Posts))
+		add("ᴄᴏɴᴛɪɴᴜᴇ", "posts")
+	case "posts", "direct":
+		body = fmt.Sprintf("Send the messages in delivery order, then choose Done.\nMessages saved · %d", len(j.Posts))
+		add("ᴅᴏɴᴇ", "done")
+		back()
+	case "edit_target":
+		body = "Forward the post to edit or send its Telegram message link."
+	case "replacement":
+		body = "Send the replacement text, caption or media for the selected post."
+		back()
+	case "ready":
+		body = fmt.Sprintf("✨ Task %d saved. Start delivery or add another task to this queue.", len(q.Jobs))
+		if j.First > 0 {
+			body += fmt.Sprintf("\nSource range · %d–%d", j.First, j.Last)
+		}
+		add("ꜱᴛᴀʀᴛ", "start")
+		add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
+		back()
+	}
+	if note != "" {
+		body = note + "\n" + body
+	}
+	if len(rows) == 0 {
+		return autoPrompt(uid, body)
+	}
+	return panel(uid, title, body, rows...)
+}
+func taskBody(m *Message) []byte { data, _ := json.Marshal(m); return data }
+func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
+	uid := v.User
+	m := u.Message
+	cmd := ""
+	if m != nil && m.OriginID == 0 && strings.HasPrefix(m.Text, "/") {
+		cmd = strings.TrimPrefix(m.Text, "/")
+	}
+	newCommand := slices.Contains([]string{"anime", "change", "auto", "edit", "copy_message", "copy_messages"}, cmd)
+	if cmd != "" && !newCommand && cmd != "done" && cmd != "cancel" {
+		return false
+	}
+	ui, err := s.readUI(ctx, uid)
+	finish := func(state string) { s.finish(ctx, v, state, M{}) }
+	if err != nil {
+		finish("review")
+		return true
+	}
+	q := ui.Queue
+	if q == nil && !newCommand {
+		return false
+	}
+	if cmd == "cancel" && q != nil {
+		// Cancel before acknowledging, even when Telegram rejects the response.
+		_, err = s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$unset": M{"queue": ""}})
+		if err != nil {
+			finish("review")
+			return true
+		}
+		if q.Setup.Opening > 0 {
+			s.dismiss(ctx, q.Setup)
+		}
+		return false
+	}
+	if q != nil && q.Active == v.Seq && q.Step == "running" {
+		s.runQueue(ctx, v, q)
+		return true
+	}
+	action, note := "", ""
+	if cb := u.Callback; cb != nil {
+		s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": cb.ID})
+		prefix := fmt.Sprintf("job:%d:", q.Revision)
+		if cb.Message.From.ID != s.Bot || cb.Message.ID != ui.Mid || !strings.HasPrefix(cb.Data, prefix) {
+			finish("done")
+			return true
+		}
+		action = strings.TrimPrefix(cb.Data, prefix)
+	}
+	if newCommand {
+		d, e := s.installation(ctx)
+		if e != nil {
+			finish("review")
+			return true
+		}
+		raw, _ := json.Marshal(d)
+		q = &workQueue{Kind: cmd}
+		if json.Unmarshal(raw, &q.Config) != nil {
+			finish("review")
+			return true
+		}
+		q.newJob()
+		if cmd == "auto" {
+			busy, e := s.hasCheckpoint(ctx, uid)
+			if e != nil || busy {
+				s.nested(ctx, "sendMessage", autoPrompt(uid, "Check the previous Auto delivery before starting a new queue."))
+				finish("done")
+				return true
+			}
+		}
+	} else if q.Step == "running" {
+		finish("done")
+		return true
+	}
+	j := &q.Jobs[len(q.Jobs)-1]
+	keep := false
+	if !newCommand {
+		if cmd == "done" {
+			action = "done"
+		}
+		switch {
+		case action == "start" && q.Step == "ready":
+			if (q.Kind == "change" || q.Kind == "auto") && len(q.Config.Processing) == 0 {
+				note = "Set a processing chat in /change_settings first."
+			} else if (q.Kind == "anime" || q.Kind == "auto") && len(q.Config.Final) == 0 {
+				note = "Set a delivery chat in /anime_settings first."
+			} else if q.Kind == "auto" && (len(q.Config.Helpers) == 0 || q.Config.Links >= 0) {
+				note = "Configure the File Bots and links channel first."
+			} else {
+				q.Active = v.Seq
+				q.Step = "running"
+				if s.saveQueue(ctx, uid, q) != nil {
+					finish("review")
+					return true
+				}
+				s.runQueue(ctx, v, q)
+				return true
+			}
+		case action == "back":
+			switch q.Step {
+			case "ready":
+				switch q.Kind {
+				case "anime":
+					q.Step = "posts"
+				case "auto":
+					q.Step = "details"
+				case "edit":
+					q.Step = "replacement"
+				default:
+					if j.First > 0 {
+						q.Step = "last"
+					} else {
+						q.Step = "direct"
+					}
+				}
+			case "posts":
+				q.Step = "starters"
+			case "replacement":
+				q.Step = "edit_target"
+			case "direct", "last":
+				q.Step = "first"
+			case "details":
+				q.Step = "last"
+			case "first":
+				q.Step = taskStart(q.Kind)
+			default:
+				finish("done")
+				return true
+			}
+		case action == "posts" && q.Step == "starters":
+			q.Step = "posts"
+		case action == "add" && q.Step == "ready":
+			q.newJob()
+		case action == "done" && (q.Step == "posts" || q.Step == "direct"):
+			if len(j.Posts) > 0 {
+				q.Step = "ready"
+			} else {
+				note = "Send at least one message."
+			}
+		case action != "":
+			finish("done")
+			return true
+		case m == nil:
+			finish("done")
+			return true
+		case q.Step == "ready":
+			q.newJob()
+			j = &q.Jobs[len(q.Jobs)-1]
+			fallthrough
+		default:
+			switch q.Step {
+			case "choose":
+				if m.OriginID == 0 && (strings.EqualFold(m.Text, "Confirm") || m.Text == "ᴄᴏɴғɪʀᴍ") {
+					if len(q.Setup.Selected) == 0 {
+						note = "Choose at least one destination."
+					} else if !s.dismiss(ctx, q.Setup) {
+						finish("review")
+						return true
+					} else {
+						q.Setup.Opening = 0
+						q.Step = "first"
+					}
+				} else {
+					var ref any = reference(m.Text)
+					var request int64
+					if m.Shared != nil {
+						ref = m.Shared.Chat
+						request = m.Shared.Request
+					} else if m.OriginID < 0 {
+						ref = m.OriginID
+					}
+					if s.selectDestination(ctx, &q.Setup, uid, request, ref, 10) != nil {
+						note = "Check the chat, permissions and selection limit."
+					} else {
+						note = "✨ Destination added."
+					}
+				}
+			case "cover":
+				j.Cover = taskBody(m)
+				q.Step = "first"
+			case "first", "edit_target":
+				chat, id := s.bounds(ctx, m)
+				if chat < 0 && id > 0 {
+					j.Chat = chat
+					j.First = id
+					j.FirstButtons = taskBody(m)
+					q.Step = "last"
+					if q.Kind == "edit" {
+						q.Step = "replacement"
+						j.Last = id
+					}
+				} else if strings.HasPrefix(q.Kind, "copy_") && m.OriginID == 0 {
+					j.Chat = uid
+					j.Posts = append(j.Posts, taskBody(m))
+					q.Step = "direct"
+					keep = true
+				} else {
+					note = "Choose a message with a visible source."
+				}
+			case "last":
+				chat, id := s.bounds(ctx, m)
+				if chat != j.Chat || id < j.First || id-j.First >= 10000 {
+					note = "Choose a valid end in the same chat within 10,000 messages."
+				} else {
+					j.Last = id
+					j.LastButtons = taskBody(m)
+					q.Step = "ready"
+					if q.Kind == "auto" {
+						q.Step = "details"
+					}
+				}
+			case "details":
+				if len(m.Photo) == 0 || m.Caption == "" {
+					note = "The poster needs a caption."
+				} else {
+					j.Cover = taskBody(m)
+					q.Step = "ready"
+				}
+			case "replacement":
+				j.Cover = taskBody(m)
+				q.Step = "ready"
+			case "starters", "posts", "direct":
+				j.Posts = append(j.Posts, taskBody(m))
+				keep = true
+			}
+		}
+	}
+	j = &q.Jobs[len(q.Jobs)-1]
+	q.Revision = v.Seq
+	p := q.view(uid, html.EscapeString(note))
+	method := "sendMessage"
+	if j.Mid > 0 {
+		method = "editMessageText"
+		p["message_id"] = j.Mid
+		if p["reply_markup"] == nil {
+			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
+		}
+	}
+	out := s.nested(ctx, method, p)
+	var sent Message
+	if out.OK && json.Unmarshal(out.Result, &sent) == nil && sent.ID > 0 {
+		j.Mid = sent.ID
+	} else if j.Mid == 0 || !strings.Contains(out.Description, "message is not modified") {
+		finish("review")
+		return true
+	}
+	if newCommand && ui.Queue != nil && ui.Queue.Setup.Opening > 0 && !s.dismiss(ctx, ui.Queue.Setup) {
+		finish("review")
+		return true
+	}
+	if q.Step == "choose" && q.Setup.Opening == 0 {
+		selected := q.Setup.Selected
+		q.Setup, err = newPicker(uid)
+		q.Setup.Selected = selected
+		if err != nil {
+			finish("review")
+			return true
+		}
+		opening := s.nested(ctx, "sendMessage", q.Setup.keyboard())
+		var helper Message
+		if !opening.OK || json.Unmarshal(opening.Result, &helper) != nil || helper.ID <= 0 {
+			finish("review")
+			return true
+		}
+		q.Setup.Opening = helper.ID
+	}
+	if s.saveQueue(ctx, uid, q) != nil {
+		finish("review")
+		return true
+	}
+	var remove []int64
+	if newCommand {
+		remove = append(remove, ui.Mid, ui.Preview)
+	}
+	if m != nil && !keep {
+		remove = append(remove, m.ID)
+	}
+	s.cleanAuto(ctx, uid, j.Mid, remove...)
+	finish("done")
+	return true
+}
+func (s *Server) yieldTask(ctx context.Context, v Entry, c *deliveryCursor, due time.Time) {
+	s.finish(ctx, v, "ready", M{"progress": c, "due": due})
+}

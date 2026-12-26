@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"io"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 )
 
 type Config struct {
+	Defaults                                 M
 	Account                                  session.Credentials
 	PostDefault                              string
 	Token, Secret, Hook, Port, URI, Database string
@@ -48,6 +50,7 @@ func Configure(env []string) (Config, error) {
 			}
 		}
 	}
+	c.Defaults = envSettings(values)
 	c.Account = session.New(values["API_ID"], values["API_HASH"], values["MT_SESSION"])
 	c.PostDefault = values["POST_DESTINATION_ID"]
 	c.Token = values["BOT_TOKEN"]
@@ -90,6 +93,8 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	NativeQueues  bool
+	collectLinks  func(context.Context, helpers.Config, *deliveryCursor, helpers.Save) error
 	Features      *Features
 	verifyAccount func(context.Context) (int64, error)
 	Boot          string
@@ -154,6 +159,7 @@ type Entry struct {
 	Raw            []byte
 	State          string
 	Due            time.Time
+	Attempt        int
 }
 
 func (s *Server) inbox() *mongo.Collection {
@@ -308,7 +314,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			case "/fake_buttons_settings":
 				u.Message.Text = "/fake_settings"
 			case "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
-				u.Message.Text = "/unavailable"
+				u.Message.Text = fields[0]
 			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
@@ -330,7 +336,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	v := Entry{fmt.Sprintf("%d:%d", s.Bot, *u.ID), s.Bot, uid, *u.ID, b, "ready", time.Unix(0, 0)}
+	v := Entry{fmt.Sprintf("%d:%d", s.Bot, *u.ID), s.Bot, uid, *u.ID, b, "ready", time.Unix(0, 0), 0}
 	s.enqueue(w, r, v)
 }
 func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, v Entry) {

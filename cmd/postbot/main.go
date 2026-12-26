@@ -39,7 +39,7 @@ func main() {
 		log.Fatal("database configuration failed")
 	}
 	defer db.Disconnect(context.Background())
-	s := server.Server{Config: c, DB: db.Database(c.Database), Wake: make(chan struct{}, 1), Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	s := server.Server{NativeQueues: true, Config: c, DB: db.Database(c.Database), Wake: make(chan struct{}, 1), Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if features {
 		cleanup, err := startFeatures(ctx, stop, &s)
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"html"
 	"strings"
 )
 
@@ -21,13 +22,22 @@ func (s *Server) installation(ctx context.Context) (M, error) {
 		var doc M
 		e := s.DB.Collection(collection).FindOne(ctx, M{"_id": "installation"}).Decode(&doc)
 		if e == nil {
+			for k, v := range s.Defaults {
+				if _, ok := doc[k]; !ok {
+					doc[k] = v
+				}
+			}
 			return doc, nil
 		}
 		if !errors.Is(e, mongo.ErrNoDocuments) {
 			return nil, e
 		}
 	}
-	return M{}, nil
+	doc := M{}
+	for k, v := range s.Defaults {
+		doc[k] = v
+	}
+	return doc, nil
 }
 func (s *Server) defaults(ctx context.Context) ([]M, error) {
 	d, e := s.installation(ctx)
@@ -90,7 +100,12 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 			p.Selected = append(p.Selected, d.ID)
 		}
 	}
-	out := s.nested(ctx, "sendMessage", p.keyboard())
+	payload := p.keyboard()
+	if page == "details" {
+		kb := payload["reply_markup"].(M)
+		kb["keyboard"] = kb["keyboard"].([][]M)[:1]
+	}
+	out := s.nested(ctx, "sendMessage", payload)
 	var m Message
 	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
 		return errors.New("picker opening failed")
@@ -129,6 +144,11 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	notice := "Select up to three chats you manage, then confirm your destinations."
 	limit := 3
 	title, parent := "Default channels", "post_settings"
+	if p.Page == "details" {
+		limit = 1
+		title = "Chat details"
+		notice = "Choose a channel or group, forward a post or send a chat link or ID."
+	}
 	if p.Ongoing {
 		limit = 10
 		title, parent = "Ongoing destinations", "ong_targets"
@@ -165,6 +185,19 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		}
 	}
 	if len(p.Selected) == limit || confirm && len(p.Selected) > 0 {
+		if p.Page == "details" {
+			id := p.Selected[0]
+			if e = closePicker(); e != nil {
+				return "", nil, true, e
+			}
+			body := fmt.Sprintf("✨ Verified the selected %s. Use the button below to copy its Telegram ID.\n%s\n<code>%d</code>", html.EscapeString(p.Type), html.EscapeString(p.Title), id)
+			if p.Username != "" {
+				body += "\n@" + html.EscapeString(p.Username)
+			}
+			result := panel(uid, "Chat details", body, []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(id)}}}, []M{button("❮❮ ʙᴀᴄᴋ", "details")})
+			result["message_id"] = p.Panel
+			return "editMessageText", result, true, nil
+		}
 		if p.Field != "" && limit > 0 {
 			var value any = p.Selected
 			if limit == 1 {
@@ -231,6 +264,9 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		notice += "\nSelected · " + strings.Join(ids, ", ")
 	}
 	result := panel(uid, title, notice, []M{button("❮❮ ʙᴀᴄᴋ", parent)})
+	if p.Page == "details" {
+		result = panel(uid, title, notice, []M{button("ᴍʏ ᴀᴄᴄᴏᴜɴᴛ", "my_account")})
+	}
 	result["message_id"] = p.Panel
 	return "editMessageText", result, true, nil
 }

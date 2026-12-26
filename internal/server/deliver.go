@@ -1,0 +1,391 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
+	"github.com/gotd/td/telegram"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// A delivery invocation owns one inbox claim. The cursor and its next due time
+// are committed together. A lost response must never trigger another send.
+type execution struct {
+	s   *Server
+	ctx context.Context
+	v   Entry
+	q   *workQueue
+	c   deliveryCursor
+	j   jobInput
+}
+
+func (x *execution) next() { x.s.yieldTask(x.ctx, x.v, &x.c, time.Now().UTC()) }
+func (x *execution) hold(reason string) {
+	x.s.finish(x.ctx, x.v, "review", M{"progress": x.c, "reason": reason})
+	p := autoPrompt(x.v.User, fmt.Sprintf("Task %d is paused. %s Check the destination before retrying. Use /cancel to close the review.", x.c.Job+1, reason))
+	p["message_id"] = x.j.Mid
+	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
+	x.s.nested(x.ctx, "editMessageText", p)
+}
+func (x *execution) call(method string, p M) (Message, bool) {
+	var msg Message
+	out := x.s.api(x.ctx, method, p)
+	if !out.OK && out.Parameters.Wait > 0 {
+		x.s.yieldTask(x.ctx, x.v, &x.c, retryDeadline(out.Parameters.Wait))
+		return msg, false
+	}
+	if !out.OK {
+		if strings.HasPrefix(method, "editMessage") && strings.Contains(out.Description, "message is not modified") {
+			return msg, true
+		}
+		if method == "deleteMessage" && strings.Contains(out.Description, "message to delete not found") {
+			return msg, true
+		}
+		x.hold("Telegram did not confirm " + method + ".")
+		return msg, false
+	}
+	if method == "deleteMessage" || method == "pinChatMessage" {
+		return msg, true
+	}
+	if json.Unmarshal(out.Result, &msg) != nil || msg.ID <= 0 {
+		x.hold("The delivery receipt is missing.")
+		return msg, false
+	}
+	return msg, true
+}
+func (x *execution) report(text string) bool {
+	p := autoPrompt(x.v.User, fmt.Sprintf("Task %d of %d\n%s", x.c.Job+1, len(x.q.Jobs), text))
+	p["message_id"] = x.j.Mid
+	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
+	_, ok := x.call("editMessageText", p)
+	return ok
+}
+func decodePost(data []byte) Message { var m Message; _ = json.Unmarshal(data, &m); return m }
+func markup(p M, m Message) {
+	if len(m.Markup.Rows) > 0 {
+		p["reply_markup"] = M{"inline_keyboard": m.Markup.Rows}
+	}
+}
+func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
+	var row struct{ Progress deliveryCursor }
+	if s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}, options.FindOne().SetProjection(M{"progress": 1})).Decode(&row) != nil || row.Progress.Job >= len(q.Jobs) {
+		s.finish(ctx, v, "review", M{})
+		return
+	}
+	x := execution{s, ctx, v, q, row.Progress, q.Jobs[row.Progress.Job]}
+	c := &x.c
+	switch c.Phase {
+	case "":
+		if !x.report("Processing the saved messages in delivery order.") {
+			return
+		}
+		c.Phase = "deliver"
+		if x.j.First > 0 {
+			c.Phase = "probe"
+		}
+	case "probe":
+		id := x.j.First + int64(c.Index)
+		m, ok := x.call("forwardMessage", M{"from_chat_id": x.j.Chat, "message_id": id, "chat_id": v.User, "disable_notification": true})
+		if !ok {
+			return
+		}
+		c.Probe = taskBody(&m)
+		c.Phase = "cleanup"
+	case "cleanup":
+		src := decodePost(c.Probe)
+		if _, ok := x.call("deleteMessage", M{"message_id": src.ID, "chat_id": v.User}); !ok {
+			return
+		}
+		if q.Kind == "auto" {
+			if src.Video == nil {
+				x.hold("The source range contains a non-video message.")
+				return
+			}
+			id := x.j.First + int64(c.Index)
+			c.Sources = append(c.Sources, auto.Source{Chat: x.j.Chat, ID: id, Caption: src.Caption})
+			if _, err := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$set": M{fmt.Sprintf("videos.%d", id): c.Probe}}); err != nil {
+				x.hold("Source storage failed.")
+				return
+			}
+			c.Probe = nil
+			c.Index++
+			if id < x.j.Last {
+				c.Phase = "probe"
+				break
+			}
+			items, err := auto.Scan(c.Sources, 1, len(c.Sources)/3, []string{"480", "720", "1080"})
+			if err != nil {
+				x.hold("Check the episode order and missing or duplicated qualities.")
+				return
+			}
+			for _, item := range items {
+				c.Order = append(c.Order, item.ID)
+			}
+			c.Index = 0
+			c.Sources = nil
+		}
+		c.Phase = "deliver"
+	case "deliver":
+		if !x.deliver() {
+			return
+		}
+	case "pin":
+		if _, ok := x.call("pinChatMessage", M{"chat_id": c.PinChat, "message_id": c.Pin, "disable_notification": true}); !ok {
+			return
+		}
+		c.Phase = c.After
+		c.Pin = 0
+	case "helpers":
+		if err := x.links(); err != nil {
+			x.hold("The File Bot links need verification.")
+			return
+		}
+		c.Index = 0
+		c.Target = 0
+		c.Phase = "publish"
+	case "publish":
+		if !x.publish() {
+			return
+		}
+	case "report":
+		if !x.report(fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)) {
+			return
+		}
+		if c.Job+1 == len(q.Jobs) {
+			r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": s.taskKey(v.User)["_id"], "queue.active": v.Seq}, M{"$unset": M{"queue": "", "mid": ""}})
+			if e != nil || r.MatchedCount != 1 {
+				s.finish(ctx, v, "review", M{})
+				return
+			}
+			s.finish(ctx, v, "done", M{})
+			return
+		}
+		*c = deliveryCursor{Job: c.Job + 1}
+	default:
+		x.hold("Unknown processing checkpoint.")
+		return
+	}
+	x.next()
+}
+func (x *execution) deliver() bool {
+	q, c, j := x.q, &x.c, x.j
+	targets := q.Setup.Selected
+	switch q.Kind {
+	case "change", "auto":
+		targets = q.Config.Processing
+	case "anime":
+		targets = q.Config.Final
+	case "edit":
+		targets = []int64{j.Chat}
+	}
+	if c.Target >= len(targets) || targets[c.Target] >= 0 {
+		x.hold("Check the saved destinations.")
+		return false
+	}
+	dest := targets[c.Target]
+	id := j.First + int64(c.Index)
+	src := decodePost(c.Probe)
+	if j.First == 0 {
+		src = decodePost(j.Posts[c.Index])
+		id = src.ID
+		j.Chat = x.v.User
+	}
+	if q.Kind == "auto" {
+		id = c.Order[c.Index]
+		var d struct{ Videos map[string][]byte }
+		field := fmt.Sprint(id)
+		err := x.s.inbox().FindOne(x.ctx, M{"_id": x.v.Key}, options.FindOne().SetProjection(M{"videos." + field: 1})).Decode(&d)
+		if err != nil || len(d.Videos[field]) == 0 {
+			x.hold("The saved video is missing.")
+			return false
+		}
+		src = decodePost(d.Videos[field])
+	}
+	p := M{"chat_id": dest, "from_chat_id": j.Chat, "message_id": id}
+	method := "copyMessage"
+	cover := decodePost(j.Cover)
+	if q.Kind == "change" || q.Kind == "auto" {
+		if src.Video != nil {
+			method = "sendVideo"
+			p = M{"chat_id": dest, "video": src.Video.ID, "caption": src.Caption, "has_spoiler": src.Spoiler, "show_caption_above_media": src.Above}
+			if len(src.Entities) > 0 {
+				p["caption_entities"] = src.Entities
+			}
+			if len(cover.Photo) > 0 {
+				p["cover"] = cover.Photo[len(cover.Photo)-1].ID
+			}
+		}
+		if q.Kind == "change" {
+			caption, entities := cover.Caption, cover.Entities
+			if caption == "" {
+				caption, entities = cover.Text, cover.TextEntities
+			}
+			if caption != "" && !strings.EqualFold(caption, "none") {
+				p["caption"] = caption
+				delete(p, "caption_entities")
+				if len(entities) > 0 {
+					p["caption_entities"] = entities
+				}
+			}
+		}
+	}
+	if q.Kind == "edit" {
+		p = M{"chat_id": dest, "message_id": id}
+		if media := replacement(&cover); media != nil {
+			method = "editMessageMedia"
+			media["caption"] = cover.Caption
+			if len(cover.Entities) > 0 {
+				media["caption_entities"] = cover.Entities
+			}
+			p["media"] = media
+		} else if replacement(&src) != nil {
+			method = "editMessageCaption"
+			p["caption"] = cover.Text
+			if len(cover.TextEntities) > 0 {
+				p["caption_entities"] = cover.TextEntities
+			}
+		} else {
+			method = "editMessageText"
+			p["text"] = cover.Text
+			if len(cover.TextEntities) > 0 {
+				p["entities"] = cover.TextEntities
+			}
+		}
+		if len(cover.Markup.Rows) > 0 {
+			src.Markup = cover.Markup
+		}
+	}
+	markup(p, src)
+	if p["reply_markup"] == nil && j.First > 0 {
+		if id == j.First {
+			markup(p, decodePost(j.FirstButtons))
+		} else if id == j.Last {
+			markup(p, decodePost(j.LastButtons))
+		}
+	}
+	sent, ok := x.call(method, p)
+	if !ok {
+		return false
+	}
+	c.Sent++
+	if q.Kind == "auto" && c.Target == 0 {
+		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: src.Caption})
+	}
+	if c.Index == 0 && (q.Kind == "anime" || q.Kind == "change" || q.Kind == "auto") {
+		c.Pin = sent.ID
+		c.PinChat = dest
+	}
+	c.Target++
+	if c.Target == len(targets) {
+		c.Target = 0
+		c.Index++
+		c.Probe = nil
+		n := len(j.Posts)
+		if j.First > 0 {
+			n = int(j.Last - j.First + 1)
+		}
+		if c.Index == n {
+			c.Phase = "report"
+			if q.Kind == "auto" {
+				c.Phase = "helpers"
+			}
+		} else if j.First > 0 && q.Kind != "auto" {
+			c.Phase = "probe"
+		}
+	}
+	if c.Pin > 0 {
+		c.After = c.Phase
+		c.Phase = "pin"
+	}
+	return true
+}
+func (x *execution) links() error {
+	cfg := x.q.Config
+	input := helpers.Config{Source: cfg.Processing[0], Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
+	save := func(p helpers.Progress) error {
+		r, e := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": M{"progress.progress": p}})
+		if e != nil || r.MatchedCount != 1 {
+			return errors.New("lost helper checkpoint")
+		}
+		return nil
+	}
+	if x.s.collectLinks != nil {
+		return x.s.collectLinks(x.ctx, input, &x.c, save)
+	}
+	id, err := x.s.linkedAccount(x.ctx)
+	if err != nil || id == 0 {
+		return errors.New("missing account")
+	}
+	return x.s.Account.WithAccount(x.ctx, id, func(ctx context.Context, client *telegram.Client, _ int64) error {
+		links, e := input.Collect(ctx, &session.Peers{API: client.API()}, &x.c.Progress, save)
+		if e == nil {
+			x.c.Links = links
+		}
+		return e
+	})
+}
+func (x *execution) publish() bool {
+	c := &x.c
+	if len(c.Links) != len(c.Order) || len(c.Links)%3 != 0 {
+		x.hold("Link count mismatch.")
+		return false
+	}
+	cover := decodePost(x.j.Cover)
+	dest := x.q.Config.Final[c.Target]
+	p := M{"chat_id": dest, "photo": cover.Photo[len(cover.Photo)-1].ID}
+	method := "sendPhoto"
+	switch c.Part {
+	case 0:
+		_, season := auto.Parse(cover.Caption)
+		method = "sendMessage"
+		p = M{"chat_id": dest, "text": fmt.Sprintf("Season %02d", season)}
+	case 1:
+		p["caption"] = cover.Caption
+		if len(cover.Entities) > 0 {
+			p["caption_entities"] = cover.Entities
+		}
+		markup(p, cover)
+	case 2:
+		method = "sendMessage"
+		p = M{"chat_id": dest, "text": fmt.Sprintf("Episode %02d", c.Index+1)}
+	case 3:
+		var row []M
+		for i, label := range []string{"SD", "HD", "FHD"} {
+			row = append(row, M{"text": label, "url": c.Links[c.Index*3+i].URL})
+		}
+		p["caption"] = fmt.Sprintf("Episode %02d", c.Index+1)
+		p["reply_markup"] = M{"inline_keyboard": [][]M{row}}
+	}
+	sent, ok := x.call(method, p)
+	if !ok {
+		return false
+	}
+	c.Sent++
+	if c.Part == 0 {
+		c.Pin = sent.ID
+		c.PinChat = dest
+		c.After = "publish"
+		c.Phase = "pin"
+	}
+	c.Part++
+	if c.Part == 4 {
+		c.Index++
+		c.Part = 2
+		if c.Index*3 == len(c.Links) {
+			c.Index = 0
+			c.Part = 0
+			c.Target++
+			if c.Target == len(x.q.Config.Final) {
+				c.Phase = "report"
+			}
+		}
+	}
+	return true
+}
