@@ -29,3 +29,11 @@ jobs:
       - run: go test -race ./...
       - run: mkdir -p bin && go build -trimpath -o bin/postbot ./cmd/postbot
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: sh scripts/smoke.sh
+      - name: Package review binary
+        run: tar -czf postbot-linux-amd64.tar.gz -C bin postbot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: postbot-linux-amd64-review
+          path: postbot-linux-amd64.tar.gz
+          if-no-files-found: error
