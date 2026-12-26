@@ -1,0 +1,428 @@
+// Package helpers checkpoints the conversation with Telegram File Bots.
+package helpers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
+)
+
+type Remote interface {
+	Latest(context.Context, int64) (int64, error)
+	Range(context.Context, int64, int64, int64) ([]session.Post, error)
+	Command(context.Context, string, string, int64) error
+	Inbox(context.Context, string) ([]session.Post, error)
+	Forward(context.Context, int64, int64, string, int64) error
+	Generate(context.Context, string, session.Post) error
+}
+type Input struct {
+	ID              int64
+	Caption, Helper string
+}
+type Config struct {
+	Source, Channel                    int64
+	Bots                               []string
+	Items                              []Input
+	Strict                             bool
+	PromptTimeout, CountTimeout, Delay time.Duration
+}
+type Link struct {
+	Source, Post int64
+	URL, Text    string
+}
+type Allocation struct {
+	Bot                                 string
+	Before                              int64
+	Indices                             []int
+	Count                               int
+	CommandID, Pending                  int64
+	Prompt, Skipped, Launched, Complete bool
+}
+type Progress struct {
+	Before, Last int64
+	Groups       []Allocation
+	Assigned     bool
+}
+type Save func(Progress) error
+
+var count = regexp.MustCompile(`(?i)files added\s*:\s*(\d+)`)
+var complete = regexp.MustCompile(`(?i)anime links completed\s*:\s*(\d+)\s*/\s*(\d+)`)
+var deep = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.)?t\.me/([a-z0-9_]+)\?start=([a-z0-9_-]{1,64})$`)
+var urlText = regexp.MustCompile(`(?i)(?:https?://|tg://|(?:www\.)?t\.me/)[^\s<>]+`)
+var ErrTimeout = errors.New("File Bot response timeout")
+
+func pause(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+func (g *Allocation) wait(ctx context.Context, r Remote, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		if e := ctx.Err(); e != nil {
+			return session.Post{}, e
+		}
+		list, e := r.Inbox(ctx, g.Bot)
+		if e != nil {
+			return session.Post{}, e
+		}
+		for _, post := range list {
+			if post.ID > g.Before && match(post) {
+				return post, nil
+			}
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return session.Post{}, ErrTimeout
+		}
+		if e = pause(ctx, min(left, time.Second)); e != nil {
+			return session.Post{}, e
+		}
+	}
+}
+func (g *Allocation) panel(ctx context.Context, r Remote, timeout time.Duration, n int) (session.Post, error) {
+	return g.wait(ctx, r, timeout, func(p session.Post) bool {
+		parts := count.FindStringSubmatch(p.Text)
+		return len(parts) == 2 && parts[1] == strconv.Itoa(n)
+	})
+}
+func (c Config) validate() error {
+	if c.Source >= 0 || c.Channel >= 0 || len(c.Bots) < 1 || len(c.Bots) > 8 || len(c.Items) == 0 {
+		return errors.New("missing File Bot configuration")
+	}
+	seen := map[string]bool{}
+	for _, bot := range c.Bots {
+		k := strings.ToLower(bot)
+		if seen[k] || k == "" {
+			return errors.New("invalid File Bot allocation")
+		}
+		seen[k] = true
+	}
+	ids := map[int64]bool{}
+	for _, item := range c.Items {
+		if item.ID <= 0 || ids[item.ID] || item.Helper != "" && !seen[strings.ToLower(item.Helper)] {
+			return errors.New("invalid source or helper")
+		}
+		ids[item.ID] = true
+	}
+	return nil
+}
+func (c Config) assign(p *Progress) error {
+	for i, item := range c.Items {
+		best := -1
+		for j, g := range p.Groups {
+			if g.Skipped || !g.Prompt || item.Helper != "" && !strings.EqualFold(g.Bot, item.Helper) {
+				continue
+			}
+			if best < 0 || len(g.Indices) < len(p.Groups[best].Indices) {
+				best = j
+			}
+		}
+		if best < 0 {
+			return errors.New("no matching File Bot responded")
+		}
+		p.Groups[best].Indices = append(p.Groups[best].Indices, i)
+	}
+	p.Assigned = true
+	return nil
+}
+
+// Collect must receive the immutable configuration persisted with this task.
+// On any save error the caller discards local state and reloads the checkpoint.
+func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) ([]Link, error) {
+	if e := c.validate(); e != nil {
+		return nil, e
+	}
+	if c.PromptTimeout <= 0 {
+		c.PromptTimeout = 10 * time.Second
+	}
+	if c.CountTimeout <= 0 {
+		c.CountTimeout = 30 * time.Second
+	}
+	if len(p.Groups) == 0 {
+		before, e := r.Latest(ctx, c.Channel)
+		if e != nil {
+			return nil, e
+		}
+		p.Before = before
+		for _, bot := range c.Bots {
+			list, e := r.Inbox(ctx, bot)
+			if e != nil {
+				return nil, e
+			}
+			g := Allocation{Bot: bot, CommandID: session.RandomID()}
+			for _, m := range list {
+				g.Before = max(m.ID, g.Before)
+			}
+			p.Groups = append(p.Groups, g)
+		}
+		if e = save(*p); e != nil {
+			return nil, e
+		}
+	}
+	if len(p.Groups) != len(c.Bots) {
+		return nil, errors.New("helper configuration changed")
+	}
+	for i := range p.Groups {
+		g := &p.Groups[i]
+		if g.Bot != c.Bots[i] {
+			return nil, errors.New("helper order changed")
+		}
+		if g.Skipped || g.Prompt {
+			continue
+		}
+		if e := r.Command(ctx, g.Bot, "/anime", g.CommandID); e != nil {
+			return nil, e
+		}
+		_, e := g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool { return strings.Contains(strings.ToLower(post.Text), "send me the anime") })
+		if errors.Is(e, ErrTimeout) {
+			g.Skipped = true
+		} else if e != nil {
+			return nil, e
+		} else {
+			g.Prompt = true
+		}
+		if e = save(*p); e != nil {
+			return nil, e
+		}
+	}
+	if !p.Assigned {
+		if e := c.assign(p); e != nil {
+			return nil, e
+		}
+		if e := save(*p); e != nil {
+			return nil, e
+		}
+	}
+	for i := range p.Groups {
+		g := &p.Groups[i]
+		if g.Skipped || g.Launched {
+			continue
+		}
+		if len(g.Indices) == 0 {
+			if e := r.Command(ctx, g.Bot, "/cancel", session.RandomID()); e != nil {
+				return nil, e
+			}
+			g.Skipped = true
+			if e := save(*p); e != nil {
+				return nil, e
+			}
+			continue
+		}
+		if g.Pending != 0 {
+			if _, e := g.panel(ctx, r, c.CountTimeout, g.Count+1); e != nil {
+				return nil, fmt.Errorf("check last forward to %s before replay: %w", g.Bot, e)
+			}
+			g.Count++
+			g.Pending = 0
+			if e := save(*p); e != nil {
+				return nil, e
+			}
+		}
+		for g.Count < len(g.Indices) {
+			if e := ctx.Err(); e != nil {
+				return nil, e
+			}
+			idx := g.Indices[g.Count]
+			if idx < 0 || idx >= len(c.Items) {
+				return nil, errors.New("invalid checkpoint index")
+			}
+			g.Pending = session.RandomID()
+			if e := save(*p); e != nil {
+				return nil, e
+			}
+			if e := r.Forward(ctx, c.Source, c.Items[idx].ID, g.Bot, g.Pending); e != nil {
+				return nil, e
+			}
+			g.Count++
+			g.Pending = 0
+			if e := save(*p); e != nil {
+				return nil, e
+			}
+			if g.Count < len(g.Indices) {
+				if e := pause(ctx, c.Delay); e != nil {
+					return nil, e
+				}
+			}
+		}
+		panel, e := g.panel(ctx, r, c.CountTimeout, len(g.Indices))
+		if e != nil {
+			return nil, e
+		}
+		if len(panel.Generate) == 0 {
+			return nil, errors.New("Generate Links button missing")
+		}
+		g.Launched = true
+		if e = save(*p); e != nil {
+			return nil, e
+		}
+		if e = r.Generate(ctx, g.Bot, panel); e != nil {
+			return nil, e
+		}
+	}
+	for i := range p.Groups {
+		g := &p.Groups[i]
+		if !g.Launched || g.Complete {
+			continue
+		}
+		_, e := g.wait(ctx, r, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
+			parts := complete.FindStringSubmatch(post.Text)
+			return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(len(g.Indices))
+		})
+		if e != nil {
+			return nil, e
+		}
+		g.Complete = true
+		if e = save(*p); e != nil {
+			return nil, e
+		}
+	}
+	if p.Last == 0 {
+		last, e := r.Latest(ctx, c.Channel)
+		if e != nil {
+			return nil, e
+		}
+		if last <= p.Before {
+			return nil, errors.New("no new posts in the links channel")
+		}
+		p.Last = last
+		if e = save(*p); e != nil {
+			return nil, e
+		}
+	}
+	return c.Recheck(ctx, r, p.Before+1, p.Last, p.Groups)
+}
+func (c Config) Recheck(ctx context.Context, r Remote, first, last int64, groups []Allocation) ([]Link, error) {
+	if e := c.validate(); e != nil {
+		return nil, e
+	}
+	if first < 1 || last < first || last-first >= 20000 {
+		return nil, errors.New("invalid generated range")
+	}
+	posts, e := r.Range(ctx, c.Channel, first, last)
+	if e != nil {
+		return nil, e
+	}
+	return c.Match(groups, posts)
+}
+
+// Match never derives episode identity from the opaque start parameter.
+func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error) {
+	if e := c.validate(); e != nil {
+		return nil, e
+	}
+	type key struct {
+		slot auto.Slot
+		bot  string
+	}
+	expected := map[key]int{}
+	season := make([]int, len(c.Items))
+	byBot := map[string][]int{}
+	assigned := map[int]bool{}
+	manual := len(groups) == 0
+	if manual {
+		groups = []Allocation{{}}
+		for i := range c.Items {
+			groups[0].Indices = append(groups[0].Indices, i)
+		}
+	}
+	for _, g := range groups {
+		bot := strings.ToLower(g.Bot)
+		for _, idx := range g.Indices {
+			if idx < 0 || idx >= len(c.Items) || assigned[idx] {
+				return nil, errors.New("invalid saved allocation")
+			}
+			assigned[idx] = true
+			slot, s := auto.Parse(c.Items[idx].Caption)
+			k := key{slot, bot}
+			_, exists := expected[k]
+			if c.Strict && (exists || slot.Episode == 0 || slot.Quality == "") {
+				return nil, errors.New("source labels missing or ambiguous")
+			}
+			expected[k] = idx
+			season[idx] = s
+			byBot[bot] = append(byBot[bot], idx)
+		}
+	}
+	if len(assigned) != len(c.Items) {
+		return nil, errors.New("incomplete allocation")
+	}
+	result := make([]Link, len(c.Items))
+	seen := map[string]int{}
+	ids := map[int64]bool{}
+	for _, p := range posts {
+		name, link := "", ""
+		for _, raw := range append(slices.Clone(p.Links), urlText.FindAllString(p.Text, -1)...) {
+			if !strings.Contains(strings.ToLower(raw), "?start=") {
+				continue
+			}
+			parts := deep.FindStringSubmatch(raw)
+			if len(parts) != 3 || !slices.ContainsFunc(c.Bots, func(b string) bool { return strings.EqualFold(b, parts[1]) }) {
+				return nil, fmt.Errorf("post %d has an unapproved link", p.ID)
+			}
+			name = strings.ToLower(parts[1])
+			norm := "https://t.me/" + name + "?start=" + parts[2]
+			if link != "" && link != norm {
+				return nil, fmt.Errorf("post %d has multiple links", p.ID)
+			}
+			link = norm
+		}
+		if link == "" {
+			continue
+		}
+		if manual {
+			name = ""
+		}
+		idx := 0
+		if c.Strict {
+			slot, s := auto.Parse(urlText.ReplaceAllString(p.Text, ""))
+			var ok bool
+			idx, ok = expected[key{slot, name}]
+			if !ok || s != 0 && season[idx] != 0 && season[idx] != s {
+				return nil, fmt.Errorf("unmatched labels on post %d", p.ID)
+			}
+		} else {
+			if _, dup := seen[link]; dup {
+				continue
+			}
+			q := byBot[name]
+			if len(q) == 0 {
+				return nil, fmt.Errorf("unexpected reply %d", p.ID)
+			}
+			idx = q[0]
+			byBot[name] = q[1:]
+		}
+		if old, ok := seen[link]; ok && old != idx {
+			return nil, fmt.Errorf("post %d reuses a different episode link", p.ID)
+		}
+		if result[idx].URL == link {
+			continue
+		}
+		if result[idx].URL != "" || p.ID <= 0 || ids[p.ID] {
+			return nil, fmt.Errorf("conflicting File Bot post %d", p.ID)
+		}
+		ids[p.ID] = true
+		seen[link] = idx
+		result[idx] = Link{c.Items[idx].ID, p.ID, link, p.Text}
+	}
+	for i, item := range result {
+		if item.URL == "" {
+			return nil, fmt.Errorf("missing link for source %d", c.Items[i].ID)
+		}
+	}
+	return result, nil
+}

@@ -1,0 +1,250 @@
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/gotd/td/telegram/query/dialogs"
+	"github.com/gotd/td/tg"
+)
+
+// Peers only lives inside a WithAccount callback. Never reuse an access hash
+// with another account or retain unrelated chat metadata between jobs.
+type Peers struct {
+	API      *tg.Client
+	channels map[int64]*tg.InputPeerChannel
+	helpers  map[string]*tg.InputPeerUser
+}
+
+func (p *Peers) Channel(ctx context.Context, id int64) (tg.InputPeerClass, error) {
+	if id >= 0 {
+		return nil, errors.New("expected channel or group")
+	}
+	if id > -1000000000000 {
+		return &tg.InputPeerChat{ChatID: -id}, nil
+	}
+	if p.channels == nil {
+		found := map[int64]*tg.InputPeerChannel{}
+		it := dialogs.NewQueryBuilder(p.API).GetDialogs().BatchSize(100).Iter()
+		for it.Next(ctx) {
+			if ch, ok := it.Value().Peer.(*tg.InputPeerChannel); ok {
+				found[-1000000000000-ch.ChannelID] = ch
+			}
+		}
+		if e := it.Err(); e != nil {
+			return nil, e
+		}
+		p.channels = found
+	}
+	if peer := p.channels[id]; peer != nil {
+		return peer, nil
+	}
+	return nil, fmt.Errorf("account cannot access chat %d", id)
+}
+func (p *Peers) Bot(ctx context.Context, name string) (*tg.InputPeerUser, error) {
+	name = strings.ToLower(strings.TrimPrefix(name, "@"))
+	if u := p.helpers[name]; u != nil {
+		return u, nil
+	}
+	r, e := p.API.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: name})
+	if e != nil {
+		return nil, e
+	}
+	peer, ok := r.Peer.(*tg.PeerUser)
+	if ok {
+		for _, obj := range r.Users {
+			user, ok := obj.(*tg.User)
+			if ok && user.ID == peer.UserID && user.Bot && !user.Deleted && user.AccessHash != 0 {
+				if p.helpers == nil {
+					p.helpers = map[string]*tg.InputPeerUser{}
+				}
+				p.helpers[name] = &tg.InputPeerUser{UserID: user.ID, AccessHash: user.AccessHash}
+				return p.helpers[name], nil
+			}
+		}
+	}
+	return nil, errors.New("the configured username is not an accessible bot")
+}
+
+type Post struct {
+	ID       int64
+	Text     string
+	Links    []string
+	Generate []byte
+	Video    bool
+}
+
+func ReadMessage(m *tg.Message) Post {
+	item := Post{ID: int64(m.ID), Text: m.Message}
+	if media, ok := m.Media.(*tg.MessageMediaDocument); ok {
+		if d, ok := media.Document.(*tg.Document); ok {
+			item.Video = strings.HasPrefix(d.MimeType, "video/")
+		}
+	}
+	for _, entity := range m.Entities {
+		if link, ok := entity.(*tg.MessageEntityTextURL); ok {
+			item.Links = append(item.Links, link.URL)
+		}
+	}
+	if kb, ok := m.ReplyMarkup.(*tg.ReplyInlineMarkup); ok {
+		for _, row := range kb.Rows {
+			for _, button := range row.Buttons {
+				switch b := button.Type.(type) {
+				case *tg.InlineButtonTypeURL:
+					item.Links = append(item.Links, b.URL)
+				case *tg.InlineButtonTypeCallback:
+					if strings.Contains(strings.ToLower(button.Text), "generate links") {
+						item.Generate = b.Data
+					}
+				}
+			}
+		}
+	}
+	return item
+}
+func (p *Peers) History(ctx context.Context, peer tg.InputPeerClass, limit int) ([]Post, error) {
+	r, e := p.API.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{Peer: peer, Limit: limit})
+	if e != nil {
+		return nil, e
+	}
+	result, ok := r.AsModified()
+	if !ok {
+		return nil, errors.New("unavailable history")
+	}
+	var posts []Post
+	for _, row := range result.GetMessages() {
+		if m, ok := row.(*tg.Message); ok {
+			posts = append(posts, ReadMessage(m))
+		}
+	}
+	return posts, nil
+}
+func (p *Peers) Latest(ctx context.Context, id int64) (int64, error) {
+	peer, e := p.Channel(ctx, id)
+	if e != nil {
+		return 0, e
+	}
+	list, e := p.History(ctx, peer, 10)
+	if e != nil || len(list) == 0 {
+		return 0, e
+	}
+	return list[0].ID, nil
+}
+
+// ReadIDs preserves the requested order even for shuffled API results.
+// Explicit IDs use strict mode to reject a missing processed video.
+func (p *Peers) ReadIDs(ctx context.Context, id int64, ids []int64, strict bool) ([]Post, error) {
+	peer, e := p.Channel(ctx, id)
+	if e != nil {
+		return nil, e
+	}
+	var posts []Post
+	for chunk := range slices.Chunk(ids, 100) {
+		req := make([]tg.InputMessageClass, len(chunk))
+		for i, n := range chunk {
+			if n < 1 || n > 2147483647 {
+				return nil, errors.New("invalid post ID")
+			}
+			req[i] = &tg.InputMessageID{ID: int(n)}
+		}
+		var r tg.MessagesMessagesClass
+		if c, ok := peer.(*tg.InputPeerChannel); ok {
+			r, e = p.API.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{Channel: &tg.InputChannel{ChannelID: c.ChannelID, AccessHash: c.AccessHash}, ID: req})
+		} else {
+			r, e = p.API.MessagesGetMessages(ctx, req)
+		}
+		if e != nil {
+			return nil, e
+		}
+		result, ok := r.AsModified()
+		if !ok {
+			return nil, errors.New("unavailable posts")
+		}
+		found := map[int64]Post{}
+		for _, row := range result.GetMessages() {
+			if m, ok := row.(*tg.Message); ok {
+				switch ch := m.PeerID.(type) {
+				case *tg.PeerChat:
+					if -ch.ChatID != id {
+						continue
+					}
+				case *tg.PeerChannel:
+					if -1000000000000-ch.ChannelID != id {
+						continue
+					}
+				default:
+					continue
+				}
+				found[int64(m.ID)] = ReadMessage(m)
+			}
+		}
+		for _, n := range chunk {
+			if m, ok := found[n]; ok {
+				posts = append(posts, m)
+			} else if strict {
+				return nil, fmt.Errorf("post %d is unavailable", n)
+			}
+		}
+	}
+	return posts, nil
+}
+func (p *Peers) Range(ctx context.Context, id, first, last int64) ([]Post, error) {
+	if first < 1 || last < first || last > 2147483647 || last-first >= 20000 {
+		return nil, errors.New("invalid message range")
+	}
+	ids := make([]int64, last-first+1)
+	for i := range ids {
+		ids[i] = first + int64(i)
+	}
+	return p.ReadIDs(ctx, id, ids, false)
+}
+func RandomID() int64 {
+	var b [8]byte
+	rand.Read(b[:])
+	return int64(binary.LittleEndian.Uint64(b[:])) | 1
+}
+func (p *Peers) Command(ctx context.Context, bot, cmd string, nonce int64) error {
+	peer, e := p.Bot(ctx, bot)
+	if e != nil {
+		return e
+	}
+	_, e = p.API.MessagesSendMessage(ctx, &tg.MessagesSendMessageRequest{Peer: peer, Message: cmd, RandomID: nonce})
+	return e
+}
+func (p *Peers) Forward(ctx context.Context, source, id int64, bot string, nonce int64) error {
+	from, e := p.Channel(ctx, source)
+	if e != nil {
+		return e
+	}
+	to, e := p.Bot(ctx, bot)
+	if e != nil {
+		return e
+	}
+	_, e = p.API.MessagesForwardMessages(ctx, &tg.MessagesForwardMessagesRequest{FromPeer: from, ToPeer: to, ID: []int{int(id)}, RandomID: []int64{nonce}})
+	return e
+}
+func (p *Peers) Generate(ctx context.Context, bot string, panel Post) error {
+	peer, e := p.Bot(ctx, bot)
+	if e != nil {
+		return e
+	}
+	if panel.ID <= 0 || len(panel.Generate) == 0 {
+		return errors.New("missing Generate Links callback")
+	}
+	req := &tg.MessagesGetBotCallbackAnswerRequest{Peer: peer, MsgID: int(panel.ID)}
+	req.SetData(panel.Generate)
+	_, e = p.API.MessagesGetBotCallbackAnswer(ctx, req)
+	return e
+}
+func (p *Peers) Inbox(ctx context.Context, bot string) ([]Post, error) {
+	peer, e := p.Bot(ctx, bot)
+	if e != nil {
+		return nil, e
+	}
+	return p.History(ctx, peer, 20)
+}
