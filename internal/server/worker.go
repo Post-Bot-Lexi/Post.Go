@@ -235,6 +235,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
 		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption"), button("ғᴏɴᴛ", "font_menu")}, []M{button("ꜱᴇᴛᴛɪɴɢꜱ", "settings")})
+		p = s.homepageHeading(p)
 	case "post":
 		p = panel(v.User, "Post", "Create a post, browse saved drafts or import a copy of a Python draft.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, []M{button("ɪᴍᴘᴏʀᴛ ᴘʏᴛʜᴏɴ ᴅʀᴀꜰᴛ", "legacy:0")}, []M{button("ꜱᴄʜᴇᴅᴜʟᴇᴅ ᴘᴏꜱᴛꜱ", "scheduled")}, back)
 	case "new", "drafts", "import_draft":
@@ -537,6 +538,10 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 }
 func (s *Server) Run(ctx context.Context) {
 	var recovery sync.WaitGroup
+	if s.Features == nil {
+		s.ensureBotProfile(ctx)
+		recovery.Go(func() { s.dailyBotProfile(ctx) })
+	}
 	for uid := range s.Owners {
 		if s.Features != nil {
 			break

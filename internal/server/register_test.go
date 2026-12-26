@@ -38,7 +38,7 @@ func TestRegisterWebhook(t *testing.T) {
 					if mode == "wrong bot" {
 						id++
 					}
-					out = fmt.Sprintf(`{"ok":true,"result":{"id":%d,"is_bot":true}}`, id)
+					out = fmt.Sprintf(`{"ok":true,"result":{"id":%d,"is_bot":true,"first_name":"Post Bot","username":"PostBot"}}`, id)
 				case "setWebhook":
 					writes++
 					if data["secret_token"] != "test" || data["url"] != s.Hook || data["drop_pending_updates"] != false || data["max_connections"] != float64(5) {

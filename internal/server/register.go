@@ -32,15 +32,10 @@ func (s *Server) RegisterWebhook(ctx context.Context) error {
 			return nil
 		}
 	}
-	var me struct {
-		ID  int64
-		Bot bool `json:"is_bot"`
-	}
-	if err := call("getMe", M{}, &me); err != nil {
-		return err
-	}
-	if !me.Bot || me.ID != s.Bot {
-		return errors.New("unexpected Telegram identity")
+	// A valid durable profile identifies the configured bot on restarts.
+	// setWebhook still authenticates the current token with Telegram.
+	if !s.ensureBotProfile(ctx) {
+		return errors.New("unexpected or unavailable Telegram identity")
 	}
 	data := M{"url": s.Hook, "max_connections": 5, "allowed_updates": []string{"message", "channel_post", "edited_channel_post", "callback_query"}, "drop_pending_updates": false}
 	if s.Secret != "" {

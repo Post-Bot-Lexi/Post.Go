@@ -109,6 +109,9 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	profileOnce   sync.Once
+	profileMu     sync.RWMutex
+	profile       botProfile
 	buttons       sourceButtons
 	nativeSeal    cipher.AEAD
 	interrupts    sync.Map
