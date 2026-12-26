@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,6 +24,7 @@ import (
 )
 
 type Config struct {
+	Account                                  session.Credentials
 	PostDefault                              string
 	Token, Secret, Hook, Port, URI, Database string
 	Required                                 bool
@@ -46,6 +48,7 @@ func Configure(env []string) (Config, error) {
 			}
 		}
 	}
+	c.Account = session.New(values["API_ID"], values["API_HASH"], values["MT_SESSION"])
 	c.PostDefault = values["POST_DESTINATION_ID"]
 	c.Token = values["BOT_TOKEN"]
 	c.Secret = values["WEBHOOK_SECRET_TOKEN"]
@@ -87,9 +90,10 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
-	Boot      string
-	runs      sync.Map
-	StartAuto func(context.Context, int64, []Season) error
+	verifyAccount func(context.Context) (int64, error)
+	Boot          string
+	runs          sync.Map
+	StartAuto     func(context.Context, int64, []Season) error
 	Config
 	DB     *mongo.Database
 	Wake   chan struct{}
@@ -272,7 +276,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				u.Message.Text = "/fake_settings"
 			case "/anime", "/edit", "/change", "/copy_messages", "/copy_message", "/caption", "/font_changer", "/allpromo":
 				u.Message.Text = "/unavailable"
-			case "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
+			case "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
 				if s.Owners[uid] && !strings.HasPrefix(fields[0], "/") {
