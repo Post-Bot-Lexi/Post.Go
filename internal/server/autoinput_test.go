@@ -47,7 +47,7 @@ func fixture(t *testing.T) *harness {
 		method := path.Base(r.URL.Path)
 		h.calls = append(h.calls, recorded{method, b})
 		result := `{"ok":true,"result":true}`
-		if method == "sendMessage" || method == "editMessageText" || method == "copyMessage" {
+		if method == "sendMessage" || method == "editMessageText" || method == "copyMessage" || method == "sendPhoto" || method == "sendVideo" {
 			h.next++
 			mid := h.next
 			if n, ok := b["message_id"].(float64); ok {

@@ -395,7 +395,7 @@ type activeRun struct{ cancel context.CancelFunc }
 
 func switchesFeature(text string) bool {
 	switch text {
-	case "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/fake_buttons", "/fake_settings", "/replace_media", "/ongoing", "/ong_settings", "/post", "/start", "/settings", "/post_settings", "/details":
+	case "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/fake_buttons", "/fake_settings", "/replace_media", "/ongoing", "/ong_settings", "/post", "/start", "/settings", "/post_settings", "/details":
 		return true
 	}
 	return false

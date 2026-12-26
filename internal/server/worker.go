@@ -92,6 +92,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
 		return method, p, e
 	}
+	if action == "caption" {
+		return s.captionFlow(ctx, v, mid, u.Message, conversation{}, action)
+	}
 	if action == "mtproto_settings" || mid > 0 && strings.HasPrefix(action, "mt_") {
 		return s.accountPanel(ctx, v.User, mid, action)
 	}
@@ -101,7 +104,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if action == "replace_media" || action == "fake_buttons" || action == "fake_settings" || mid != 0 && (action == "fake_layout" || action == "fake_clear") {
 		return s.batch(ctx, v, u.Message, action, mid, conversation{})
 	}
-	if action == "batch_apply" && mid > 0 || action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
+	if (captionAction(action) || action == "batch_apply") && mid > 0 || action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
 		return s.ongoing(ctx, v, u.Message, action, mid)
 	}
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
@@ -134,7 +137,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
-		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")})
+		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption")})
 	case "post":
 		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, back)
 	case "new", "drafts":
@@ -268,7 +271,7 @@ func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 	change := M{"$set": set}
 	if state == "done" {
 		set["expires"] = time.Now().Add(7 * 24 * time.Hour)
-		change["$unset"] = M{"raw": ""}
+		change["$unset"] = M{"raw": "", "progress": ""}
 	}
 	_, _ = s.inbox().UpdateOne(context.WithoutCancel(ctx), M{"_id": v.Key, "state": "sending"}, change)
 }
