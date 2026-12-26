@@ -129,6 +129,7 @@ func Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
 		}
 	}
 	seen := map[Slot]Item{}
+	detectedSeason := 0
 	for i, p := range src {
 		if p.Chat != src[0].Chat || p.ID <= 0 || p.ID != src[0].ID+int64(i) {
 			return nil, fmt.Errorf("source gap at %d", src[0].ID+int64(i))
@@ -139,6 +140,12 @@ func Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
 		}
 		if !allowed[slot.Quality] || slot.Episode < first || slot.Episode-first >= count || seasonID < 0 {
 			return nil, fmt.Errorf("invalid label on post %d", p.ID)
+		}
+		if seasonID > 0 {
+			if detectedSeason != 0 && seasonID != detectedSeason {
+				return nil, fmt.Errorf("season mismatch on post %d: expected %d, got %d", p.ID, detectedSeason, seasonID)
+			}
+			detectedSeason = seasonID
 		}
 		if prev, ok := seen[slot]; ok {
 			return nil, fmt.Errorf("duplicate %v on posts %d and %d", slot, prev.ID, p.ID)

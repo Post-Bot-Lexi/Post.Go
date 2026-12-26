@@ -1,7 +1,9 @@
 name: Native Go verification
 on:
   pull_request:
-    branches: [main]
+    branches: [PostBot.Go]
+  push:
+    branches: [PostBot.Go]
   workflow_dispatch:
 permissions:
   contents: read

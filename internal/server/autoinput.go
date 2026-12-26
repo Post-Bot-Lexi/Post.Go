@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Post-Bot-Lexi/Post.Go/internal/auto"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -27,7 +27,8 @@ type inputs struct {
 	Key             string `bson:"_id"`
 	Revision, Panel int64
 	Boot, Step      string
-	Draft           *Season `bson:"draft,omitempty"`
+	RecoveryDue     time.Time `bson:"recovery_due,omitempty"`
+	Draft           *Season   `bson:"draft,omitempty"`
 	Queue           []Season
 }
 
@@ -223,7 +224,7 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 	switch {
 	case response != nil:
 	case cancel:
-		if !draftStep(d.Step) && d.Step != "queued" {
+		if !draftStep(d.Step) && d.Step != "queued" && d.Step != "running" {
 			response = inputPrompt(uid, d)
 			persist = false
 			break
@@ -235,6 +236,9 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 		// Fence cancellation even when its acknowledgement is lost.
 		if s.saveInputs(ctx, d) != nil {
 			return hold()
+		}
+		if active, ok := s.runs.LoadAndDelete(uid); ok {
+			active.(*activeRun).cancel()
 		}
 		persist = false
 		response = autoPrompt(uid, "✨ Auto queue cancelled. Temporary tasks removed.")
@@ -269,7 +273,21 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 		if s.saveInputs(ctx, d) != nil {
 			return done()
 		}
-		if s.StartAuto(ctx, uid, d.Queue) != nil {
+		runCtx, stop := context.WithCancel(ctx)
+		active := &activeRun{cancel: stop}
+		s.runs.Store(uid, active)
+		current, err := s.inputs(ctx, uid)
+		if err != nil || current.Step != "running" || current.Revision != d.Revision+1 {
+			stop()
+			s.runs.CompareAndDelete(uid, active)
+			if err != nil {
+				return hold()
+			}
+			return done()
+		}
+		if s.StartAuto(runCtx, uid, d.Queue) != nil {
+			stop()
+			s.runs.CompareAndDelete(uid, active)
 			d.Revision++
 			d.Step = "review"
 			if s.saveInputs(ctx, d) != nil {
@@ -280,7 +298,12 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 	case m != nil && (d.Step == "first" || d.Step == "last" || d.Step == "queued"):
 		chat, id := s.bounds(ctx, m)
 		if chat == 0 || id == 0 {
-			return pass()
+			if d.Step == "queued" {
+				response = inputPrompt(uid, d)
+			} else {
+				response = autoPrompt(uid, "Forward a video from the source channel or send a valid Telegram post link.")
+			}
+			break
 		}
 		if d.Step == "queued" {
 			if len(d.Queue) >= 100 {
@@ -299,7 +322,6 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 			d.Step = "last"
 		} else if d.Draft.Chat != chat || id < d.Draft.First || id-d.Draft.First >= 10000 {
 			response = autoPrompt(uid, "Send the LAST video from the same channel, within 10,000 messages of the first video.")
-			persist = false
 			break
 		} else {
 			d.Draft.Last = id
@@ -313,7 +335,6 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 		data := details(m)
 		if data == nil {
 			response = autoPrompt(uid, "Send the original Season Details caption with a season number and its cover image.")
-			persist = false
 			break
 		}
 		d.Draft.Details = data
@@ -339,14 +360,15 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 	out := s.api(ctx, method, response)
 	var sent Message
 	if !out.OK || json.Unmarshal(out.Result, &sent) != nil || sent.ID <= 0 {
-		if w := out.Parameters.Wait; !out.OK && w > 0 && w <= 9223372036 && persist {
-			return true, "ready", M{"due": time.Now().Add(time.Duration(w) * time.Second).Add(time.Millisecond - 1).Truncate(time.Millisecond)}
+		if w := out.Parameters.Wait; !out.OK && w > 0 && persist {
+			return true, "ready", M{"due": retryDeadline(w)}
 		}
 		// A rejected UI prompt leaves the prior draft usable. No delivery was attempted.
 		return done()
 	}
 	if persist {
 		d.Panel = sent.ID
+		d.RecoveryDue = time.Time{}
 		d.Boot = s.Boot
 		if e = s.saveInputs(ctx, d); e != nil {
 			if errors.Is(e, auto.ErrConflict) || mongo.IsDuplicateKeyError(e) {
@@ -365,49 +387,148 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 	}
 	return true, "done", M{"mid": sent.ID}
 }
+
+type activeRun struct{ cancel context.CancelFunc }
+
+func switchesFeature(text string) bool {
+	switch text {
+	case "/post", "/start", "/settings", "/post_settings", "/details":
+		return true
+	}
+	return false
+}
+
+// Discard only temporary input after the new feature has a confirmed response.
+// Never erase a delivery checkpoint as part of UI navigation.
+func (s *Server) leaveAuto(ctx context.Context, uid, fresh int64) error {
+	d, err := s.inputs(ctx, uid)
+	if err != nil || (!draftStep(d.Step) && d.Step != "queued") {
+		return err
+	}
+	d.Step = "cancelled"
+	d.Queue = nil
+	d.Draft = nil
+	d.Boot = s.Boot
+	if err = s.saveInputs(ctx, d); err != nil {
+		return err
+	}
+	s.cleanAuto(ctx, uid, fresh, d.Panel)
+	return nil
+}
+
 func (s *Server) RecoverAuto(ctx context.Context) {
 	for uid := range s.Owners {
-		d, e := s.inputs(ctx, uid)
-		if e != nil || d.Boot == s.Boot || d.Step == "" || d.Step == "cancelled" {
-			continue
-		}
-		blocked, e := s.hasCheckpoint(ctx, uid)
-		if e != nil {
-			continue
-		}
-		rev := strconv.FormatInt(d.Revision+1, 10)
-		body := fmt.Sprintf("You have %d queued tasks. Continue from the saved %s step or remove the saved input.", len(d.Queue), d.Step)
-		var rows [][]M
-		if !blocked && (draftStep(d.Step) || d.Step == "queued") {
-			action := "continue"
-			if d.Step == "queued" {
-				action = "start"
-			}
-			rows = [][]M{{button("ᴄᴏɴᴛɪɴᴜᴇ", "auto:"+action+":"+rev)}, {button("ʀᴇᴍᴏᴠᴇ ᴀʟʟ ꜱᴀᴠᴇᴅ ᴛᴀꜱᴋꜱ", "auto:remove:"+rev)}}
-		} else {
-			body = "An interrupted delivery needs review. Automatic replay is blocked to avoid duplicate sends."
-		}
-		// Claim this revision before issuing any startup UI.
-		old := d.Panel
-		d.Boot = s.Boot
-		claim, e := s.inputStore().UpdateOne(ctx, M{"_id": d.Key, "revision": d.Revision, "boot": M{"$ne": s.Boot}}, M{"$set": M{"boot": s.Boot}})
-		if e != nil || claim.ModifiedCount != 1 {
-			continue
-		}
-		p := panel(uid, "Auto · Recovery", body, rows...)
-		if len(rows) == 0 {
-			delete(p, "reply_markup")
-		}
-		out := s.api(ctx, "sendMessage", p)
-		var sent Message
-		if !out.OK || json.Unmarshal(out.Result, &sent) != nil || sent.ID <= 0 {
-			continue
-		}
-		d.Panel = sent.ID
-		if s.saveInputs(ctx, d) != nil {
-			s.cleanAuto(ctx, uid, old, sent.ID)
-			continue
-		}
-		s.cleanAuto(ctx, uid, sent.ID, old)
+		s.recoverOwner(ctx, uid)
 	}
+}
+
+// Only confirmed FloodWait replies schedule another attempt. Unknown outcomes
+// retain the claim so a slow network cannot cause a duplicate recovery post.
+func (s *Server) recoverOwner(ctx context.Context, uid int64) time.Time {
+	var finished time.Time
+	d, e := s.inputs(ctx, uid)
+	if e != nil || d.Boot == s.Boot {
+		return finished
+	}
+	blocked, e := s.hasCheckpoint(ctx, uid)
+	if e != nil {
+		return finished
+	}
+	if d.Step == "" || d.Step == "cancelled" {
+		if !blocked {
+			return finished
+		}
+		// A Python-only checkpoint needs a notice, not a fabricated Go task.
+		return s.notifyCheckpoint(ctx, uid, d)
+	}
+	if time.Now().Before(d.RecoveryDue) {
+		return d.RecoveryDue
+	}
+	rev := strconv.FormatInt(d.Revision+1, 10)
+	body := fmt.Sprintf("You have %d queued tasks. Continue from the saved %s step or remove the saved input.", len(d.Queue), d.Step)
+	var rows [][]M
+	if !blocked && (draftStep(d.Step) || d.Step == "queued") {
+		action := "continue"
+		if d.Step == "queued" {
+			action = "start"
+		}
+		rows = [][]M{{button("ᴄᴏɴᴛɪɴᴜᴇ", "auto:"+action+":"+rev)}, {button("ʀᴇᴍᴏᴠᴇ ᴀʟʟ ꜱᴀᴠᴇᴅ ᴛᴀꜱᴋꜱ", "auto:remove:"+rev)}}
+	} else {
+		body = "An interrupted delivery needs review. Automatic replay is blocked to avoid duplicate sends."
+	}
+	old := d.Panel
+	filter := M{"_id": d.Key, "revision": d.Revision, "boot": d.Boot}
+	claim, e := s.inputStore().UpdateOne(ctx, filter, M{"$set": M{"boot": s.Boot}})
+	if e != nil || claim.ModifiedCount != 1 {
+		return finished
+	}
+	p := panel(uid, "Auto · Recovery", body, rows...)
+	if len(rows) == 0 {
+		delete(p, "reply_markup")
+	}
+	out := s.api(ctx, "sendMessage", p)
+	if !out.OK && out.Parameters.Wait > 0 {
+		due := retryDeadline(out.Parameters.Wait)
+		filter["boot"] = s.Boot
+		r, e := s.inputStore().UpdateOne(ctx, filter, M{"$set": M{"boot": d.Boot, "recovery_due": due}})
+		if e == nil && r.ModifiedCount == 1 {
+			return due
+		}
+		return finished
+	}
+	var sent Message
+	if !out.OK || json.Unmarshal(out.Result, &sent) != nil || sent.ID <= 0 {
+		return finished
+	}
+	d.Boot = s.Boot
+	d.RecoveryDue = time.Time{}
+	d.Panel = sent.ID
+	if e = s.saveInputs(ctx, d); e != nil {
+		if errors.Is(e, auto.ErrConflict) {
+			s.cleanAuto(ctx, uid, old, sent.ID)
+		}
+		return finished
+	}
+	s.cleanAuto(ctx, uid, sent.ID, old)
+	return finished
+}
+
+func retryDeadline(seconds int64) time.Time {
+	now := time.Now().UTC()
+	return time.Unix(now.Unix()+seconds, int64(now.Nanosecond())+int64(time.Millisecond)-1).UTC().Truncate(time.Millisecond)
+}
+
+func (s *Server) notifyCheckpoint(ctx context.Context, uid int64, d inputs) time.Time {
+	var finished time.Time
+	col := s.DB.Collection("go_review_notices_v1")
+	var prev struct {
+		Boot string
+		Due  time.Time
+	}
+	key := M{"_id": d.Key}
+	e := col.FindOne(ctx, key).Decode(&prev)
+	if e != nil && !errors.Is(e, mongo.ErrNoDocuments) || prev.Boot == s.Boot {
+		return finished
+	}
+	if time.Now().Before(prev.Due) {
+		return prev.Due
+	}
+	if errors.Is(e, mongo.ErrNoDocuments) {
+		if _, e = col.InsertOne(ctx, M{"_id": d.Key, "boot": s.Boot}); e != nil {
+			return finished
+		}
+	} else {
+		r, err := col.UpdateOne(ctx, M{"_id": d.Key, "boot": prev.Boot}, M{"$set": M{"boot": s.Boot}})
+		if err != nil || r.ModifiedCount != 1 {
+			return finished
+		}
+	}
+	out := s.api(ctx, "sendMessage", inputPrompt(uid, inputs{Step: "review"}))
+	if !out.OK && out.Parameters.Wait > 0 {
+		due := retryDeadline(out.Parameters.Wait)
+		if _, e := col.UpdateOne(ctx, M{"_id": d.Key, "boot": s.Boot}, M{"$set": M{"boot": "", "due": due}}); e == nil {
+			return due
+		}
+	}
+	return finished
 }

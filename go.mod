@@ -1,4 +1,4 @@
-module github.com/Post-Bot-Lexi/Post.Go
+module github.com/Post-Bot-Lexi/PostBot.go
 
 go 1.27.5
 

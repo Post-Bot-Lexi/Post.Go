@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -94,6 +95,8 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
 	var p M
 	switch action {
+	case "unavailable":
+		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
 		p = panel(v.User, "Settings", "Select Post to manage the default destinations for new drafts.", []M{button("ᴘᴏꜱᴛ", "post_settings")}, back)
 	case "post_settings", "remove_targets":
@@ -188,6 +191,11 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		switch {
 		case out.OK && json.Unmarshal(out.Result, &m) == nil && m.ID > 0:
 			set["mid"] = m.ID
+			if u.Message != nil && s.Owners[v.User] && switchesFeature(u.Message.Text) {
+				if err := s.leaveAuto(ctx, v.User, m.ID); err != nil {
+					state = "review"
+				}
+			}
 			if p["reply_markup"] != nil {
 				_, e = s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}, M{"$set": M{"mid": m.ID, "actions": actions}}, options.UpdateOne().SetUpsert(true))
 				if e == nil && u.Callback != nil && strings.HasSuffix(u.Callback.Data, ":pick") {
@@ -197,9 +205,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					state = "review"
 				}
 			}
-		case !out.OK && out.Parameters.Wait > 0 && out.Parameters.Wait <= 9223372036:
+		case !out.OK && out.Parameters.Wait > 0:
 			state = "ready"
-			set["due"] = time.Now().Add(time.Duration(out.Parameters.Wait) * time.Second).UTC().Add(time.Millisecond - 1).Truncate(time.Millisecond)
+			set["due"] = retryDeadline(out.Parameters.Wait)
 		default:
 			state = "review"
 		}
@@ -233,7 +241,15 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		if d := time.Until(v.Due); d > 0 {
 			return Entry{}, d, nil
 		}
-		e = s.inbox().FindOne(ctx, M{"bot": s.Bot, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$ne": "done"}}).Err()
+		var u Update
+		cancel := json.Unmarshal(v.Raw, &u) == nil && s.Owners[v.User] && u.Message != nil && u.Message.Text == "/cancel"
+		prior := M{"bot": s.Bot, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held"}}}
+		// Only an explicit cancellation may overtake a confirmed wait or a held review.
+		// Never replay ambiguous entries or race an active send.
+		if cancel {
+			prior["state"] = "sending"
+		}
+		e = s.inbox().FindOne(ctx, prior).Err()
 		if e == nil {
 			continue
 		}
@@ -245,13 +261,44 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 			return Entry{}, 0, e
 		}
 		if res.ModifiedCount == 1 {
+			if cancel {
+				prior["state"] = "ready"
+				_, err := s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "done", "cancelled": true, "expires": time.Now().Add(7 * 24 * time.Hour)}, "$unset": M{"raw": ""}})
+				if err != nil {
+					s.finish(ctx, v, "ready", M{"due": time.Now().Add(time.Second)})
+					return Entry{}, 0, err
+				}
+				// Retain review evidence while releasing the input lane. The separate
+				// delivery journal continues to fence any uncertain external side effect.
+				prior["state"] = "review"
+				if _, err = s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "held"}}); err != nil {
+					s.finish(ctx, v, "ready", M{"due": time.Now().Add(time.Second)})
+					return Entry{}, 0, err
+				}
+			}
 			return v, 0, nil
 		}
 	}
 	return Entry{}, 0, cur.Err()
 }
 func (s *Server) Run(ctx context.Context) {
-	s.RecoverAuto(ctx)
+	var recovery sync.WaitGroup
+	for uid := range s.Owners {
+		recovery.Go(func() {
+			for {
+				due := s.recoverOwner(ctx, uid)
+				if due.IsZero() {
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Until(due)):
+				}
+			}
+		})
+	}
+	defer recovery.Wait()
 	done := make(chan struct{}, 4)
 	active := 0
 	defer func() {

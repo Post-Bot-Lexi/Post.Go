@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -87,6 +88,7 @@ func Configure(env []string) (Config, error) {
 
 type Server struct {
 	Boot      string
+	runs      sync.Map
 	StartAuto func(context.Context, int64, []Season) error
 	Config
 	DB     *mongo.Database
@@ -246,6 +248,8 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				fields[0], _, _ = strings.Cut(strings.ToLower(fields[0]), "@")
 			}
 			switch fields[0] {
+			case "/anime", "/edit", "/ongoing", "/auto_settings", "/change", "/copy_messages", "/copy_message", "/caption", "/replace_media", "/fake_buttons", "/font_changer", "/allpromo":
+				u.Message.Text = "/unavailable"
 			case "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:

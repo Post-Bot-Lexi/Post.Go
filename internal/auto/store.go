@@ -95,7 +95,7 @@ func (j Journal) Resolve(ctx context.Context, s *Snapshot, decision string, resu
 	case decision == "retry" && r.State == "retryable":
 		r.State = "ready"
 	case decision == "posted" && r.State == "review" && result.ID > 0:
-		if s.Plan[r.Cursor].Stage == "helper" && !validLink(result.Link) {
+		if s.Plan[r.Cursor].Stage == "helper" && !uniqueHelper(s.Plan, r.Results, result.Link) {
 			return ErrConflict
 		}
 		r.Results = append(r.Results, result)

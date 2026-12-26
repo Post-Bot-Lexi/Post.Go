@@ -1,6 +1,6 @@
 # Migration review
 
-**Draft only. Keep Python active.** Python main moved from 0baa9177a27a6a6558c1cf7f5ef7723484d572a0 to [10b40a4](https://github.com/Post-Bot-Lexi/Post/commit/10b40a4db1bba2ba1647dd0eddfd1e6cf4bb9eda) via [PR 43](https://github.com/Post-Bot-Lexi/Post/pull/43). It changes only features/auto.py and tests/test_auto_settings.py. The Go base is daa3139628095acbeefba2742ee418564ac50f1a. No production calls or deployment are part of verification.
+**Review build only. Keep Python active.** See [independent audit](audit.md). Python reference moved from 0baa9177a27a6a6558c1cf7f5ef7723484d572a0 to [10b40a4](https://github.com/Post-Bot-Lexi/PostBot.py/commit/10b40a4db1bba2ba1647dd0eddfd1e6cf4bb9eda) via [PR 43](https://github.com/Post-Bot-Lexi/PostBot.py/pull/43). It changes only features/auto.py and tests/test_auto_settings.py. The Go base is daa3139628095acbeefba2742ee418564ac50f1a. No production calls or deployment are part of verification.
 
 [Source cases](source-tests.tsv) lists 621 test functions. Eight have a direct mapping. Other rows require review even where a new test overlaps. [Symbols](symbols.tsv) lists static Python functions and parameters. [Routes](routes.tsv) records each Flask registration. These indexes include historical names for audit only. Dynamic callback and collection coverage is incomplete. Regenerate from a disposable checkout with `python3 -I scripts/inventory.py ../baseline`.
 

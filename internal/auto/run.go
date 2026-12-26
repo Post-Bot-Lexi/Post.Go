@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -113,7 +114,7 @@ func (r *Run) Step(now func() time.Time, plan []Op, save func(Run) error, call C
 	case wait > 0 && err == nil && res.ID == 0:
 		r.State = "wait"
 		r.Due = now().Add(wait)
-	case err != nil || res.ID <= 0 || op.Stage == "helper" && !validLink(res.Link):
+	case err != nil || res.ID <= 0 || op.Stage == "helper" && !uniqueHelper(plan, r.Results, res.Link):
 		r.State = "review"
 	default:
 		r.Results = append(r.Results, res)
@@ -127,7 +128,30 @@ func (r *Run) Step(now func() time.Time, plan []Op, save func(Run) error, call C
 	}
 	return save(*r)
 }
-func validLink(s string) bool {
-	u, e := url.Parse(s)
-	return e == nil && u.Scheme == "https" && u.Host == "t.me" && u.User == nil && len(u.Path) > 1 && u.Query().Get("start") != ""
+
+// Compare the bot and start payload, ignoring cosmetic URL differences.
+// A repeat must be reconciled before a later episode can use it.
+func linkKey(raw string) string {
+	u, e := url.Parse(raw)
+	if e != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "t.me") || u.User != nil {
+		return ""
+	}
+	bot := strings.Trim(u.Path, "/")
+	args, err := url.ParseQuery(u.RawQuery)
+	if err != nil || bot == "" || strings.Contains(bot, "/") || len(args["start"]) != 1 || args.Get("start") == "" {
+		return ""
+	}
+	return strings.ToLower(bot) + "/" + args.Get("start")
+}
+func uniqueHelper(plan []Op, prior []Result, link string) bool {
+	key := linkKey(link)
+	if key == "" {
+		return false
+	}
+	for i, result := range prior {
+		if plan[i].Stage == "helper" && linkKey(result.Link) == key {
+			return false
+		}
+	}
+	return true
 }
