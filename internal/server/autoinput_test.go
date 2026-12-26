@@ -282,3 +282,31 @@ func TestAutoLegacyUncertain(t *testing.T) {
 		t.Fatal("changed legacy job")
 	}
 }
+
+// The request races a cancellation between Telegram acceptance and MongoDB CAS.
+func TestAutoCancellationDuringReset(t *testing.T) {
+	h := fixture(t)
+	h.command("/auto")
+	h.forward(12)
+	before := h.state()
+	original := h.Client.Transport
+	h.Client.Transport = fakeTransport(func(req *http.Request) (*http.Response, error) {
+		res, e := original.RoundTrip(req)
+		if strings.HasSuffix(req.URL.Path, "/sendMessage") {
+			changed := before
+			changed.Step = "cancelled"
+			changed.Draft = nil
+			if err := h.saveInputs(t.Context(), changed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return res, e
+	})
+	h.command("/auto")
+	if d := h.state(); d.Step != "cancelled" || d.Draft != nil || d.Panel != before.Panel {
+		t.Fatal("reset overrode cancellation")
+	}
+	if len(h.calls) != 2 || h.calls[1].Method != "deleteMessages" || fmt.Sprint(h.calls[1].Body["message_ids"]) != fmt.Sprintf("[%d]", h.next) {
+		t.Fatal("stale prompt cleanup", h.calls)
+	}
+}
