@@ -97,6 +97,11 @@ type Server struct {
 }
 type M = bson.M
 type Message struct {
+	TextEntities json.RawMessage `json:"entities,omitempty"`
+	Markup       struct {
+		Rows [][]M `json:"inline_keyboard"`
+	} `json:"reply_markup"`
+
 	OriginMessage int64           `json:"origin_message"`
 	Caption       string          `json:"caption"`
 	Entities      json.RawMessage `json:"caption_entities"`
@@ -210,8 +215,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
-	// Store only the supported command and routing fields. Never retain
-	// arbitrary message bodies, caption text or forwarded credentials.
+	// Owner inputs are temporary. The inbox removes raw data after completion.
 	if u.Message != nil {
 		u.Message.OriginID = 0
 		u.Message.OriginMessage = 0
@@ -241,6 +245,11 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			u.Message.Caption = ""
 			u.Message.Entities = nil
 		}
+		rawText := u.Message.Text
+		if !s.Owners[uid] {
+			u.Message.TextEntities = nil
+			u.Message.Markup.Rows = nil
+		}
 		fields := strings.Fields(u.Message.Text)
 		u.Message.Text = ""
 		if len(fields) > 0 {
@@ -248,12 +257,14 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				fields[0], _, _ = strings.Cut(strings.ToLower(fields[0]), "@")
 			}
 			switch fields[0] {
-			case "/anime", "/edit", "/ongoing", "/auto_settings", "/change", "/copy_messages", "/copy_message", "/caption", "/replace_media", "/fake_buttons", "/font_changer", "/allpromo":
+			case "/anime", "/edit", "/auto_settings", "/change", "/copy_messages", "/copy_message", "/caption", "/replace_media", "/fake_buttons", "/font_changer", "/allpromo":
 				u.Message.Text = "/unavailable"
-			case "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
+			case "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
-				if len(fields) == 1 && reference(fields[0]) != nil {
+				if s.Owners[uid] && !strings.HasPrefix(fields[0], "/") {
+					u.Message.Text = rawText
+				} else if len(fields) == 1 && reference(fields[0]) != nil {
 					u.Message.Text = fields[0]
 				}
 			}

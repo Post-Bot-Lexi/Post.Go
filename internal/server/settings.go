@@ -72,12 +72,22 @@ func (s *Server) changeDefaults(ctx context.Context, ids []int64) error {
 	return e
 }
 func (s *Server) pickerKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
-func (s *Server) openPicker(ctx context.Context, uid, mid int64) error {
+func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool) error {
 	p, e := newPicker(uid)
 	if e != nil {
 		return e
 	}
 	p.Panel = mid
+	p.Ongoing = ong
+	if ong {
+		c, e := s.ongLoad(ctx)
+		if e != nil {
+			return e
+		}
+		for _, d := range c.Destinations {
+			p.Selected = append(p.Selected, d.ID)
+		}
+	}
 	out := s.api(ctx, "sendMessage", p.keyboard())
 	var m Message
 	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
@@ -115,6 +125,13 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	}
 	confirm := action == "done" || m.Text == "ᴄᴏɴғɪʀᴍ"
 	notice := "Select up to three chats you manage, then confirm your destinations."
+	limit := 3
+	title, parent := "Default channels", "post_settings"
+	if p.Ongoing {
+		limit = 10
+		title, parent = "Ongoing destinations", "ong_targets"
+		notice = "Choose up to ten channels or groups, then confirm your destinations."
+	}
 	if !confirm {
 		var ref any
 		var req int64
@@ -129,7 +146,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		} else {
 			ref = reference(m.Text)
 		}
-		if s.selectDestination(ctx, &p, uid, req, ref, 3) != nil {
+		if s.selectDestination(ctx, &p, uid, req, ref, limit) != nil {
 			notice = "Choose a different channel or group where you and the bot have permission to post."
 		} else {
 			_, e = col.UpdateOne(ctx, key, M{"$set": M{"picker.selected": p.Selected}})
@@ -138,7 +155,34 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			}
 		}
 	}
-	if len(p.Selected) == 3 || confirm && len(p.Selected) > 0 {
+	if len(p.Selected) == limit || confirm && len(p.Selected) > 0 {
+		if p.Ongoing {
+			c, e := s.ongLoad(ctx)
+			if e != nil {
+				return "", nil, true, e
+			}
+			seen := map[int64]bool{}
+			for _, d := range c.Destinations {
+				seen[d.ID] = true
+			}
+			for _, id := range p.Selected {
+				if !seen[id] {
+					c.Destinations = append(c.Destinations, target{id, fmt.Sprint(id)})
+				}
+			}
+			if len(c.Destinations) > 10 {
+				return "", nil, true, errors.New("destination limit")
+			}
+			if e = s.ongSave(ctx, uid, "destinations", c.Destinations); e != nil {
+				return "", nil, true, e
+			}
+			if e = closePicker(); e != nil {
+				return "", nil, true, e
+			}
+			result := ongHome(uid, c, "✨ Destinations saved.")
+			result["message_id"] = p.Panel
+			return "editMessageText", result, true, nil
+		}
 		if e = s.changeDefaults(ctx, p.Selected); e != nil {
 			return "", nil, true, e
 		}
@@ -159,7 +203,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if len(ids) > 0 {
 		notice += "\nSelected · " + strings.Join(ids, ", ")
 	}
-	result := panel(uid, "Default channels", notice, []M{button("❮❮ ʙᴀᴄᴋ", "post_settings")})
+	result := panel(uid, title, notice, []M{button("❮❮ ʙᴀᴄᴋ", parent)})
 	result["message_id"] = p.Panel
 	return "editMessageText", result, true, nil
 }

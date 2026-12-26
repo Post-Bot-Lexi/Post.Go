@@ -41,6 +41,7 @@ func reference(raw string) any {
 }
 
 type Picker struct {
+	Ongoing                       bool
 	Panel                         int64
 	User, Channel, Group, Opening int64
 	Selected                      []int64

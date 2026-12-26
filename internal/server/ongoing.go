@@ -1,0 +1,332 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"maps"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/ongoing"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+type target struct {
+	ID    int64
+	Title string
+}
+type ongConfig struct {
+	Destinations []target
+	Button       M
+	Template     ongoing.Template
+}
+type conversation struct {
+	Step     string
+	Source   int64
+	Link     string
+	Rendered M
+	Config   ongConfig
+}
+type uiState struct {
+	Mid  int64
+	Flow conversation
+}
+
+func (s *Server) ongSave(ctx context.Context, uid int64, key string, value any) error {
+	_, e := s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "ongoing:shared"}, M{"$set": M{key: value, "uid": uid, "updated_at": time.Now().UTC()}}, options.UpdateOne().SetUpsert(true))
+	return e
+}
+func (s *Server) ongLoad(ctx context.Context) (ongConfig, error) {
+	var c ongConfig
+	e := s.DB.Collection("settings").FindOne(ctx, M{"_id": "ongoing:shared"}).Decode(&c)
+	if errors.Is(e, mongo.ErrNoDocuments) {
+		e = nil
+	}
+	return c, e
+}
+func ongHome(uid int64, c ongConfig, notice string) M {
+	label, _ := c.Button["text"].(string)
+	if label == "" {
+		label = "Not configured"
+	}
+	format := "Off"
+	if c.Template.Text != "" {
+		format = "Enabled"
+	}
+	if notice != "" {
+		notice += "\n"
+	}
+	body := fmt.Sprintf("%sDestinations · %d of 10\nButton · %s\nCaption format · %s\nChoose a setting to update your ongoing posts.", notice, len(c.Destinations), html.EscapeString(label), format)
+	return panel(uid, "Ongoing settings", body, []M{button("ᴅᴇsᴛɪɴᴀᴛɪᴏɴs", "ong_targets")}, []M{button("ʙᴜᴛᴛᴏɴ", "ong_button"), button("ᴄᴀᴘᴛɪᴏɴ ғᴏʀᴍᴀᴛ", "ong_format")}, []M{button("ʀᴇᴍᴏᴠᴇ ғᴏʀᴍᴀᴛ", "ong_clear"), button("ʀᴇᴍᴏᴠᴇ ʙᴜᴛᴛᴏɴ", "ong_unset")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+}
+func ongLink(m *Message) string {
+	var entities []M
+	raw := m.TextEntities
+	text := strings.TrimSpace(m.Text)
+	if text == "" {
+		raw = m.Entities
+		text = strings.TrimSpace(m.Caption)
+	}
+	json.Unmarshal(raw, &entities)
+	for _, item := range entities {
+		if u, ok := item["url"].(string); ok && item["type"] == "text_link" {
+			text = u
+			break
+		}
+	}
+	if strings.HasPrefix(text, "t.me/") || strings.HasPrefix(text, "telegram.me/") {
+		text = "https://" + text
+	}
+	u, e := url.Parse(text)
+	if e != nil || strings.ContainsAny(text, " \n\t\r") || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	switch u.Scheme {
+	case "http", "https", "tg":
+		return text
+	}
+	return ""
+}
+func ongFormatPanel(uid int64, notice string) M {
+	body := notice + "Send a formatted caption. Tap a variable to copy it."
+	for _, v := range ongoing.Variables {
+		body += "\n</i><code>{ong_" + v[0] + "}</code><i> · " + v[1]
+	}
+	return panel(uid, "Caption format", body, []M{button("❮❮ ʙᴀᴄᴋ", "ong_settings")})
+}
+func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string, mid int64) (string, M, error) {
+	uid := v.User
+	var state uiState
+	if action == "" || action == "ong_retry" || action == "ong_posted" {
+		e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.pickerKey(uid)).Decode(&state)
+		if errors.Is(e, mongo.ErrNoDocuments) || e == nil && state.Flow.Step == "" {
+			return "", nil, nil
+		}
+		if e != nil {
+			return "", nil, e
+		}
+		mid = state.Mid
+	}
+	f := state.Flow
+	show := func(p M, flow conversation) (string, M, error) {
+		p["_flow"] = flow
+		if mid > 0 {
+			p["message_id"] = mid
+			return "editMessageText", p, nil
+		}
+		return "sendMessage", p, nil
+	}
+	home := func(notice string) (string, M, error) {
+		c, e := s.ongLoad(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		return show(ongHome(uid, c, notice), conversation{})
+	}
+	save := func(key string, value any) (string, M, error) {
+		if e := s.ongSave(ctx, uid, key, value); e != nil {
+			return "", nil, e
+		}
+		return home("✨ Ongoing settings updated.")
+	}
+	back := []M{button("❮❮ ʙᴀᴄᴋ", "ong_settings")}
+	prompt := func(text string) (string, M, error) {
+		return show(panel(uid, "Ongoing", text, []M{button("❮❮ ʙᴀᴄᴋ", "root")}), f)
+	}
+	switch action {
+	case "ong_settings":
+		return home("")
+	case "ongoing":
+		c, e := s.ongLoad(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		if len(c.Destinations) == 0 || c.Button["text"] == nil {
+			return home("Set a destination and a button before publishing.")
+		}
+		f = conversation{Step: "publish", Config: c}
+		return prompt("Send the post and the button link in either order.")
+	case "ong_targets":
+		c, e := s.ongLoad(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		body := "Choose up to ten destinations for your ongoing posts."
+		rows := [][]M{}
+		for _, d := range c.Destinations {
+			body += fmt.Sprintf("\n%s · %d", html.EscapeString(d.Title), d.ID)
+			rows = append(rows, []M{button(fmt.Sprintf("ʀᴇᴍᴏᴠᴇ %d", d.ID), fmt.Sprintf("ong_rm_%d", d.ID))})
+		}
+		if len(c.Destinations) < 10 {
+			rows = append(rows, []M{button("✚ ᴅᴇsᴛɪɴᴀᴛɪᴏɴ", "ong_pick")})
+		}
+		return show(panel(uid, "Destinations", body, append(rows, back)...), conversation{})
+	case "ong_pick":
+		return show(panel(uid, "Select destination", "Choose channels or groups for your ongoing posts, then confirm.", []M{button("❮❮ ʙᴀᴄᴋ", "ong_targets")}), conversation{})
+	case "ong_format":
+		return show(ongFormatPanel(uid, ""), conversation{Step: "format"})
+	case "ong_button":
+		return show(panel(uid, "Button", "Send a post with one inline button to save its label and style.", back), conversation{Step: "button"})
+	case "ong_clear":
+		return save("template", nil)
+	case "ong_unset":
+		return save("button", nil)
+	}
+	if strings.HasPrefix(action, "ong_rm_") && mid > 0 {
+		var id int64
+		if _, e := fmt.Sscanf(action, "ong_rm_%d", &id); e != nil || id >= 0 {
+			return "", nil, nil
+		}
+		_, e := s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "ongoing:shared"}, M{"$pull": M{"destinations": M{"id": id}}})
+		if e != nil {
+			return "", nil, e
+		}
+		return home("✨ Destination removed.")
+	}
+	if f.Step == "review" && (action == "ong_retry" || action == "ong_posted") {
+		if action == "ong_posted" && len(f.Config.Destinations) > 0 {
+			f.Config.Destinations = f.Config.Destinations[1:]
+		}
+		return s.publishOng(ctx, v, mid, f)
+	}
+	if m == nil {
+		return "", nil, nil
+	}
+	switch f.Step {
+	case "format":
+		if e := ongoing.Validate(m.Text); e != nil {
+			return show(ongFormatPanel(uid, e.Error()+"\n"), f)
+		}
+		var ent []M
+		json.Unmarshal(m.TextEntities, &ent)
+		return save("template", ongoing.Template{Text: m.Text, Entities: ent})
+	case "button":
+		var buttons []M
+		for _, row := range m.Markup.Rows {
+			buttons = append(buttons, row...)
+		}
+		if len(buttons) == 1 {
+			b := buttons[0]
+			text, _ := b["text"].(string)
+			if strings.TrimSpace(text) != "" && utf8.RuneCountInString(text) <= 64 {
+				saved := M{"text": text}
+				switch b["style"] {
+				case "success", "primary", "danger":
+					saved["style"] = b["style"]
+				}
+				return save("button", saved)
+			}
+		}
+		return show(panel(uid, "Button", "Send exactly one inline button with a visible label of up to 64 characters.", back), f)
+	case "publish":
+		link := ongLink(m)
+		if f.Source != 0 {
+			if link == "" {
+				return prompt("Send a valid HTTP, HTTPS or Telegram link for this button.")
+			}
+			f.Link = link
+		} else if f.Link == "" && link != "" && m.OriginID == 0 && m.Text != "" && len(m.Photo) == 0 && len(strings.Fields(m.Text)) == 1 {
+			f.Link = link
+			return prompt("Link saved. Send the post to publish with this button.")
+		} else {
+			if t := f.Config.Template; t.Text != "" {
+				if len(m.Photo) == 0 {
+					return prompt("Caption formatting is enabled. Send a photo with its caption.")
+				}
+				var entities []M
+				json.Unmarshal(m.Entities, &entities)
+				rendered, e := t.Render(m.Caption, entities)
+				if e != nil {
+					return prompt(e.Error())
+				}
+				f.Rendered = rendered
+			}
+			f.Source = m.ID
+			if f.Link == "" {
+				return prompt("Post saved. Send the link to use for the button on this post.")
+			}
+		}
+		return s.publishOng(ctx, v, mid, f)
+	}
+	return "", nil, nil
+}
+func (s *Server) publishOng(ctx context.Context, v Entry, mid int64, f conversation) (string, M, error) {
+	uid := v.User
+	b := maps.Clone(f.Config.Button)
+	b["url"] = f.Link
+	data := M{"from_chat_id": uid, "message_id": f.Source, "reply_markup": M{"inline_keyboard": [][]M{{b}}}}
+	maps.Copy(data, f.Rendered)
+	return s.copyOngoing(ctx, v, mid, f, data)
+}
+
+// Each confirmed destination is checkpointed before the next Telegram call.
+// A 429 is safe to retry. A lost acknowledgement needs manual reconciliation.
+func (s *Server) copyOngoing(ctx context.Context, v Entry, mid int64, f conversation, data M) (string, M, error) {
+	var progress struct {
+		Delivered []int64
+		Uncertain int64
+	}
+	if e := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&progress); e != nil {
+		return "", nil, e
+	}
+	done := map[int64]bool{}
+	for _, id := range progress.Delivered {
+		done[id] = true
+	}
+	result := func(text string, rows ...[]M) (string, M, error) {
+		p := panel(v.User, "Ongoing", text, rows...)
+		p["message_id"] = mid
+		p["_flow"] = f
+		return "editMessageText", p, nil
+	}
+	for i, d := range f.Config.Destinations {
+		if done[d.ID] {
+			continue
+		}
+		if d.ID >= 0 {
+			return "", nil, errors.New("invalid destination")
+		}
+		data["chat_id"] = d.ID
+		var out reply
+		if progress.Uncertain == 0 {
+			out = s.api(ctx, "copyMessage", data)
+		}
+		if !out.OK && out.Parameters.Wait > 0 {
+			return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
+		}
+		var sent Message
+		if !out.OK || json.Unmarshal(out.Result, &sent) != nil || sent.ID <= 0 {
+			if progress.Uncertain == 0 {
+				r, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$set": M{"uncertain": d.ID}})
+				if e != nil {
+					return "", nil, e
+				}
+				if r.MatchedCount != 1 {
+					return "", nil, errors.New("delivery claim changed")
+				}
+			}
+			f.Step = "review"
+			f.Config.Destinations = f.Config.Destinations[i:]
+			return result(fmt.Sprintf("Check destination %d before continuing. Did the post arrive?", d.ID), []M{button("ᴘᴏsᴛᴇᴅ", "ong_posted"), button("ɴᴏᴛ ᴘᴏsᴛᴇᴅ", "ong_retry")}, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
+		}
+		res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$push": M{"delivered": d.ID, "receipts": M{"chat": d.ID, "message": sent.ID}}})
+		if e != nil {
+			return "", nil, e
+		}
+		if res.ModifiedCount != 1 {
+			return "", nil, errors.New("delivery claim changed")
+		}
+		done[d.ID] = true
+	}
+	source := f.Source
+	f = conversation{}
+	method, p, e := result("✨ Delivery complete. All selected destinations received the post.", []M{button("❮❮ ʙᴀᴄᴋ", "root")})
+	p["_source"] = source
+	return method, p, e
+}

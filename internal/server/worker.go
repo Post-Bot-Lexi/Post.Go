@@ -92,13 +92,16 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
 		return method, p, e
 	}
+	if action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
+		return s.ongoing(ctx, v, u.Message, action, mid)
+	}
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
 	var p M
 	switch action {
 	case "unavailable":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
-		p = panel(v.User, "Settings", "Select Post to manage the default destinations for new drafts.", []M{button("ᴘᴏꜱᴛ", "post_settings")}, back)
+		p = panel(v.User, "Settings", "Select a feature to manage its destinations and publishing preferences.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, back)
 	case "post_settings", "remove_targets":
 		if action == "remove_targets" && mid > 0 {
 			if e := s.changeDefaults(ctx, []int64{}); e != nil {
@@ -122,7 +125,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
-		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post")})
+		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")})
 	case "post":
 		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, back)
 	case "new", "drafts":
@@ -184,7 +187,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	set := M{}
 	if e != nil {
 		state = "review"
+	} else if method == "wait" {
+		state = "ready"
+		set = p
 	} else if method != "" {
+		flow, _ := p["_flow"].(conversation)
+		delete(p, "_flow")
+		source, _ := p["_source"].(int64)
+		delete(p, "_source")
 		actions := panelActions(p, v.Seq)
 		out := s.api(ctx, method, p)
 		var m Message
@@ -209,16 +219,22 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						s.cleanAuto(ctx, v.User, m.ID, old.Preview)
 					}
 				} else if p["reply_markup"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"mid": m.ID, "actions": actions}, "$unset": M{"preview": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"mid": m.ID, "actions": actions, "flow": flow}, "$unset": M{"preview": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 					if errors.Is(e, mongo.ErrNoDocuments) {
 						e = nil
 					}
 					if e == nil {
-						s.cleanAuto(ctx, v.User, m.ID, old.Mid, old.Preview, input)
+						if flow.Source == input {
+							input = 0
+						}
+						if source == input {
+							source = 0
+						}
+						s.cleanAuto(ctx, v.User, m.ID, old.Mid, old.Preview, input, source)
 					}
 				}
-				if e == nil && u.Callback != nil && strings.HasSuffix(u.Callback.Data, ":pick") {
-					e = s.openPicker(ctx, v.User, m.ID)
+				if e == nil && u.Callback != nil && (strings.HasSuffix(u.Callback.Data, ":pick") || strings.HasSuffix(u.Callback.Data, ":ong_pick")) {
+					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"))
 				}
 				if e != nil {
 					state = "review"
