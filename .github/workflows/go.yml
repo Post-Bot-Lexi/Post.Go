@@ -70,3 +70,4 @@ jobs:
       - run: cp -R reference/Tests reference/scripts staged/ && cd staged && python -m pytest -q Tests
       - run: go build -trimpath -o bin/postbot ./cmd/postbot
       - run: python Tests/runtime.py bin/postbot staged
+      - run: python Tests/runtime.py bin/postbot staged --cancel-queued

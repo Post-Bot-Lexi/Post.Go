@@ -38,6 +38,7 @@ python -m pip install -r staged/requirements.txt pytest
 cp -R ../reference/Tests ../reference/scripts staged/
 (cd staged && python -m pytest -q Tests)
 python Tests/runtime.py bin/postbot staged
+python Tests/runtime.py bin/postbot staged --cancel-queued
 ```
 
-The worker fixture blocks external sockets, uses dummy identities and removes its random test database. It exercises repeated webhook submissions, two tasks per special command and copy reports. Real file bots, Telegram rendering, full season publication and Render resource usage remain separate acceptance tests.
+The worker fixture blocks external sockets, uses dummy identities and removes its random test database. It exercises repeated webhook submissions, two tasks per special command, original report IDs for all four commands, unique helper URLs, native video file IDs and queued cancellation. It simulates the external MTProto session and helper replies. Real file bots, Telegram rendering, full season publication and Render resource usage remain separate acceptance tests.

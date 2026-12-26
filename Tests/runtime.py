@@ -106,6 +106,7 @@ with tempfile.TemporaryDirectory() as folder:
             return send(text="Example", forward_origin={"type": "channel", "chat": {"type": "channel",
                 "id": -1001111111119}, "message_id": mid, "date": int(time.time())})
 
+        cancel_queued = "--cancel-queued" in sys.argv[3:]
         cover = [{"file_id": "photo", "file_unique_id": "unique", "width": 320, "height": 180}]
         for name in ("change", "auto", "copy_message"):
             trace = send(text="/" + name)
@@ -116,9 +117,9 @@ with tempfile.TemporaryDirectory() as folder:
                 if name == "change":
                     trace += send(photo=cover, caption="Cover")
                 trace += forward(mid)
-                trace += forward(mid + 1)
+                trace += forward(mid + (2 if name == "auto" else 1))
                 if name == "auto":
-                    trace += send(photo=cover, caption="‣ Example Series\n➥ 𝐒ᴇᴀsᴏɴ: 01 Complete Series\n➥ 𝐄ᴘɪsᴏᴅᴇ: 500\n➥ 𝐀ᴜᴅɪᴏ: Hindi #Official\n➥ 𝐐ᴜᴀʟɪᴛʏ: Multi Quality\n◉ Presented By: @Example")
+                    trace += send(photo=cover, caption="‣ Example Series\n➥ 𝐒ᴇᴀsᴏɴ: 01 Complete Series\n➥ 𝐄ᴘɪsᴏᴅᴇ: 01\n➥ 𝐀ᴜᴅɪᴏ: Hindi #Official\n➥ 𝐐ᴜᴀʟɪᴛʏ: Multi Quality\n◉ Presented By: @Example")
             tasks = {"auto": db.auto_jobs_temp, "change": db.change_task_queue_items,
                      "copy_message": db.copy_task_queue_items}[name]
             def panel_id(item):
@@ -126,7 +127,8 @@ with tempfile.TemporaryDirectory() as folder:
             ids = {panel_id(row) for row in tasks.find({"uid": 7})}
             edits = {p.get("message_id") for method, p in trace if method == "editMessageText"}
             assert len(ids) == 2 and ids <= edits, (name, ids, edits, [p.get("text","")[:100] for _,p in trace])
-            if name == "copy_message":
+            if not cancel_queued and name == "copy_message":
+                before_copy = len(log.read_text().splitlines())
                 last = tasks.find_one({"sequence": 2})
                 send(tap=(last["mid"], "copyq:start:" + last["_id"]))
                 for _ in range(200):
@@ -134,12 +136,39 @@ with tempfile.TemporaryDirectory() as folder:
                         break
                     time.sleep(.03)
                 assert not tasks.find_one(), "worker did not finish"
-                history = [json.loads(line) for line in log.read_text().splitlines()]
+                history = [json.loads(line) for line in log.read_text().splitlines()[before_copy:]]
                 copied = [p["message_id"] for method, p in history if method == "copyMessage"]
                 assert copied == [100, 101, 200, 201], copied
                 assert ids == {p["message_id"] for method, p in history
                                if method == "editMessageText" and "✨ Complete" in p["text"]}
                 print("copy reports verified")
+            if not cancel_queued and name in ("change", "auto"):
+                start = next(p for m, p in reversed(trace) if m == "editMessageText"
+                             and p.get("reply_markup", {}).get("inline_keyboard"))
+                action = start["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                old = len(log.read_text().splitlines())
+                send(tap=(start["message_id"], action))
+                marker = "✨ Posted episodes" if name == "auto" else "✨ Range complete."
+                for _ in range(300):
+                    # Ignore an incomplete last line during concurrent writes.
+                    lines = log.read_bytes().split(b"\n")[old:-1]
+                    result = [json.loads(line) for line in lines]
+                    reports = [p for method, p in result if method == "editMessageText" and marker in p["text"]]
+                    if len(reports) >= 2:
+                        break
+                    time.sleep(.04)
+                assert [p["message_id"] for p in reports] == sorted(ids), (name, ids, reports)
+                if name == "change":
+                    assert all("delivered 2" in p["text"] for p in reports)
+                    assert [p["video"] for method, p in result if method == "sendVideo"] == [
+                        "video-100", "video-101", "video-200", "video-201"]
+                else:
+                    assert all(f"TASK {i}" in p["text"] for i, p in enumerate(reports, 1))
+                    buttons = [btn for method, p in result if method == "sendPhoto"
+                               for row in p.get("reply_markup", {}).get("inline_keyboard", []) for btn in row
+                               if "OneFileBot?start=fixture_" in btn.get("url", "")]
+                    assert len({btn["url"] for btn in buttons}) == 6, buttons
+                print(name, "reports verified")
             send(text="/cancel")
             assert not tasks.find_one({"uid": 7, "status": {"$ne": "cancelled"}})
             print(name, "two independent task IDs verified")
@@ -159,6 +188,20 @@ with tempfile.TemporaryDirectory() as folder:
         send(tap=(second, "anime:done"))
         saved = collection("anime_task_queue_items")
         assert {row["task"]["animeT_process_message_id"] for row in saved.find()} == {first, second}
+        if not cancel_queued:
+            old = len(log.read_text().splitlines())
+            send(tap=(second, "animeT:queue:start"))
+            for _ in range(150):
+                if not saved.find_one():
+                    break
+                time.sleep(.04)
+            result = [json.loads(line) for line in log.read_text().splitlines()[old:]]
+            assert not saved.find_one()
+            assert [(p["message_id"], p["text"].splitlines()[1]) for method, p in result
+                    if method == "editMessageText" and "✨ Delivery complete" in p["text"]] == [
+                        (first, "Name: First post"), (second, "Name: Second post")]
+            assert [p["text"] for method, p in result if method == "sendMessage"] == ["First post", "Second post"]
+            print("anime reports verified")
         send(text="/cancel")
         assert not saved.find_one()
         print("anime two independent task IDs verified")
