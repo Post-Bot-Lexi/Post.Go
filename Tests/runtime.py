@@ -1,6 +1,7 @@
 """Run with a local disposable Mongo on 27091 and staged handlers. No live accounts."""
 import json
 import hashlib
+import resource
 import os
 from pathlib import Path
 import subprocess
@@ -63,6 +64,19 @@ with tempfile.TemporaryDirectory() as folder:
             calls = [json.loads(line) for line in log.read_text().splitlines()[old:]]
             sent = [p for method, p in calls if method == "sendMessage" and p.get("text") not in ("\u2063", "...")]
             assert sent and "Go preview" not in sent[0]["text"], (cmd, calls)
+            for pos, message in enumerate(sent):
+                keyboard = (message.get("reply_markup") or {}).get("keyboard")
+                if not keyboard:
+                    continue
+                assert pos > 0 and message["text"] == "<i>Select a option below.👇</i>", (cmd, sent)
+                choices = [key for row in keyboard for key in row if "request_chat" in key]
+                assert [key["text"] for key in choices] == ["Cʜᴀɴɴᴇʟ", "Gʀᴏᴜᴘ"]
+                assert [key["request_chat"]["chat_is_channel"] for key in choices] == [True, False]
+                assert all(key["request_chat"]["user_administrator_rights"]["can_manage_chat"] is True
+                           for key in choices)
+                assert not any("request_users" in key or "request_user" in key for row in keyboard for key in row)
+            if cmd in ("copy_message", "copy_messages"):
+                assert any((p.get("reply_markup") or {}).get("keyboard") for p in sent)
             print(cmd, sent[0]["text"][:45])
         assert db.go_feature_inbox_v1.count_documents({}) == index
         print(index, "commands passed, duplicate deliveries suppressed")
@@ -148,7 +162,19 @@ with tempfile.TemporaryDirectory() as folder:
         send(text="/cancel")
         assert not saved.find_one()
         print("anime two independent task IDs verified")
+        requests_sent = [json.loads(line) for line in log.read_text().splitlines()]
+        size = sum(len(json.dumps(p, ensure_ascii=False, separators=(",", ":")).encode())
+                   for _, p in requests_sent)
+        print("Mock API requests", len(requests_sent), "compact JSON payload bytes", size)
+        assert not any(method in ("getUpdates", "getFile") for method, _ in requests_sent)
+        time.sleep(.25)
+        after_cleanup = log.stat().st_size
+        time.sleep(1)
+        assert log.stat().st_size == after_cleanup, "unexpected idle Telegram traffic"
     finally:
         proc.terminate()
         proc.wait(timeout=35)
         db.client.drop_database(db.name)
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        print("Child CPU seconds", round(usage.ru_utime + usage.ru_stime, 3),
+              "largest child peak RSS KiB (Linux)", usage.ru_maxrss)
