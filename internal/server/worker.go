@@ -403,6 +403,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 				}
 			}
 			if s.Owners[v.User] {
+				var cleanup []int64
 				if adminPicker {
 					out := s.nested(ctx, "sendMessage", flow.Grant.Selector.keyboard())
 					var opener Message
@@ -434,8 +435,10 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					}
 					if e == nil {
 						if u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
-							if _, _, _, err := s.routePicker(ctx, v.User, nil, "reset"); err != nil {
-								state = "review"
+							if detailsPicker == "" {
+								if _, _, _, err := s.routePicker(ctx, v.User, nil, "reset"); err != nil {
+									state = "review"
+								}
 							}
 							if old.Flow.Grant.Selector.Opening != 0 && !s.dismiss(ctx, old.Flow.Grant.Selector) {
 								state = "review"
@@ -454,21 +457,24 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							source = 0
 							input = 0
 						}
-						s.cleanAuto(ctx, v.User, m.ID, append(old.PreviewExtra, old.Mid, old.Preview, input, source)...)
+						cleanup = append(old.PreviewExtra, old.Mid, old.Preview, input, source)
 					}
 				}
 				if e == nil && live != "" {
 					e = s.livePreview(ctx, v.User, m.ID, live)
 				}
 				if e == nil && detailsPicker != "" {
-					e = s.openPicker(ctx, v.User, m.ID, false, detailsPicker, "")
+					e = s.openPicker(ctx, v.User, m.ID, false, detailsPicker, "", &cleanup)
 				} else if e == nil && u.Callback != nil && (strings.HasSuffix(u.Callback.Data, ":pick") || strings.HasSuffix(u.Callback.Data, ":ong_pick")) {
-					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"), "", "")
+					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"), "", "", &cleanup)
 				} else if e == nil && u.Callback != nil {
 					parts := strings.Split(u.Callback.Data, ":")
 					if len(parts) == 4 && parts[1] == "cfg" && fields[parts[3]].Limit > 0 {
-						e = s.openPicker(ctx, v.User, m.ID, false, parts[2], parts[3])
+						e = s.openPicker(ctx, v.User, m.ID, false, parts[2], parts[3], &cleanup)
 					}
+				}
+				if len(cleanup) > 0 && e == nil {
+					s.cleanAuto(ctx, v.User, m.ID, cleanup...)
 				}
 				if e != nil {
 					state = "review"

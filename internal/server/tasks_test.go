@@ -697,3 +697,18 @@ func TestTaskDestinationIsolation(t *testing.T) {
 		})
 	}
 }
+
+func TestRepeatedDetailsOpensBeforeCleanup(t *testing.T) {
+	h := newNative(t)
+	for range 2 {
+		h.command("/details")
+		if len(h.calls) != 3 || h.calls[0].Method != "sendMessage" || h.calls[1].Body["text"] != "<i>Select a option below.👇</i>" || strings.Contains(fmt.Sprint(h.calls), "remove_keyboard") {
+			t.Fatal(h.calls)
+		}
+		for _, call := range h.calls[2:] {
+			if call.Method != "deleteMessages" {
+				t.Fatal(call)
+			}
+		}
+	}
+}

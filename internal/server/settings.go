@@ -83,7 +83,7 @@ func (s *Server) changeDefaults(ctx context.Context, ids []int64) error {
 	return e
 }
 func (s *Server) pickerKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
-func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page, field string) error {
+func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page, field string, cleanup *[]int64) error {
 	p, e := newPicker(uid)
 	if e != nil {
 		return e
@@ -115,7 +115,18 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		return errors.New("picker opening failed")
 	}
 	p.Opening = m.ID
-	_, e = s.DB.Collection("go_pickers_v1").UpdateOne(ctx, s.pickerKey(uid), M{"$set": M{"picker": p}}, options.UpdateOne().SetUpsert(true))
+	// Sending a replacement keyboard already closes the old keyboard.
+	// Removing it again would close the newly opened one.
+	var old struct{ Picker Picker }
+	e = s.DB.Collection("go_pickers_v1").FindOneAndUpdate(ctx, s.pickerKey(uid), M{"$set": M{"picker": p}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+	if errors.Is(e, mongo.ErrNoDocuments) {
+		return nil
+	}
+	if e == nil {
+		if old.Picker.Opening > 0 && old.Picker.Opening != m.ID {
+			*cleanup = append(*cleanup, old.Picker.Opening)
+		}
+	}
 	return e
 }
 func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action string) (string, M, bool, error) {
