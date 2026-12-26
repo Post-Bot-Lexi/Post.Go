@@ -46,6 +46,7 @@ type workQueue struct {
 	Active, Revision int64
 }
 type taskUI struct {
+	PreviewExtra []int64
 	Flow         conversation
 	Mid, Preview int64
 	Queue        *workQueue
@@ -77,7 +78,7 @@ func (s *Server) readUI(ctx context.Context, uid int64) (taskUI, error) {
 }
 func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
 	mid := q.Jobs[len(q.Jobs)-1].Mid
-	_, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$set": M{"queue": q, "mid": mid}, "$unset": M{"preview": "", "actions": "", "flow": ""}}, options.UpdateOne().SetUpsert(true))
+	_, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$set": M{"queue": q, "mid": mid}, "$unset": M{"preview": "", "previewextra": "", "actions": "", "flow": ""}}, options.UpdateOne().SetUpsert(true))
 	return err
 }
 func taskStart(k string) string {
@@ -575,6 +576,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	}
 	var remove []int64
 	if newCommand {
+		remove = append(remove, ui.PreviewExtra...)
 		remove = append(remove, ui.Mid, ui.Preview)
 	}
 	if m != nil && !keep {

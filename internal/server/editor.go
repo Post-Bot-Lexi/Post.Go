@@ -132,14 +132,27 @@ type Media struct {
 }
 type Draft struct {
 	Data struct {
-		Name, Title string
-		Body        string  `bson:"rich_title_content"`
-		Heading     string  `bson:"rich_title_title_html"`
-		RTL         bool    `bson:"rich_is_rtl"`
-		Media       []Media `bson:"rich_media"`
-		Embed       string  `bson:"embed_url"`
-		Style       string  `bson:"embed_style"`
-		Position    string  `bson:"embed_position"`
+		Name, Title    string
+		Format         string  `bson:"rich_title_format"`
+		Entities       []M     `bson:"title_entities"`
+		Count          int     `bson:"title_count"`
+		Single         *Media  `bson:"media"`
+		Items          []Media `bson:"media_items"`
+		Cover          string  `bson:"video_cover_id"`
+		Buttons        [][]publishedButton
+		ButtonItems    []publishedButton `bson:"button_items"`
+		RowSizes       []int             `bson:"button_row_formats"`
+		Mode           string            `bson:"buttons_mode"`
+		Align          string            `bson:"buttons_align"`
+		Width          string            `bson:"buttons_width"`
+		ButtonPosition string            `bson:"buttons_position"`
+		Body           string            `bson:"rich_title_content"`
+		Heading        string            `bson:"rich_title_title_html"`
+		RTL            bool              `bson:"rich_is_rtl"`
+		Media          []Media           `bson:"rich_media"`
+		Embed          string            `bson:"embed_url"`
+		Style          string            `bson:"embed_style"`
+		Position       string            `bson:"embed_position"`
 	}
 }
 

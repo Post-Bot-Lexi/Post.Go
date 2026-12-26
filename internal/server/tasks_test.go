@@ -49,6 +49,9 @@ func newNative(t *testing.T) *nativeTest {
 		h.next++
 		var result any = M{"message_id": h.next}
 		switch method {
+		case "sendMediaGroup":
+			result = []M{{"message_id": h.next}, {"message_id": h.next + 1}}
+			h.next++
 		case "copyMessages":
 			var ids []M
 			for i := range p["message_ids"].([]any) {

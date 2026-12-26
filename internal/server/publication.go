@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"slices"
@@ -25,7 +25,7 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 		d["message_id"] = mid
 		return "editMessageText", d, nil
 	}
-	if method != "sendRichMessage" {
+	if deliveryMethod(p) == "" {
 		return show("Save a valid post in the Virtual Editor before publishing it.")
 	}
 	var draft struct {
@@ -71,7 +71,7 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 		return "", nil, err
 	}
 	f := state.Flow
-	if state.Mid != mid || f.Step != "publication" || f.Link != pid || len(f.Recipients) == 0 || f.Rendered["rich_message"] == nil {
+	if state.Mid != mid || f.Step != "publication" || f.Link != pid || len(f.Recipients) == 0 || deliveryMethod(f.Rendered) == "" {
 		return "", nil, errors.New("stale publication")
 	}
 	var row struct {
@@ -87,12 +87,12 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 	i := len(row.Published)
 	if i < len(f.Recipients) {
 		f.Rendered["chat_id"] = f.Recipients[i]
-		r := s.api(ctx, "sendRichMessage", f.Rendered)
+		r := s.api(ctx, deliveryMethod(f.Rendered), f.Rendered)
 		if !r.OK && r.Parameters.Wait > 0 {
 			return "wait", M{"due": retryDeadline(r.Parameters.Wait)}, nil
 		}
-		var sent Message
-		if !r.OK || json.Unmarshal(r.Result, &sent) != nil || sent.ID <= 0 {
+		sent, _, confirmed := deliveryReceipt(r, f.Rendered)
+		if !confirmed {
 			p := autoPrompt(v.User, fmt.Sprintf("Publication to %d is unconfirmed. Check that chat before resending. Use /cancel to close the review.", f.Recipients[i]))
 			p["message_id"] = mid
 			p["reply_markup"] = M{"inline_keyboard": [][]M{}}

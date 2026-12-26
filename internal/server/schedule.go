@@ -32,7 +32,7 @@ func (s *Server) scheduleInput(ctx context.Context, v Entry, mid int64, f conver
 	if e != nil || !due.After(time.Now()) {
 		return "editMessageText", scheduleForm(v.User, mid, f, "Choose a future date and time. "), nil
 	}
-	if s.nativeSeal == nil || !s.Owners[v.User] || len(f.Recipients) == 0 || f.Rendered["rich_message"] == nil {
+	if s.nativeSeal == nil || !s.Owners[v.User] || len(f.Recipients) == 0 || deliveryMethod(f.Rendered) == "" {
 		return "", nil, errors.New("invalid scheduled post")
 	}
 	// Use the original scheduling callback as the idempotency key, even if
@@ -107,19 +107,19 @@ func (s *Server) scheduledList(ctx context.Context, v Entry, mid int64, cancel s
 func (s *Server) runScheduled(ctx context.Context, v Entry) {
 	var job scheduledPost
 	var row struct{ Published []int64 }
-	if !s.Owners[v.User] || json.Unmarshal(v.Raw, &job) != nil || job.Payload["rich_message"] == nil || s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&row) != nil || len(row.Published) >= len(job.Recipients) {
+	if !s.Owners[v.User] || json.Unmarshal(v.Raw, &job) != nil || deliveryMethod(job.Payload) == "" || s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&row) != nil || len(row.Published) >= len(job.Recipients) {
 		s.finish(ctx, v, "review", M{})
 		return
 	}
 	id := job.Recipients[len(row.Published)]
 	job.Payload["chat_id"] = id
-	r := s.api(ctx, "sendRichMessage", job.Payload)
+	r := s.api(ctx, deliveryMethod(job.Payload), job.Payload)
 	if !r.OK && r.Parameters.Wait > 0 {
 		s.finish(ctx, v, "ready", M{"due": retryDeadline(r.Parameters.Wait)})
 		return
 	}
-	var sent Message
-	if !r.OK || json.Unmarshal(r.Result, &sent) != nil || sent.ID <= 0 {
+	sent, _, confirmed := deliveryReceipt(r, job.Payload)
+	if !confirmed {
 		s.finish(ctx, v, "review", M{"destination": id})
 		return
 	}

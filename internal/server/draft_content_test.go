@@ -1,0 +1,115 @@
+package server
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestTelegramPublication(t *testing.T) {
+	for _, kind := range []string{"text", "photo", "video", "audio", "voice", "animation", "document"} {
+		t.Run(kind, func(t *testing.T) {
+			h := newNative(t)
+			if e := h.changeDefaults(t.Context(), []int64{-100111}); e != nil {
+				t.Fatal(e)
+			}
+			h.command("/post")
+			mid := h.ui().Mid
+			h.harness.tap("new")
+			pid := fmt.Sprintf("go_12_%d", h.seq)
+			h.harness.tap("capture:" + pid)
+			msg := M{"reply_markup": M{"inline_keyboard": [][]M{{{"text": "Keep My Font", "url": "https://example.org", "style": "success"}, {"text": "Owner button", "callback_data": "Original_Action"}}}}}
+			entities := []M{{"type": "bold", "offset": 0, "length": 4}}
+			if kind == "text" {
+				msg["text"] = "Test content"
+				msg["entities"] = entities
+			} else {
+				msg[kind] = M{"file_id": "id_123"}
+				if kind == "photo" {
+					msg[kind] = []M{{"file_id": "small"}, {"file_id": "id_123"}}
+				}
+				msg["caption"] = "Test content"
+				msg["caption_entities"] = entities
+			}
+			h.dispatch(msg)
+			verify := func(dest int64) {
+				t.Helper()
+				for _, c := range h.calls {
+					if c.Body["chat_id"] != float64(dest) || !strings.HasPrefix(c.Method, "send") {
+						continue
+					}
+					b := fmt.Sprint(c.Body)
+					if !strings.Contains(b, "Keep My Font") || c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)[0].([]any)[1].(map[string]any)["callback_data"] != "Original_Action" || !strings.Contains(b, "bold") || !strings.Contains(b, "Test content") || kind != "text" && c.Body[kind] != "id_123" {
+						t.Fatal(c)
+					}
+					return
+				}
+				t.Fatal(h.calls)
+			}
+			h.harness.tap("preview:" + pid)
+			verify(7)
+			if h.ui().Mid != mid {
+				t.Fatal("preview replaced editor")
+			}
+			h.harness.tap("review:" + pid)
+			h.harness.tap("publish:" + pid)
+			verify(-100111)
+			h.advance()
+		})
+	}
+}
+func TestRichDraftButtons(t *testing.T) {
+	h := newNative(t)
+	data := M{"rich_title_content": "<p>Intro</p>", "buttons_mode": "rich", "button_items": []M{{"kind": "url", "text": "Owner & Label", "url": "https://example.org"}, {"kind": "copy", "text": "Copy", "copy_text": "hello"}}, "button_row_formats": []int{2}}
+	_, e := h.DB.Collection("drafts").InsertOne(t.Context(), M{"admin_id": 7, "go_bot": 12, "id": "rich", "data": data})
+	if e != nil {
+		t.Fatal(e)
+	}
+	method, p, e := h.richPreview(t.Context(), 7, "rich")
+	body := fmt.Sprint(p)
+	if e != nil || method != "sendRichMessage" || !strings.Contains(body, "Owner &amp; Label") || !strings.Contains(body, "copy_text") || strings.Count(body, "<tg-button-row") != 1 {
+		t.Fatal(method, p, e)
+	}
+}
+
+func TestLegacyAlbumPublication(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	if e := h.changeDefaults(ctx, []int64{-100555}); e != nil {
+		t.Fatal(e)
+	}
+	h.command("/post")
+	mid := h.ui().Mid
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	_, e := h.DB.Collection("drafts").UpdateOne(ctx, h.scope(7, id), M{"$set": M{"data.title": "Caption", "data.media_items": []M{{"type": "photo", "file_id": "poster"}, {"type": "video", "file_id": "clip"}}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	h.harness.tap("preview:" + id)
+	ui := h.ui()
+	if ui.Mid != mid || ui.Preview <= 0 || len(ui.PreviewExtra) != 1 {
+		t.Fatal(h.calls)
+	}
+	h.harness.tap("review:" + id)
+	if h.ui().Preview != 0 || len(h.ui().PreviewExtra) != 0 {
+		t.Fatal("stale preview")
+	}
+	cleaned := false
+	for _, c := range h.calls {
+		if c.Method == "deleteMessages" && len(c.Body["message_ids"].([]any)) == 2 {
+			cleaned = true
+		}
+	}
+	if !cleaned {
+		t.Fatal(h.calls)
+	}
+	h.harness.tap("publish:" + id)
+	h.advance()
+	for _, c := range h.calls {
+		if c.Method == "sendMediaGroup" && c.Body["chat_id"] == float64(-100555) && strings.Contains(fmt.Sprint(c.Body["media"]), "clip") {
+			return
+		}
+	}
+	t.Fatal(h.calls)
+}

@@ -91,6 +91,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			state.Flow.Source = v.Seq
 			return "editMessageText", scheduleForm(v.User, mid, state.Flow, ""), nil
 		}
+		if pid, ok := strings.CutPrefix(action, "capture:"); ok {
+			return s.captureDraft(ctx, v.User, mid, pid, nil)
+		}
 		if pid, ok := strings.CutPrefix(action, "review:"); ok {
 			return s.reviewDraft(ctx, v.User, mid, pid)
 		}
@@ -245,7 +248,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, nil
 		}
 		link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(pid)
-		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", fallback)})
+		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴛᴇʟᴇɢʀᴀᴍ ᴍᴇꜱꜱᴀɢᴇ", "capture:"+pid)}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", fallback)})
 	case "details":
 		p = panel(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.", []M{button("ᴍʏ ᴀᴄᴄᴏᴜɴᴛ", "my_account")})
 		p["_details"] = true
@@ -312,23 +315,27 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		detailsPicker, _ := p["_details"].(bool)
 		delete(p, "_details")
 		root := ""
-		if s.NativeQueues && s.Owners[v.User] {
+		preview := u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:")
+		if !preview && s.NativeQueues && s.Owners[v.User] {
 			root, e = s.rootPage(ctx, v.User, u, p)
 			if e != nil {
 				s.finish(ctx, v, "review", M{})
 				return
 			}
 		}
-		actions := panelActions(p, v.Seq)
+		var actions []string
+		if !preview {
+			actions = panelActions(p, v.Seq)
+		}
 		var out reply
 		if flow.Step == "protected" || u.Callback != nil && strings.Contains(u.Callback.Data, ":owner:") {
 			out = s.nested(ctx, method, p)
 		} else {
 			out = s.api(ctx, method, p)
 		}
-		var m Message
+		m, extra, confirmed := deliveryReceipt(out, p)
 		switch {
-		case out.OK && json.Unmarshal(out.Result, &m) == nil && m.ID > 0:
+		case confirmed:
 			set["mid"] = m.ID
 			if hold {
 				state = "review"
@@ -354,17 +361,17 @@ func (s *Server) process(ctx context.Context, v Entry) {
 				if u.Message != nil {
 					input = u.Message.ID
 				}
-				if method == "sendRichMessage" || method == "sendMessage" && u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:") {
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"preview": m.ID}}).Decode(&old)
+				if preview || method == "sendRichMessage" {
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"preview": m.ID, "previewextra": extra}}).Decode(&old)
 					if e == nil {
-						s.cleanAuto(ctx, v.User, m.ID, old.Preview)
+						s.cleanAuto(ctx, v.User, m.ID, append(old.PreviewExtra, old.Preview)...)
 					}
 				} else if p["reply_markup"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
 					fields := M{"mid": m.ID, "actions": actions, "flow": flow}
 					if u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root
 					}
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "queue": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "previewextra": "", "queue": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 					if errors.Is(e, mongo.ErrNoDocuments) {
 						e = nil
 					}
@@ -390,7 +397,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							source = 0
 							input = 0
 						}
-						s.cleanAuto(ctx, v.User, m.ID, old.Mid, old.Preview, input, source)
+						s.cleanAuto(ctx, v.User, m.ID, append(old.PreviewExtra, old.Mid, old.Preview, input, source)...)
 					}
 				}
 				if e == nil && detailsPicker {

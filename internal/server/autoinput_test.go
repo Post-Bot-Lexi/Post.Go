@@ -79,8 +79,8 @@ func (h *harness) dispatch(m M) {
 	m["from"] = M{"id": 7}
 	body, _ := json.Marshal(M{"update_id": h.seq, "message": m})
 	h.calls = nil
-	if post(h.Server, "/webhook", string(body), "test").Code != 200 {
-		h.t.Fatal("accept")
+	if code := post(h.Server, "/webhook", string(body), "test").Code; code != 200 {
+		h.t.Fatal("accept", code)
 	}
 	ctx := h.t.Context()
 	v, _, e := h.Server.next(ctx)
