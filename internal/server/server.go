@@ -45,7 +45,12 @@ func Configure(env []string) (Config, error) {
 	values := map[string]string{}
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		values[k] = strings.TrimSpace(v)
+		// Python reads both owner credentials verbatim. Whitespace is significant.
+		if k == "PASS" || k == "OWNER_ACTION_PASSWORD" {
+			values[k] = v
+		} else {
+			values[k] = strings.TrimSpace(v)
+		}
 		if ownerKey.MatchString(strings.ToUpper(k)) {
 			for _, s := range strings.FieldsFunc(v, func(r rune) bool { return unicode.IsSpace(r) || r == ',' || r == ';' }) {
 				if id, e := strconv.ParseInt(s, 10, 64); e == nil && id > 0 {

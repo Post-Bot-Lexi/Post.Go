@@ -201,3 +201,18 @@ func TestNativeCountRounds(t *testing.T) {
 		t.Fatal(intro, titles)
 	}
 }
+
+func TestPythonOwnerEnvironment(t *testing.T) {
+	env := []string{"BOT_TOKEN=12:dummy", "OWNER_ID=7", "MONGODB_URI=mongodb://localhost", "MONGODB_DATABASE=test", "WEBHOOK_SECRET_TOKEN=fake"}
+	for _, v := range []string{"PASS=", "PASS=unrecognized"} {
+		cfg, err := Configure(append(env, v))
+		if err != nil || cfg.trustedPass || cfg.actionPassword != "" {
+			t.Fatal("unexpected automatic access")
+		}
+	}
+	cfg, err := Configure(append(env, "OWNER_ACTION_PASSWORD= test-only "))
+	s := Server{Config: cfg}
+	if err != nil || cfg.trustedPass || !s.matchesPassword(" test-only ") || s.matchesPassword("test-only") {
+		t.Fatal("custom challenge mismatch")
+	}
+}
