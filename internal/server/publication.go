@@ -84,14 +84,19 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 	if row.Uncertain {
 		return "", nil, errors.New("unconfirmed publication")
 	}
-	i := len(row.Published)
+	parts := planParts(f.Rendered)
+	if len(parts) == 0 {
+		return "", nil, errors.New("invalid publication plan")
+	}
+	i := len(row.Published) / len(parts)
 	if i < len(f.Recipients) {
-		f.Rendered["chat_id"] = f.Recipients[i]
-		r := s.api(ctx, deliveryMethod(f.Rendered), f.Rendered)
+		payload := parts[len(row.Published)%len(parts)]
+		payload["chat_id"] = f.Recipients[i]
+		r := s.api(ctx, deliveryMethod(payload), payload)
 		if !r.OK && r.Parameters.Wait > 0 {
 			return "wait", M{"due": retryDeadline(r.Parameters.Wait)}, nil
 		}
-		sent, _, confirmed := deliveryReceipt(r, f.Rendered)
+		sent, _, confirmed := deliveryReceipt(r, payload)
 		if !confirmed {
 			p := autoPrompt(v.User, fmt.Sprintf("Publication to %d is unconfirmed. Check that chat before resending. Use /cancel to close the review.", f.Recipients[i]))
 			p["message_id"] = mid
@@ -107,7 +112,7 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 	}
 	lines := []string{"✨ Your saved post was published to the following destinations."}
 	for i, id := range f.Recipients {
-		lines = append(lines, fmt.Sprintf("%d · Message %d", id, row.Published[i]))
+		lines = append(lines, fmt.Sprintf("%d · Message %d", id, row.Published[i*len(parts)]))
 	}
 	p := panel(v.User, "Publication complete", strings.Join(lines, "\n"), []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+pid)})
 	p["message_id"] = mid

@@ -135,6 +135,7 @@ type Media struct {
 type Draft struct {
 	Data struct {
 		Name, Title    string
+		Layout         string  `bson:"media_layout"`
 		Format         string  `bson:"rich_title_format"`
 		Entities       []M     `bson:"title_entities"`
 		Count          int     `bson:"title_count"`

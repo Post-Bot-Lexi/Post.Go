@@ -155,6 +155,9 @@ func invalidDraft(uid int64) (string, M, error) {
 	return "sendMessage", autoPrompt(uid, "Check the draft content, buttons and media before previewing."), nil
 }
 func deliveryMethod(p M) string {
+	if p["sequence"] != nil {
+		return "sequence"
+	}
 	if p["media"] != nil && p["text"] == nil && p["rich_message"] == nil {
 		return "sendMediaGroup"
 	}
@@ -184,6 +187,9 @@ func (d Draft) plain(uid int64, rows [][]M) (string, M, error) {
 	p := M{"chat_id": uid}
 	if len(rows) > 0 {
 		p["reply_markup"] = M{"inline_keyboard": rows}
+	}
+	if len(x.Items) > 1 && (len(x.Items) > 10 || len(rows) > 0 || x.Layout == "separate") {
+		return d.mediaPlan(uid, rows)
 	}
 	if len(x.Items) > 1 {
 		if len(x.Items) > 10 || len(rows) > 0 || len(utf16.Encode([]rune(text))) > 1024 {

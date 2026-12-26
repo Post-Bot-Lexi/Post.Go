@@ -84,8 +84,10 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		set["data.title"] = item.Text
 		set["data.title_entities"] = item.Entities
 		set["data.rich_title_title_html"] = ""
+	case "separate", "album", "auto":
+		set["data.media_layout"] = op
 	case "media":
-		return show(panel(uid, "Post media", "Choose a normal media attachment or embed an image or video using its link.", []M{button("ɴᴏʀᴍᴀʟ ᴍᴇᴅɪᴀ", "postop:normal:"+id), button("ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "lay:url:"+id)}, []M{button("ʀᴇᴍᴏᴠᴇ ᴍᴇᴅɪᴀ", "postop:clear:"+id)}, back), nil)
+		return show(panel(uid, "Post media", "Choose a normal media attachment or embed an image or video using its link.", []M{button("ɴᴏʀᴍᴀʟ ᴍᴇᴅɪᴀ", "postop:normal:"+id), button("ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "lay:url:"+id)}, []M{button("ᴀᴜᴛᴏ", "postop:auto:"+id), button("ᴀʟʙᴜᴍ", "postop:album:"+id), button("ꜱᴇᴘᴀʀᴀᴛᴇ", "postop:separate:"+id)}, []M{button("ʀᴇᴍᴏᴠᴇ ᴍᴇᴅɪᴀ", "postop:clear:"+id)}, back), nil)
 	case "cover":
 		if m == nil || len(m.Photo) == 0 {
 			return ask("Video cover", "Send a cover photo to keep the original video and its caption.")

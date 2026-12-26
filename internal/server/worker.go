@@ -377,13 +377,20 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			actions = panelActions(p, v.Seq)
 		}
 		var out reply
-		// These handlers have already committed a change. Retry only their response.
-		if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":apply:") || strings.Contains(u.Callback.Data, ":fmt:")) {
-			out = s.nested(ctx, method, p)
+		var m Message
+		var extra []int64
+		var confirmed bool
+		if method == "sequence" {
+			m, extra, confirmed = s.previewSequence(ctx, v.User, p)
 		} else {
-			out = s.api(ctx, method, p)
+			// These handlers have already committed a change. Retry only their response.
+			if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":apply:") || strings.Contains(u.Callback.Data, ":fmt:")) {
+				out = s.nested(ctx, method, p)
+			} else {
+				out = s.api(ctx, method, p)
+			}
+			m, extra, confirmed = deliveryReceipt(out, p)
 		}
-		m, extra, confirmed := deliveryReceipt(out, p)
 		switch {
 		case confirmed:
 			set["mid"] = m.ID

@@ -320,11 +320,11 @@ func defaultAlign(a string) string {
 }
 
 func (s *Server) livePreview(ctx context.Context, uid, mid int64, id string) error {
-	method, p, e := s.richPreview(ctx, uid, id)
+	_, p, e := s.richPreview(ctx, uid, id)
 	if e != nil || deliveryMethod(p) == "" {
 		return e
 	}
-	first, more, ok := deliveryReceipt(s.nested(ctx, method, p), p)
+	first, more, ok := s.previewSequence(ctx, uid, p)
 	if !ok {
 		return errors.New("preview unconfirmed")
 	}
