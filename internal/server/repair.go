@@ -1,0 +1,187 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Only infer a missing slot from a consistent labelled range. Conflicts,
+// mixed seasons and unlabelled gaps still require a human review.
+func missingSlot(src []auto.Source, keys []string) (auto.Slot, int, bool) {
+	var first, last, season int
+	seen := map[auto.Slot]bool{}
+	for _, m := range src {
+		slot, s := auto.Parse(m.Caption)
+		if slot.Episode <= 0 || !slices.Contains(keys, slot.Quality) || seen[slot] || s < 0 || s > 0 && season > 0 && s != season {
+			return auto.Slot{}, 0, false
+		}
+		seen[slot] = true
+		season = max(season, s)
+		if first == 0 || first > slot.Episode {
+			first = slot.Episode
+		}
+		last = max(last, slot.Episode)
+	}
+	if (last-first+1)*len(keys) > 10000 {
+		return auto.Slot{}, 0, false
+	}
+	for i := first; i <= last; i++ {
+		for _, q := range keys {
+			slot := auto.Slot{Episode: i, Quality: q}
+			if !seen[slot] {
+				return slot, season, true
+			}
+		}
+	}
+	return auto.Slot{}, 0, false
+}
+func (f episodeFormat) accepts(m Message) bool {
+	return m.Video != nil && m.Video.ID != "" || m.Document != nil && m.Document.ID != "" && strings.HasPrefix(strings.ToLower(m.Document.Mime), "video/") && (f.AllowDocuments == nil || *f.AllowDocuments)
+}
+func (x *execution) validateAuto() bool {
+	c := &x.c
+	keys := x.q.Config.keys()
+	if len(keys) == 0 {
+		x.hold("Missing quality configuration.")
+		return false
+	}
+	first := 0
+	for _, src := range c.Sources {
+		slot, _ := auto.Parse(src.Caption)
+		if slot.Episode > 0 && (first == 0 || slot.Episode < first) {
+			first = slot.Episode
+		}
+	}
+	c.Offset = max(0, first-1)
+	items, e := auto.Scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys)
+	if e != nil {
+		slot, season, ok := missingSlot(c.Sources, keys)
+		if !ok {
+			x.hold("Check the episode order and missing or duplicated qualities.")
+			return false
+		}
+		c.Phase = "validate"
+		if !x.report(repairText(slot)) {
+			return false
+		}
+		x.s.finish(x.ctx, x.v, "awaiting", M{"progress": *c, "missing": slot, "season": season})
+		return false
+	}
+	for _, i := range items {
+		c.Order = append(c.Order, i.ID)
+	}
+	c.Index = 0
+	c.Sources = nil
+	c.Phase = "deliver"
+	return true
+}
+func repairText(slot auto.Slot) string {
+	return fmt.Sprintf("Send the missing video labelled Episode %02d %sp, or use /cancel to stop this queue.", slot.Episode, slot.Quality)
+}
+func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Message) {
+	key := fmt.Sprintf("%d:%d", s.Bot, q.Active)
+	query := M{"_id": key, "user": v.User, "state": "awaiting"}
+	var row struct {
+		Missing  auto.Slot
+		Season   int
+		Progress deliveryCursor
+	}
+	if err := s.inbox().FindOne(ctx, query, options.FindOne().SetProjection(M{"videos": 0, "raw": 0})).Decode(&row); err != nil || row.Progress.Job >= len(q.Jobs) {
+		s.finish(ctx, v, "review", M{})
+		return
+	}
+	c := row.Progress
+	job := q.Jobs[c.Job]
+	if c.Phase == "request_links" {
+		s.resolveLinks(ctx, v, q, query, c, job, m)
+		return
+	}
+	slot, season := auto.Parse(m.Caption)
+	if !q.Config.Format.accepts(*m) || slot != row.Missing || season < 0 || season > 0 && row.Season > 0 && season != row.Season {
+		p := autoPrompt(v.User, "Check the caption and season. "+repairText(row.Missing))
+		p["message_id"] = job.Mid
+		r := s.nested(ctx, "editMessageText", p)
+		if r.OK || strings.Contains(r.Description, "message is not modified") {
+			s.cleanAuto(ctx, v.User, job.Mid, m.ID)
+		}
+		s.finish(ctx, v, "done", M{})
+		return
+	}
+	// Synthetic position for the scanner only. Delivery reuses the supplied file ID.
+	pos := job.First + int64(len(c.Sources))
+	c.Sources = append(c.Sources, auto.Source{Chat: job.Chat, ID: pos, Caption: m.Caption})
+	res, e := s.inbox().UpdateOne(ctx, query, M{"$set": M{"state": "ready", "progress": c, "due": time.Now(), fmt.Sprintf("videos.%d", pos): taskBody(m)}, "$unset": M{"missing": "", "season": ""}})
+	if e != nil || res.ModifiedCount != 1 {
+		s.finish(ctx, v, "review", M{})
+		return
+	}
+	s.cleanAuto(ctx, v.User, job.Mid, m.ID)
+	s.finish(ctx, v, "done", M{})
+}
+
+func linkRequest(n, total int) string {
+	return fmt.Sprintf("File Bot links need review. Send labelled links for each episode and quality, such as Episode 01 720p followed by the link. Verified links · %d of %d. Use /cancel to stop.", n, total)
+}
+
+// Never send a second generation request after an uncertain helper response.
+// The owner can supply labelled links from the links channel instead.
+func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query M, c deliveryCursor, job jobInput, m *Message) {
+	keys := job.Keys
+	if q.Kind == "auto" {
+		keys = q.Config.keys()
+	}
+	if len(keys) == 0 || len(c.Receipts) == 0 || len(c.Receipts)%len(keys) != 0 {
+		s.finish(ctx, v, "review", M{})
+		return
+	}
+	job.Keys = keys
+	job.Repeat = len(c.Receipts) / len(keys)
+	job.Manual = c.Resolved
+	items, e := linkInputs(m, q.Config.Helpers)
+	valid := e == nil
+	for i := range items {
+		items[i].Episode -= c.Offset
+		if items[i].Episode < 1 || items[i].Episode > job.Repeat || !slices.Contains(keys, items[i].Quality) {
+			valid = false
+		}
+	}
+	valid = valid && job.addLinks(items)
+	note := ""
+	if valid {
+		c.Resolved = job.Manual
+		if links, err := job.orderedLinks(); err == nil {
+			c.Phase = "resolved"
+			c.Links = links
+			c.Resolved = nil
+		}
+	} else {
+		note = "Check for a duplicate link, unknown File Bot or incorrect label. "
+	}
+	set := M{"progress": c}
+	if c.Phase == "resolved" {
+		set["state"] = "ready"
+		set["due"] = time.Now()
+	} else {
+		p := autoPrompt(v.User, note+linkRequest(len(c.Resolved), len(c.Receipts)))
+		p["message_id"] = job.Mid
+		r := s.nested(ctx, "editMessageText", p)
+		if !r.OK && !strings.Contains(r.Description, "message is not modified") {
+			s.finish(ctx, v, "review", M{})
+			return
+		}
+	}
+	res, e := s.inbox().UpdateOne(ctx, query, M{"$set": set})
+	if e != nil || res.ModifiedCount != 1 {
+		s.finish(ctx, v, "review", M{})
+		return
+	}
+	if valid {
+		s.cleanAuto(ctx, v.User, job.Mid, m.ID)
+	}
+	s.finish(ctx, v, "done", M{})
+}

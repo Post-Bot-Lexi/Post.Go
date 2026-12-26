@@ -51,7 +51,23 @@ func (x *execution) call(method string, p M) (Message, bool) {
 		x.hold("Telegram did not confirm " + method + ".")
 		return msg, false
 	}
-	if method == "deleteMessage" || method == "pinChatMessage" {
+	if method == "copyMessages" {
+		var receipts []Message
+		if json.Unmarshal(out.Result, &receipts) != nil || len(receipts) != len(p["message_ids"].([]int64)) {
+			x.hold("Telegram confirmed only part of the album. Check the destination.")
+			return msg, false
+		}
+		var last int64
+		for _, m := range receipts {
+			if m.ID <= last {
+				x.hold("Check the album receipts.")
+				return msg, false
+			}
+			last = m.ID
+		}
+		return receipts[0], true
+	}
+	if method == "deleteMessage" || method == "pinChatMessage" || method == "deleteMessages" {
 		return msg, true
 	}
 	if json.Unmarshal(out.Result, &msg) != nil || msg.ID <= 0 {
@@ -120,7 +136,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			return
 		}
 		if q.Kind == "auto" {
-			if src.Video == nil {
+			if !q.Config.Format.accepts(src) {
 				x.hold("The source range contains a non-video message.")
 				return
 			}
@@ -136,31 +152,16 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 				c.Phase = "probe"
 				break
 			}
-			keys := q.Config.keys()
-			if len(keys) == 0 {
-				x.hold("Missing quality configuration.")
+			if !x.validateAuto() {
 				return
 			}
-			first := 0
-			for _, source := range c.Sources {
-				slot, _ := auto.Parse(source.Caption)
-				if slot.Episode > 0 && (first == 0 || first > slot.Episode) {
-					first = slot.Episode
-				}
-			}
-			c.Offset = max(0, first-1)
-			items, err := auto.Scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys)
-			if err != nil {
-				x.hold("Check the episode order and missing or duplicated qualities.")
-				return
-			}
-			for _, item := range items {
-				c.Order = append(c.Order, item.ID)
-			}
-			c.Index = 0
-			c.Sources = nil
+		} else {
+			c.Phase = "deliver"
 		}
-		c.Phase = "deliver"
+	case "validate":
+		if !x.validateAuto() {
+			return
+		}
 	case "deliver":
 		if !x.deliver() {
 			return
@@ -171,9 +172,18 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		c.Phase = c.After
 		c.Pin = 0
-	case "helpers":
-		if err := x.links(); err != nil {
-			x.hold("The File Bot links need verification.")
+	case "helpers", "resolved", "request_links":
+		if c.Phase == "helpers" {
+			if err := x.links(); err != nil {
+				c.Phase = "request_links"
+				c.Links = nil
+			}
+		}
+		if c.Phase == "request_links" {
+			if !x.report(linkRequest(0, len(c.Receipts))) {
+				return
+			}
+			s.finish(ctx, v, "awaiting", M{"progress": *c})
 			return
 		}
 		c.Index = 0
@@ -186,8 +196,34 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if !x.publish() {
 			return
 		}
+	case "clear_direct":
+		end := min(c.Index+100, len(x.j.Posts))
+		ids := make([]int64, 0, end-c.Index)
+		for _, raw := range x.j.Posts[c.Index:end] {
+			if id := decodePost(raw).ID; id > 0 && id != x.j.Mid {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			r := s.api(ctx, "deleteMessages", M{"chat_id": v.User, "message_ids": ids})
+			if !r.OK && r.Parameters.Wait > 0 {
+				s.yieldTask(ctx, v, c, retryDeadline(r.Parameters.Wait))
+				return
+			}
+			if !r.OK {
+				c.CleanupFailed = true
+			}
+		}
+		c.Index = end
+		if end == len(x.j.Posts) {
+			c.Phase = "report"
+		}
 	case "report":
-		if !x.report(fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)) {
+		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
+		if c.CleanupFailed {
+			report += "\nSome source messages could not be removed."
+		}
+		if !x.report(report) {
 			return
 		}
 		if c.Job+1 == len(q.Jobs) {
@@ -262,7 +298,11 @@ func (x *execution) deliver() bool {
 			}
 		}
 		if q.Kind == "auto" {
-			if q.Config.Format.VideoCover != "" {
+			if src.Document != nil && src.Video == nil {
+				method = "sendDocument"
+				p = M{"chat_id": dest, "document": src.Document.ID}
+			}
+			if method == "sendVideo" && q.Config.Format.VideoCover != "" {
 				p["cover"] = q.Config.Format.VideoCover
 			}
 			n := len(q.Config.Format.Qualities)
@@ -356,11 +396,31 @@ func (x *execution) deliver() bool {
 			markup(p, decodePost(j.LastButtons))
 		}
 	}
+	step := 1
+	if strings.HasPrefix(q.Kind, "copy_") && j.First == 0 && src.Album != "" && len(src.Markup.Rows) == 0 {
+		ids := []int64{src.ID}
+		for _, raw := range j.Posts[c.Index+1:] {
+			item := decodePost(raw)
+			if item.Album != src.Album || len(ids) == 100 {
+				break
+			}
+			if len(item.Markup.Rows) > 0 || item.ID <= ids[len(ids)-1] {
+				ids = nil
+				break
+			}
+			ids = append(ids, item.ID)
+		}
+		if len(ids) > 1 {
+			step = len(ids)
+			method = "copyMessages"
+			p = M{"chat_id": dest, "from_chat_id": j.Chat, "message_ids": ids}
+		}
+	}
 	sent, ok := x.call(method, p)
 	if !ok {
 		return false
 	}
-	c.Sent++
+	c.Sent += step
 	if q.Kind == "auto" && c.Target == 0 {
 		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: fmt.Sprint(p["caption"]), Helper: q.Config.Format.Qualities[c.Index%len(q.Config.Format.Qualities)].Helper})
 	}
@@ -371,7 +431,7 @@ func (x *execution) deliver() bool {
 	c.Target++
 	if c.Target == len(targets) {
 		c.Target = 0
-		c.Index++
+		c.Index += step
 		c.Probe = nil
 		n := len(j.Posts)
 		if q.Kind == "anime" && j.Repeat > 1 {
@@ -379,9 +439,16 @@ func (x *execution) deliver() bool {
 		}
 		if j.First > 0 {
 			n = int(j.Last - j.First + 1)
+			if q.Kind == "auto" {
+				n = len(c.Order)
+			}
 		}
 		if c.Index == n {
 			c.Phase = "report"
+			if strings.HasPrefix(q.Kind, "copy_") && j.First == 0 {
+				c.Index = 0
+				c.Phase = "clear_direct"
+			}
 			if q.Kind == "auto" {
 				c.Phase = "helpers"
 			}

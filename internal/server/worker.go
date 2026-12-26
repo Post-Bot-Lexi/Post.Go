@@ -53,7 +53,7 @@ func (s *Server) api(ctx context.Context, method string, v M) reply {
 func denial(uid int64) M {
 	const msg = "⛔ Aᴄᴄᴇss Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ.\nPʟᴇᴀsᴇ Cᴏɴᴛᴀᴄᴛ Tʜᴇ Dᴇᴠᴇʟᴏᴘᴇʀ.\n~ Lexi"
 	off := len(utf16.Encode([]rune(msg))) - 4
-	return M{"chat_id": uid, "text": msg, "entities": []M{{"type": "bold", "offset": off, "length": 4}, {"type": "text_link", "offset": off, "length": 4, "url": "https://t.me/lexxiowner"}}, "link_preview_options": M{"is_disabled": true}}
+	return M{"chat_id": uid, "text": msg, "entities": []M{{"type": "italic", "offset": 0, "length": off + 4}, {"type": "bold", "offset": off, "length": 4}, {"type": "text_link", "offset": off, "length": 4, "url": "https://t.me/lexxiowner"}}, "link_preview_options": M{"is_disabled": true}}
 }
 func button(text, data string) M { return M{"text": text, "callback_data": data} }
 func panel(uid int64, title, body string, rows ...[]M) M {
@@ -134,6 +134,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if action == "mtproto_settings" || mid > 0 && strings.HasPrefix(action, "mt_") {
 		return s.accountPanel(ctx, v.User, mid, action)
 	}
+	if mid != 0 && strings.HasPrefix(action, "fmt:") {
+		return s.formatPanel(ctx, v.User, mid, action, nil)
+	}
 	if _, ok := pages[action]; ok || mid != 0 && (strings.HasPrefix(action, "cfg:") || strings.HasPrefix(action, "clr:")) {
 		return s.configureFeature(ctx, v.User, mid, action, u.Message)
 	}
@@ -209,7 +212,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
-		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption"), button("ғᴏɴᴛ", "font_menu")})
+		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption"), button("ғᴏɴᴛ", "font_menu")}, []M{button("ꜱᴇᴛᴛɪɴɢꜱ", "settings")})
 	case "post":
 		p = panel(v.User, "Post", "Create a post, browse saved drafts or import a copy of a Python draft.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, []M{button("ɪᴍᴘᴏʀᴛ ᴘʏᴛʜᴏɴ ᴅʀᴀꜰᴛ", "legacy:0")}, []M{button("ꜱᴄʜᴇᴅᴜʟᴇᴅ ᴘᴏꜱᴛꜱ", "scheduled")}, back)
 	case "new", "drafts", "import_draft":
@@ -308,6 +311,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_adminPicker")
 		detailsPicker, _ := p["_details"].(bool)
 		delete(p, "_details")
+		root := ""
+		if s.NativeQueues && s.Owners[v.User] {
+			root, e = s.rootPage(ctx, v.User, u, p)
+			if e != nil {
+				s.finish(ctx, v, "review", M{})
+				return
+			}
+		}
 		actions := panelActions(p, v.Seq)
 		var out reply
 		if flow.Step == "protected" || u.Callback != nil && strings.Contains(u.Callback.Data, ":owner:") {
@@ -343,13 +354,17 @@ func (s *Server) process(ctx context.Context, v Entry) {
 				if u.Message != nil {
 					input = u.Message.ID
 				}
-				if method == "sendRichMessage" {
+				if method == "sendRichMessage" || method == "sendMessage" && u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:") {
 					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"preview": m.ID}}).Decode(&old)
 					if e == nil {
 						s.cleanAuto(ctx, v.User, m.ID, old.Preview)
 					}
 				} else if p["reply_markup"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"mid": m.ID, "actions": actions, "flow": flow}, "$unset": M{"preview": "", "queue": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					fields := M{"mid": m.ID, "actions": actions, "flow": flow}
+					if u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
+						fields["root"] = root
+					}
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "queue": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 					if errors.Is(e, mongo.ErrNoDocuments) {
 						e = nil
 					}
@@ -445,7 +460,7 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 			continue
 		}
 		cancel := s.cancellation(v)
-		prior := M{"bot": s.Bot, "scheduled": M{"$ne": true}, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held"}}}
+		prior := M{"bot": s.Bot, "scheduled": M{"$ne": true}, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held", "awaiting"}}}
 		// Only an explicit cancellation may overtake a confirmed wait or a held review.
 		// Never replay ambiguous entries or race an active send.
 		if cancel {
@@ -472,7 +487,7 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		}
 		if res.ModifiedCount == 1 {
 			if cancel {
-				prior["state"] = "ready"
+				prior["state"] = M{"$in": []string{"ready", "awaiting"}}
 				_, err := s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "done", "cancelled": true, "expires": time.Now().Add(7 * 24 * time.Hour)}, "$unset": M{"raw": "", "progress": "", "videos": ""}})
 				if err != nil {
 					s.finish(ctx, v, "ready", M{"due": time.Now().Add(time.Second)})

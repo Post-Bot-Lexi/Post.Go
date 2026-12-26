@@ -51,6 +51,8 @@ type taskUI struct {
 	Queue        *workQueue
 }
 type deliveryCursor struct {
+	CleanupFailed                            bool
+	Resolved                                 []episodeLink
 	Phase                                    string
 	Job                                      int
 	Pin, PinChat                             int64
@@ -202,9 +204,6 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		cmd = strings.TrimPrefix(m.Text, "/")
 	}
 	newCommand := slices.Contains([]string{"anime", "change", "auto", "edit", "copy_message", "copy_messages"}, cmd)
-	if cmd != "" && !newCommand && cmd != "done" && cmd != "cancel" {
-		return false
-	}
 	ui, err := s.readUI(ctx, uid)
 	finish := func(state string) { s.finish(ctx, v, state, M{}) }
 	if err != nil {
@@ -230,6 +229,13 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	if q != nil && q.Active == v.Seq && q.Step == "running" {
 		s.runQueue(ctx, v, q)
 		return true
+	}
+	if q != nil && q.Step == "running" && m != nil && (q.Kind == "auto" || q.Kind == "anime") {
+		s.repairInput(ctx, v, q, m)
+		return true
+	}
+	if cmd != "" && !newCommand && cmd != "done" && cmd != "cancel" {
+		return false
 	}
 	action, note := "", ""
 	if cb := u.Callback; cb != nil {

@@ -101,6 +101,9 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		}
 		rows = append(rows, row)
 	}
+	if key == "auto_settings" && s.NativeQueues {
+		rows = append(rows, []M{button("ᴛᴇᴍᴘʟᴀᴛᴇꜱ ᴀɴᴅ ᴍᴇᴅɪᴀ", "fmt:home")})
+	}
 	rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
 	return panel(uid, page.Title+" settings", body, rows...), nil
 }
@@ -169,6 +172,13 @@ func (s *Server) saveSetting(ctx context.Context, page, key string, value any) e
 func (s *Server) autoSnapshot(ctx context.Context, d M, c *taskSettings) error {
 	if e := s.autoDefaults(ctx, c); e != nil {
 		return e
+	}
+	for _, field := range formatFields {
+		if raw, ok := d["go_format_"+field.key].(string); ok {
+			if err := json.Unmarshal([]byte(raw), &c.Format); err != nil {
+				return err
+			}
+		}
 	}
 	changes := M{}
 	for _, key := range pages["auto_settings"].Fields {

@@ -101,7 +101,7 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		}
 	}
 	payload := p.keyboard()
-	if page == "details" {
+	if page == "details" || fields[field].Limit == 1 {
 		kb := payload["reply_markup"].(M)
 		kb["keyboard"] = kb["keyboard"].([][]M)[:1]
 	}

@@ -118,6 +118,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
+	if strings.HasPrefix(f.Step, "fmt:input:") && m != nil {
+		return s.formatPanel(ctx, v.User, mid, f.Step, m)
+	}
 	if f.Step == "schedule" && m != nil {
 		return s.scheduleInput(ctx, v, mid, f, m)
 	}

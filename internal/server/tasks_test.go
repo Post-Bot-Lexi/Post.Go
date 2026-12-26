@@ -49,6 +49,12 @@ func newNative(t *testing.T) *nativeTest {
 		h.next++
 		var result any = M{"message_id": h.next}
 		switch method {
+		case "copyMessages":
+			var ids []M
+			for i := range p["message_ids"].([]any) {
+				ids = append(ids, M{"message_id": h.next + int64(i)})
+			}
+			result = ids
 		case "editMessageText":
 			result = M{"message_id": p["message_id"]}
 		case "forwardMessage":
@@ -461,5 +467,128 @@ func TestChangeQualityPositions(t *testing.T) {
 	j.Shift = 0
 	if a, b := j.qualityPosition(3); a != 1 || b != 2 {
 		t.Fatal(a, b)
+	}
+}
+
+func TestRepairPendingAuto(t *testing.T) {
+	for _, mode := range []string{"video", "document", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newNative(t)
+			ctx := t.Context()
+			h.command("/auto")
+			id := h.ui().Mid
+			h.forward(100)
+			h.forward(101)
+			h.dispatch(M{"photo": []M{{"file_id": "poster"}}, "caption": "Example\nSeason: 1\nEpisodes: 1"})
+			h.tap("start")
+			for range 4 {
+				h.advance()
+			}
+			if h.videos != 0 || h.ui().Mid != id || !strings.Contains(fmt.Sprint(h.calls), "Episode 01 1080p") {
+				t.Fatal(h.calls)
+			}
+			if e := h.Init(ctx); e != nil {
+				t.Fatal(e)
+			}
+			h.dispatch(M{"video": M{"file_id": "incorrect"}, "caption": "Episode 01 720p"})
+			if h.videos != 0 || h.ui().Mid != id {
+				t.Fatal(h.calls)
+			}
+			if mode == "cancel" {
+				h.command("/cancel")
+				if e := h.Init(ctx); e != nil {
+					t.Fatal(e)
+				}
+				if n, e := h.inbox().CountDocuments(ctx, M{"state": M{"$in": []string{"ready", "awaiting"}}}); e != nil || n != 0 {
+					t.Fatal(n, e)
+				}
+				return
+			}
+			h.dispatch(M{mode: M{"file_id": "fixed", "mime_type": "video/mp4"}, "caption": "Episode 01 1080p"})
+			h.drain()
+			var files []string
+			reported := false
+			for _, c := range h.calls {
+				if c.Method == "sendVideo" {
+					files = append(files, fmt.Sprint(c.Body["video"]))
+				}
+				if c.Method == "sendDocument" {
+					files = append(files, fmt.Sprint(c.Body["document"]))
+				}
+				if c.Method == "editMessageText" && c.Body["message_id"] == float64(id) && strings.Contains(fmt.Sprint(c.Body["text"]), "Delivery complete") {
+					reported = true
+				}
+			}
+			if fmt.Sprint(files) != "[file100 file101 fixed]" || !reported {
+				t.Fatal(files, reported)
+			}
+		})
+	}
+}
+
+func TestResolveUnconfirmedGeneration(t *testing.T) {
+	h := newNative(t)
+	requests := 0
+	h.collectLinks = func(context.Context, helpers.Config, *deliveryCursor, helpers.Save) error {
+		requests++
+		return fmt.Errorf("lost response")
+	}
+	h.command("/auto")
+	mid := h.ui().Mid
+	h.rangeTask("auto", 100)
+	h.tap("start")
+	for range 30 {
+		if requests > 0 {
+			break
+		}
+		h.advance()
+	}
+	if requests != 1 || h.videos != 3 {
+		t.Fatal(requests, h.videos)
+	}
+	h.command("Episode 01 720p https://t.me/FileBot?start=mid")
+	if e := h.Init(t.Context()); e != nil {
+		t.Fatal(e)
+	}
+	h.command("Episode 01 480p https://t.me/FileBot?start=low\nEpisode 01 1080p https://t.me/FileBot?start=high")
+	h.drain()
+	if h.videos != 3 || requests != 1 {
+		t.Fatal(requests, h.videos)
+	}
+	for _, c := range h.calls {
+		if c.Method == "editMessageText" && c.Body["message_id"] == float64(mid) && strings.Contains(fmt.Sprint(c.Body["text"]), "Delivery complete") {
+			return
+		}
+	}
+	t.Fatal(h.calls)
+}
+
+func TestDirectAlbumCleanup(t *testing.T) {
+	h := newNative(t)
+	h.command("/copy_message")
+	mid := h.ui().Mid
+	h.command("1234567890")
+	h.command("1234567891")
+	h.command("Confirm")
+	for _, id := range []string{"photo1", "photo2"} {
+		h.dispatch(M{"photo": []M{{"file_id": id}}, "media_group_id": "a"})
+	}
+	h.tap("done")
+	h.tap("start")
+	h.drain()
+	sent, removed := 0, 0
+	for _, c := range h.calls {
+		switch c.Method {
+		case "copyMessages":
+			sent++
+		case "deleteMessages":
+			if sent != 2 || len(c.Body["message_ids"].([]any)) != 2 || strings.Contains(fmt.Sprint(c.Body["message_ids"]), fmt.Sprint(mid)) {
+				t.Fatal(c)
+			}
+			removed++
+		}
+	}
+	if sent != 2 || removed != 1 {
+		t.Fatal(h.calls)
 	}
 }

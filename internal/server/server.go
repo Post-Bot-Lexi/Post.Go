@@ -114,6 +114,9 @@ type Server struct {
 }
 type M = bson.M
 type Message struct {
+	Sticker   *fileInfo       `json:"sticker,omitempty"`
+	Voice     *fileInfo       `json:"voice,omitempty"`
+	VideoNote *fileInfo       `json:"video_note,omitempty"`
 	Video     *fileInfo       `json:"video,omitempty"`
 	Audio     *fileInfo       `json:"audio,omitempty"`
 	Animation *fileInfo       `json:"animation,omitempty"`

@@ -1,0 +1,51 @@
+package server
+
+import (
+	"context"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"strings"
+)
+
+// A slash command establishes a fixed root for the life of this panel.
+// No navigation stack is needed. Child pages retain their explicit links.
+func (s *Server) rootPage(ctx context.Context, uid int64, u Update, p M) (string, error) {
+	text, _ := p["text"].(string)
+	heading, body, _ := strings.Cut(text, "\n\n")
+	fresh := u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done"
+	root := ""
+	if fresh {
+		root = heading
+	}
+	kb, _ := p["reply_markup"].(M)
+	rows, _ := kb["inline_keyboard"].([][]M)
+	if len(rows) == 0 {
+		return root, nil
+	}
+	last := rows[len(rows)-1]
+	if len(last) != 1 {
+		return root, nil
+	}
+	a, _ := last[0]["callback_data"].(string)
+	label, _ := last[0]["text"].(string)
+	if !strings.HasPrefix(label, "❮❮") || a != "root" && a != "settings" {
+		return root, nil
+	}
+	if !fresh {
+		var d struct{ Root string }
+		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(uid), options.FindOne().SetProjection(M{"root": 1})).Decode(&d); e != nil {
+			return "", e
+		}
+		root = d.Root
+	}
+	if root != "" && root == heading {
+		rows = rows[:len(rows)-1]
+		kb["inline_keyboard"] = rows
+		if len(rows) == 0 {
+			p["text"] = body
+			if fresh {
+				delete(p, "reply_markup")
+			}
+		}
+	}
+	return root, nil
+}

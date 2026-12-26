@@ -27,19 +27,20 @@ type extraItem struct {
 	Entities   []M
 }
 type episodeFormat struct {
-	SeasonExtras  []extraItem `bson:"season_sticker"`
-	EpisodeExtras []extraItem `bson:"episode_sticker"`
-	Columns       int         `bson:"button_columns"`
-	PosterPhoto   string      `bson:"poster_photo"`
-	VideoCover    string      `bson:"video_cover"`
-	Qualities     []quality
-	Video         *formatTemplate `bson:"video_caption"`
-	Poster        *formatTemplate `bson:"poster_caption"`
-	Heading       *formatTemplate `bson:"season_heading"`
-	Counter       *formatTemplate `bson:"episode_heading"`
-	ShowSeason    *bool           `bson:"season_heading_enabled"`
-	ShowEpisode   *bool           `bson:"episode_heading_enabled"`
-	Above         bool            `bson:"caption_above"`
+	AllowDocuments *bool       `bson:"allow_video_documents"`
+	SeasonExtras   []extraItem `bson:"season_sticker"`
+	EpisodeExtras  []extraItem `bson:"episode_sticker"`
+	Columns        int         `bson:"button_columns"`
+	PosterPhoto    string      `bson:"poster_photo"`
+	VideoCover     string      `bson:"video_cover"`
+	Qualities      []quality
+	Video          *formatTemplate `bson:"video_caption"`
+	Poster         *formatTemplate `bson:"poster_caption"`
+	Heading        *formatTemplate `bson:"season_heading"`
+	Counter        *formatTemplate `bson:"episode_heading"`
+	ShowSeason     *bool           `bson:"season_heading_enabled"`
+	ShowEpisode    *bool           `bson:"episode_heading_enabled"`
+	Above          bool            `bson:"caption_above"`
 }
 
 func (s *Server) autoDefaults(ctx context.Context, c *taskSettings) error {
