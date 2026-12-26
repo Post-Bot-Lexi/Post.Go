@@ -188,6 +188,25 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
+	// Store only the supported command and routing fields. Never retain
+	// arbitrary message bodies, caption text or forwarded credentials.
+	if u.Message != nil {
+		fields := strings.Fields(u.Message.Text)
+		u.Message.Text = ""
+		if len(fields) > 0 {
+			switch fields[0] {
+			case "/post", "/start", "/details":
+				u.Message.Text = fields[0]
+			}
+		}
+	} else {
+		u.Callback.Message.Text = ""
+	}
+	b, e = json.Marshal(u)
+	if e != nil {
+		w.WriteHeader(400)
+		return
+	}
 	v := Entry{fmt.Sprintf("%d:%d", s.Bot, *u.ID), s.Bot, uid, *u.ID, b, "ready", time.Unix(0, 0)}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()

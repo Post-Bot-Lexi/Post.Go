@@ -70,13 +70,16 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if mid <= 0 || cb.Message.From.ID != s.Bot {
 			return "", nil, nil
 		}
-		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User), "mid": mid}).Err(); e != nil {
+		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User), "mid": mid, "actions": cb.Data}).Err(); e != nil {
 			if errors.Is(e, mongo.ErrNoDocuments) {
 				return "", nil, nil
 			}
 			return "", nil, e
 		}
-		action = cb.Data
+		_, action, _ = strings.Cut(cb.Data, ":")
+		if pid, ok := strings.CutPrefix(action, "preview:"); ok {
+			return s.richPreview(ctx, v.User, pid)
+		}
 	} else if u.Message != nil {
 		fields := strings.Fields(u.Message.Text)
 		if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
@@ -115,7 +118,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			pid = d.ID
 		}
 		link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(pid)
-		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", "post")})
 	case "details":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": fmt.Sprintf("<i>Your Telegram ID is</i> <code>%d</code>", v.User)}
 	default:
@@ -141,13 +144,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	if e != nil {
 		state = "review"
 	} else if method != "" {
+		actions := panelActions(p, v.Seq)
 		out := s.api(ctx, method, p)
 		var m Message
 		switch {
 		case out.OK && json.Unmarshal(out.Result, &m) == nil && m.ID > 0:
 			set["mid"] = m.ID
 			if p["reply_markup"] != nil {
-				_, e = s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}, M{"$set": M{"mid": m.ID}}, options.UpdateOne().SetUpsert(true))
+				_, e = s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}, M{"$set": M{"mid": m.ID, "actions": actions}}, options.UpdateOne().SetUpsert(true))
 				if e != nil {
 					state = "review"
 				}

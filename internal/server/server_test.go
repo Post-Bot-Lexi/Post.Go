@@ -165,3 +165,10 @@ func TestMongo(t *testing.T) {
 		t.Fatal("BSON")
 	}
 }
+func TestPanelActions(t *testing.T) {
+	p := panel(7, "Post", "Open a draft to edit the title, media and buttons in the Virtual Editor.", []M{button("❮❮ ʙᴀᴄᴋ", "root")})
+	a := panelActions(p, 234)
+	if len(a) != 1 || a[0] != "234:root" {
+		t.Fatal(a)
+	}
+}
