@@ -268,9 +268,11 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				fields[0], _, _ = strings.Cut(strings.ToLower(fields[0]), "@")
 			}
 			switch fields[0] {
-			case "/anime", "/edit", "/auto_settings", "/change", "/copy_messages", "/copy_message", "/caption", "/font_changer", "/allpromo":
+			case "/fake_buttons_settings":
+				u.Message.Text = "/fake_settings"
+			case "/anime", "/edit", "/change", "/copy_messages", "/copy_message", "/caption", "/font_changer", "/allpromo":
 				u.Message.Text = "/unavailable"
-			case "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
+			case "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
 				if s.Owners[uid] && !strings.HasPrefix(fields[0], "/") {

@@ -115,6 +115,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
+	if strings.HasPrefix(f.Step, "input:") {
+		return s.configureFeature(ctx, v.User, mid, f.Step, m)
+	}
 	if strings.HasPrefix(f.Step, "batch_") {
 		return s.batch(ctx, v, m, action, mid, f)
 	}

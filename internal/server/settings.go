@@ -72,13 +72,15 @@ func (s *Server) changeDefaults(ctx context.Context, ids []int64) error {
 	return e
 }
 func (s *Server) pickerKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
-func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool) error {
+func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page, field string) error {
 	p, e := newPicker(uid)
 	if e != nil {
 		return e
 	}
 	p.Panel = mid
 	p.Ongoing = ong
+	p.Page = page
+	p.Field = field
 	if ong {
 		c, e := s.ongLoad(ctx)
 		if e != nil {
@@ -132,6 +134,13 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		title, parent = "Ongoing destinations", "ong_targets"
 		notice = "Choose up to ten channels or groups, then confirm your destinations."
 	}
+	if p.Field != "" {
+		spec := fields[p.Field]
+		limit = spec.Limit
+		title = pages[p.Page].Title + " settings"
+		parent = p.Page
+		notice = spec.Prompt
+	}
 	if !confirm {
 		var ref any
 		var req int64
@@ -156,6 +165,24 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		}
 	}
 	if len(p.Selected) == limit || confirm && len(p.Selected) > 0 {
+		if p.Field != "" && limit > 0 {
+			var value any = p.Selected
+			if limit == 1 {
+				value = p.Selected[0]
+			}
+			if e = s.installationSet(ctx, p.Field, value); e != nil {
+				return "", nil, true, e
+			}
+			if e = closePicker(); e != nil {
+				return "", nil, true, e
+			}
+			response, e := s.configPanel(ctx, uid, p.Page, "✨ Destinations saved.\n")
+			if e != nil {
+				return "", nil, true, e
+			}
+			response["message_id"] = p.Panel
+			return "editMessageText", response, true, nil
+		}
 		if p.Ongoing {
 			c, e := s.ongLoad(ctx)
 			if e != nil {

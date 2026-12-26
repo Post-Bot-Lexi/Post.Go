@@ -92,6 +92,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
 		return method, p, e
 	}
+	if _, ok := pages[action]; ok || mid != 0 && (strings.HasPrefix(action, "cfg:") || strings.HasPrefix(action, "clr:")) {
+		return s.configureFeature(ctx, v.User, mid, action, u.Message)
+	}
 	if action == "replace_media" || action == "fake_buttons" || action == "fake_settings" || mid != 0 && (action == "fake_layout" || action == "fake_clear") {
 		return s.batch(ctx, v, u.Message, action, mid, conversation{})
 	}
@@ -104,7 +107,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "unavailable":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
-		p = panel(v.User, "Settings", "Select a feature to manage its destinations and publishing preferences.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, []M{button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_settings")}, back)
+		p = panel(v.User, "Settings", "Select a feature to manage its destinations and publishing preferences.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, []M{button("ᴀᴜᴛᴏ", "auto_settings"), button("ᴀɴɪᴍᴇ", "anime_settings")}, []M{button("ᴄʜᴀɴɢᴇ", "change_settings"), button("ᴄᴀᴘᴛɪᴏɴ", "caption_settings")}, []M{button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_settings"), button("ғɪʟᴇ ʙᴏᴛs", "file_bots_settings")}, back)
 	case "post_settings", "remove_targets":
 		if action == "remove_targets" && mid > 0 {
 			if e := s.changeDefaults(ctx, []int64{}); e != nil {
@@ -237,7 +240,12 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					}
 				}
 				if e == nil && u.Callback != nil && (strings.HasSuffix(u.Callback.Data, ":pick") || strings.HasSuffix(u.Callback.Data, ":ong_pick")) {
-					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"))
+					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"), "", "")
+				} else if e == nil && u.Callback != nil {
+					parts := strings.Split(u.Callback.Data, ":")
+					if len(parts) == 4 && parts[1] == "cfg" && fields[parts[3]].Limit > 0 {
+						e = s.openPicker(ctx, v.User, m.ID, false, parts[2], parts[3])
+					}
 				}
 				if e != nil {
 					state = "review"

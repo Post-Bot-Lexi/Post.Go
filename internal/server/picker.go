@@ -41,6 +41,7 @@ func reference(raw string) any {
 }
 
 type Picker struct {
+	Page, Field                   string
 	Ongoing                       bool
 	Panel                         int64
 	User, Channel, Group, Opening int64
@@ -78,6 +79,9 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 		return invalid
 	}
 	if n, ok := ref.(int64); ok && n != chat.ID {
+		return invalid
+	}
+	if p.Field == "links_chat" && chat.Type != "channel" {
 		return invalid
 	}
 	if requestID != 0 && (requestID == p.Channel) != (chat.Type == "channel") {
