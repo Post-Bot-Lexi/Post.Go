@@ -97,6 +97,16 @@ type Server struct {
 }
 type M = bson.M
 type Message struct {
+	Video     *fileInfo       `json:"video,omitempty"`
+	Audio     *fileInfo       `json:"audio,omitempty"`
+	Animation *fileInfo       `json:"animation,omitempty"`
+	Album     string          `json:"media_group_id,omitempty"`
+	Rich      json.RawMessage `json:"rich_message,omitempty"`
+	Live      *struct {
+		ID    string     `json:"file_id"`
+		Photo []fileInfo `json:"photo"`
+	} `json:"live_photo,omitempty"`
+
 	TextEntities json.RawMessage `json:"entities,omitempty"`
 	Markup       struct {
 		Rows [][]M `json:"inline_keyboard"`
@@ -239,9 +249,8 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			u.Message.Forward = nil
-			u.Message.Text = ""
 		}
-		if !s.Owners[uid] || len(u.Message.Photo) == 0 && u.Message.Document == nil {
+		if !s.Owners[uid] {
 			u.Message.Caption = ""
 			u.Message.Entities = nil
 		}
@@ -252,14 +261,16 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		}
 		fields := strings.Fields(u.Message.Text)
 		u.Message.Text = ""
-		if len(fields) > 0 {
+		if u.Message.OriginID < 0 && s.Owners[uid] {
+			u.Message.Text = rawText
+		} else if len(fields) > 0 {
 			if strings.HasPrefix(fields[0], "/") {
 				fields[0], _, _ = strings.Cut(strings.ToLower(fields[0]), "@")
 			}
 			switch fields[0] {
-			case "/anime", "/edit", "/auto_settings", "/change", "/copy_messages", "/copy_message", "/caption", "/replace_media", "/fake_buttons", "/font_changer", "/allpromo":
+			case "/anime", "/edit", "/auto_settings", "/change", "/copy_messages", "/copy_message", "/caption", "/font_changer", "/allpromo":
 				u.Message.Text = "/unavailable"
-			case "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
+			case "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
 				if s.Owners[uid] && !strings.HasPrefix(fields[0], "/") {

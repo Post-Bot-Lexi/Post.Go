@@ -180,6 +180,9 @@ func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string
 		return pass()
 	} else {
 		action = m.Text
+		if m.OriginID < 0 {
+			action = ""
+		}
 		if strings.HasPrefix(action, "/") && action != "/auto" && action != "/cancel" {
 			return pass()
 		}
@@ -392,7 +395,7 @@ type activeRun struct{ cancel context.CancelFunc }
 
 func switchesFeature(text string) bool {
 	switch text {
-	case "/ongoing", "/ong_settings", "/post", "/start", "/settings", "/post_settings", "/details":
+	case "/fake_buttons", "/fake_settings", "/replace_media", "/ongoing", "/ong_settings", "/post", "/start", "/settings", "/post_settings", "/details":
 		return true
 	}
 	return false

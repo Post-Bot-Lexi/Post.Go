@@ -1,0 +1,278 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"maps"
+	"strings"
+	"unicode/utf8"
+)
+
+type editBatch struct {
+	Kind  string
+	Media M
+	Rows  [][]M
+	Posts []M
+}
+
+func keyboard(rows [][]M) ([][]M, error) {
+	invalid := errors.New("Send 1–100 URL or copy buttons, with up to eight buttons per row.")
+	if len(rows) == 0 {
+		return nil, invalid
+	}
+	total := 0
+	clean := [][]M{}
+	for _, row := range rows {
+		total += len(row)
+		if total > 100 || len(row) == 0 || len(row) > 8 {
+			return nil, invalid
+		}
+		group := []M{}
+		for _, b := range row {
+			text, _ := b["text"].(string)
+			link, _ := b["url"].(string)
+			raw, _ := json.Marshal(b["copy_text"])
+			var cp struct{ Text string }
+			json.Unmarshal(raw, &cp)
+			if strings.TrimSpace(text) == "" || (link == "") == (cp.Text == "") {
+				return nil, invalid
+			}
+			item := M{"text": text}
+			if link != "" {
+				item["url"] = link
+			} else {
+				item["copy_text"] = M{"text": cp.Text}
+			}
+			for _, key := range []string{"style", "icon_custom_emoji_id"} {
+				if v, ok := b[key].(string); ok && v != "" {
+					item[key] = v
+				}
+			}
+			group = append(group, item)
+		}
+		clean = append(clean, group)
+	}
+	return clean, nil
+}
+func (s *Server) installationSet(ctx context.Context, k string, value any) error {
+	current, e := s.installation(ctx)
+	if e != nil {
+		return e
+	}
+	delete(current, "_id")
+	delete(current, k)
+	update := M{"$set": M{k: value}}
+	if len(current) > 0 {
+		update["$setOnInsert"] = current
+	}
+	_, e = s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, update, options.UpdateOne().SetUpsert(true))
+	return e
+}
+func replacement(m *Message) M {
+	if l := m.Live; l != nil {
+		photos := l.Photo
+		if len(photos) == 0 {
+			photos = m.Photo
+		}
+		if l.ID != "" && len(photos) > 0 {
+			return M{"type": "live_photo", "media": l.ID, "photo": photos[len(photos)-1].ID}
+		}
+		return nil
+	}
+	if len(m.Photo) > 0 {
+		return M{"type": "photo", "media": m.Photo[len(m.Photo)-1].ID}
+	}
+	for _, v := range []struct {
+		k string
+		f *fileInfo
+	}{{"video", m.Video}, {"animation", m.Animation}, {"audio", m.Audio}} {
+		if v.f != nil && v.f.ID != "" {
+			return M{"type": v.k, "media": v.f.ID}
+		}
+	}
+	if m.Document != nil && m.Document.ID != "" {
+		return M{"type": "document", "media": m.Document.ID}
+	}
+	return nil
+}
+func visual(k any) bool { return k == "photo" || k == "video" || k == "live_photo" }
+func (b *editBatch) add(m *Message) error {
+	if m.OriginID >= 0 || m.OriginMessage <= 0 {
+		return errors.New("Forward the original channel post with the channel name visible.")
+	}
+	for _, p := range b.Posts {
+		if p["chat_id"] == m.OriginID && p["message_id"] == m.OriginMessage {
+			return errors.New("That post is already selected. Forward another post or confirm the batch.")
+		}
+	}
+	p := M{"chat_id": m.OriginID, "message_id": m.OriginMessage}
+	if b.Kind == "fake_buttons" {
+		p["reply_markup"] = M{"inline_keyboard": b.Rows}
+	} else {
+		media := maps.Clone(b.Media)
+		old := replacement(m)
+		if len(m.Rich) > 0 || old == nil && m.Text == "" {
+			return errors.New("Choose a compatible post that can be edited without losing its content.")
+		}
+		k := media["type"]
+		if m.Album != "" && !(visual(old["type"]) && visual(k) || (k == "audio" || k == "document") && k == old["type"]) {
+			return errors.New("Choose a replacement compatible with the original album.")
+		}
+		if k == "photo" {
+			if m.Video != nil && m.Video.ID != "" {
+				media["type"] = "video"
+				media["cover"] = media["media"]
+				media["media"] = m.Video.ID
+			} else if m.Live != nil || len(m.Photo) == 0 && m.Text == "" {
+				return errors.New("Forward a photo, video or text post for this image replacement.")
+			}
+		}
+		text, raw := m.Caption, m.Entities
+		if m.Text != "" {
+			text, raw = m.Text, m.TextEntities
+		}
+		if utf8.RuneCountInString(text) > 1024 {
+			return errors.New("The original text exceeds the caption limit of 1024 characters.")
+		}
+		media["caption"] = text
+		if len(raw) > 0 {
+			var ent []M
+			if json.Unmarshal(raw, &ent) != nil {
+				return errors.New("Could not preserve the original formatting. Forward the post again.")
+			}
+			if len(ent) > 0 {
+				media["caption_entities"] = ent
+			}
+		}
+		if visual(k) || k == "animation" {
+			if m.Above {
+				media["show_caption_above_media"] = true
+			}
+			if m.Spoiler {
+				media["has_spoiler"] = true
+			}
+		}
+		p["media"] = media
+		if len(m.Markup.Rows) > 0 {
+			p["reply_markup"] = M{"inline_keyboard": m.Markup.Rows}
+		}
+	}
+	b.Posts = append(b.Posts, p)
+	return nil
+}
+func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, mid int64, f conversation) (string, M, error) {
+	uid := v.User
+	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
+	show := func(title, text string, rows ...[]M) (string, M, error) {
+		p := panel(uid, title, text, rows...)
+		p["_flow"] = f
+		if mid != 0 {
+			p["message_id"] = mid
+			return "editMessageText", p, nil
+		}
+		return "sendMessage", p, nil
+	}
+	settings := func(note string) (string, M, error) {
+		f = conversation{}
+		return show("Fake buttons", note+"Save a button layout to apply to original channel posts.", []M{button("✚ ʟᴀʏᴏᴜᴛ", "fake_layout"), button("ʀᴇᴍᴏᴠᴇ", "fake_clear")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+	}
+	layout := func(note string) (string, M, error) {
+		f = conversation{Step: "batch_layout"}
+		return show("Button layout", note+"Send one message with the inline URL or copy buttons you want to reuse.", []M{button("❮❮ ʙᴀᴄᴋ", "fake_settings")})
+	}
+	switch action {
+	case "fake_settings":
+		return settings("")
+	case "fake_layout":
+		return layout("")
+	case "fake_clear":
+		if e := s.installationSet(ctx, "fake_rows", [][]M{}); e != nil {
+			return "", nil, e
+		}
+		return settings("✨ Layout removed.\n")
+	case "fake_buttons":
+		c, e := s.installation(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		raw, _ := json.Marshal(c["fake_rows"])
+		var rows [][]M
+		json.Unmarshal(raw, &rows)
+		clean, e := keyboard(rows)
+		if e != nil {
+			return settings("")
+		}
+		f = conversation{Step: "batch_collect", Batch: editBatch{Kind: action, Rows: clean}}
+		return show("Fake buttons", "Forward the channel posts where you want to replace the buttons.", back)
+	case "replace_media":
+		f = conversation{Step: "batch_media", Batch: editBatch{Kind: action}}
+		return show("Replace media", "Send replacement media. A photo replaces photos and changes only the cover of videos.", back)
+	}
+	b := &f.Batch
+	if action == "batch_apply" && f.Step == "batch_collect" && len(b.Posts) > 0 {
+		method := "editMessageMedia"
+		if b.Kind == "fake_buttons" {
+			method = "editMessageReplyMarkup"
+		}
+		var cursor struct{ Edited int }
+		if e := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&cursor); e != nil {
+			return "", nil, e
+		}
+		for i := cursor.Edited; i < len(b.Posts); i++ {
+			post := b.Posts[i]
+			out := s.api(ctx, method, post)
+			if !out.OK && out.Parameters.Wait > 0 {
+				return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
+			}
+			if !out.OK && !strings.Contains(strings.ToLower(out.Description), "message is not modified") {
+				b.Posts = b.Posts[i:]
+				return show("Check edit", fmt.Sprintf("Check post %v in %v. Verify the edit and permissions before retrying.", post["message_id"], post["chat_id"]), []M{button("ʀᴇᴛʀʏ", "batch_apply")}, back)
+			}
+			res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$set": M{"edited": i + 1}})
+			if e != nil {
+				return "", nil, e
+			}
+			if res.MatchedCount != 1 {
+				return "", nil, errors.New("lost edit claim")
+			}
+		}
+		count := len(b.Posts)
+		f = conversation{}
+		return show("Edits complete", fmt.Sprintf("✨ Updated %d selected channel posts. The batch is complete.", count), back)
+	}
+	if m == nil {
+		return "", nil, nil
+	}
+	switch f.Step {
+	case "batch_layout":
+		clean, e := keyboard(m.Markup.Rows)
+		if e != nil {
+			return layout(e.Error() + "\n")
+		}
+		if e = s.installationSet(ctx, "fake_rows", clean); e != nil {
+			return "", nil, e
+		}
+		return settings("✨ Button layout saved.\n")
+	case "batch_media":
+		b.Media = replacement(m)
+		if b.Media == nil {
+			return show("Replace media", "Send a photo, video, live photo, animation, audio file or document.", back)
+		}
+		f.Step = "batch_collect"
+		return show("Replace media", "Forward one or more original channel posts to edit, then confirm.", back)
+	case "batch_collect":
+		note := ""
+		if e := b.add(m); e != nil {
+			note = e.Error() + "\n"
+		}
+		rows := [][]M{back}
+		if len(b.Posts) > 0 {
+			rows = [][]M{{button("ᴄᴏɴғɪʀᴍ", "batch_apply")}, back}
+		}
+		return show(strings.ReplaceAll(b.Kind, "_", " "), note+fmt.Sprintf("Selected posts · %d\nForward another channel post or confirm the selected edits.", len(b.Posts)), rows...)
+	}
+	return "", nil, nil
+}

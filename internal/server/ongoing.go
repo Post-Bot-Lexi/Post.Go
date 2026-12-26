@@ -27,6 +27,7 @@ type ongConfig struct {
 	Template     ongoing.Template
 }
 type conversation struct {
+	Batch    editBatch
 	Step     string
 	Source   int64
 	Link     string
@@ -103,7 +104,7 @@ func ongFormatPanel(uid int64, notice string) M {
 func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string, mid int64) (string, M, error) {
 	uid := v.User
 	var state uiState
-	if action == "" || action == "ong_retry" || action == "ong_posted" {
+	if action == "batch_apply" || action == "" || action == "ong_retry" || action == "ong_posted" {
 		e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.pickerKey(uid)).Decode(&state)
 		if errors.Is(e, mongo.ErrNoDocuments) || e == nil && state.Flow.Step == "" {
 			return "", nil, nil
@@ -114,6 +115,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
+	if strings.HasPrefix(f.Step, "batch_") {
+		return s.batch(ctx, v, m, action, mid, f)
+	}
 	show := func(p M, flow conversation) (string, M, error) {
 		p["_flow"] = flow
 		if mid > 0 {

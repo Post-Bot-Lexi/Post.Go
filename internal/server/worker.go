@@ -85,14 +85,17 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 	} else if u.Message != nil {
 		fields := strings.Fields(u.Message.Text)
-		if len(fields) > 0 && strings.HasPrefix(fields[0], "/") {
+		if u.Message.OriginID == 0 && len(fields) > 0 && strings.HasPrefix(fields[0], "/") {
 			action = strings.TrimPrefix(fields[0], "/")
 		}
 	}
 	if method, p, handled, e := s.routePicker(ctx, v.User, u.Message, action); handled || e != nil {
 		return method, p, e
 	}
-	if action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
+	if action == "replace_media" || action == "fake_buttons" || action == "fake_settings" || mid != 0 && (action == "fake_layout" || action == "fake_clear") {
+		return s.batch(ctx, v, u.Message, action, mid, conversation{})
+	}
+	if action == "batch_apply" && mid > 0 || action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
 		return s.ongoing(ctx, v, u.Message, action, mid)
 	}
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
@@ -101,7 +104,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "unavailable":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
-		p = panel(v.User, "Settings", "Select a feature to manage its destinations and publishing preferences.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, back)
+		p = panel(v.User, "Settings", "Select a feature to manage its destinations and publishing preferences.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, []M{button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_settings")}, back)
 	case "post_settings", "remove_targets":
 		if action == "remove_targets" && mid > 0 {
 			if e := s.changeDefaults(ctx, []int64{}); e != nil {
@@ -125,7 +128,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
-		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")})
+		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")})
 	case "post":
 		p = panel(v.User, "Post", "Create a new draft or open your latest draft to review its content.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, back)
 	case "new", "drafts":
@@ -201,7 +204,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		switch {
 		case out.OK && json.Unmarshal(out.Result, &m) == nil && m.ID > 0:
 			set["mid"] = m.ID
-			if u.Message != nil && s.Owners[v.User] && switchesFeature(u.Message.Text) {
+			if u.Message != nil && u.Message.OriginID == 0 && s.Owners[v.User] && switchesFeature(u.Message.Text) {
 				if err := s.leaveAuto(ctx, v.User, m.ID); err != nil {
 					state = "review"
 				}
@@ -277,7 +280,7 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 			return Entry{}, d, nil
 		}
 		var u Update
-		cancel := json.Unmarshal(v.Raw, &u) == nil && s.Owners[v.User] && u.Message != nil && u.Message.Text == "/cancel"
+		cancel := json.Unmarshal(v.Raw, &u) == nil && s.Owners[v.User] && u.Message != nil && u.Message.OriginID == 0 && u.Message.Text == "/cancel"
 		prior := M{"bot": s.Bot, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held"}}}
 		// Only an explicit cancellation may overtake a confirmed wait or a held review.
 		// Never replay ambiguous entries or race an active send.
