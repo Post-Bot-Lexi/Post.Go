@@ -1,6 +1,6 @@
 # Reproduction and measurements
 
-Run `sh scripts/measure.sh ../baseline` from the Go checkout with a disposable copy of the pinned Python reference. The Python harness selects parser definitions from the AST and blocks socket activity. The timing samples predate PR 43, which did not change the parsers. Run serially on Linux amd64 with one Go scheduler thread. The shared host reported nine CPUs and 9.7 GiB RAM. No dedicated quota or Render measurement was available.
+Run `sh Tests/measure.sh ../baseline` from the Go checkout with a disposable copy of the pinned Python reference. The Python harness selects parser definitions from the AST and blocks socket activity. The timing samples predate PR 43, which did not change the parsers. Run serially on Linux amd64 with one Go scheduler thread. The shared host reported nine CPUs and 9.7 GiB RAM. No dedicated quota or Render measurement was available.
 
 [Python raw](python.txt) has run number, wall nanoseconds, CPU nanoseconds, maximum RSS in KiB. [Go raw](go.txt) includes wall nanoseconds and drain durations. Run zero warms each parser. Both hashes match for 792 styled captions. Five subsequent wall-time medians were 35.102 ms on Python 3.12.16 and 10.415 ms on Go 1.27.5, a 70.3% reduction for this fixture. Python production targets 3.15.3. Scheduling noise, interpreter differences and the narrow fixture preclude production conclusions.
 
