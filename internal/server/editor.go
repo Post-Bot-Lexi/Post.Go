@@ -147,14 +147,15 @@ type Draft struct {
 		Mode           string            `bson:"buttons_mode"`
 		Align          string            `bson:"buttons_align"`
 		Width          string            `bson:"buttons_width"`
-		ButtonPosition string            `bson:"buttons_position"`
+		ButtonPosition any               `bson:"buttons_position"`
 		Body           string            `bson:"rich_title_content"`
 		Heading        string            `bson:"rich_title_title_html"`
 		RTL            bool              `bson:"rich_is_rtl"`
 		Media          []Media           `bson:"rich_media"`
 		Embed          string            `bson:"embed_url"`
+		Size           string            `bson:"embed_size"`
 		Style          string            `bson:"embed_style"`
-		Position       string            `bson:"embed_position"`
+		Position       any               `bson:"embed_position"`
 	}
 }
 

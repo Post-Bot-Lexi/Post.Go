@@ -1,0 +1,378 @@
+package server
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNativeDraftResetAndBoot(t *testing.T) {
+	h := newNative(t)
+	h.command("/auto")
+	h.rangeTask("auto", 100)
+	first := h.ui().Mid
+	h.tap("add")
+	h.forward(200)
+	h.forward(202)
+	old := h.ui().Mid
+	h.command("/auto")
+	ui := h.ui()
+	q := ui.Queue
+	if q.Step != "first" || len(q.Jobs) != 2 || q.Jobs[0].Mid != first || q.Jobs[1].First != 0 || ui.Mid == old || h.calls[0].Method != "sendMessage" || !strings.Contains(fmt.Sprint(h.calls[0]), "STEP 1/3") {
+		t.Fatal(q, h.calls)
+	}
+	if !strings.Contains(fmt.Sprint(h.calls[1:]), fmt.Sprint(old)) || strings.Contains(fmt.Sprint(h.calls[1:]), fmt.Sprint(first)) {
+		t.Fatal(h.calls)
+	}
+	h.forward(200)
+	h.calls = nil
+	h.recoverNative(t.Context(), 7)
+	if len(h.calls) != 0 {
+		t.Fatal("same boot", h.calls)
+	}
+	h.Boot = "next"
+	h.recoverNative(t.Context(), 7)
+	if len(h.calls) != 1 || h.ui().Queue.Step != "resume" || h.calls[0].Method != "editMessageText" {
+		t.Fatal(h.calls)
+	}
+	h.tap("resume")
+	if h.ui().Queue.Step != "last" || h.ui().Queue.Jobs[1].First != 200 {
+		t.Fatal(h.ui())
+	}
+	h.Boot = "third"
+	h.recoverNative(t.Context(), 7)
+	h.tap("discard")
+	if h.ui().Queue != nil || h.recoverNative(t.Context(), 7) {
+		t.Fatal("discarded queue returned")
+	}
+}
+func TestNativeRejectedReset(t *testing.T) {
+	h := newNative(t)
+	h.command("/auto")
+	h.forward(100)
+	old := h.ui()
+	h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			t.Fatal("premature cleanup", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"ok":false,"description":"rejected"}`))}, nil
+	})
+	h.seq++
+	raw := fmt.Sprintf(`{"update_id":%d,"message":{"message_id":51,"text":"/auto","from":{"id":7},"chat":{"id":7,"type":"private"}}}`, h.seq)
+	if post(h.Server, "/webhook", raw, "test").Code != 200 {
+		t.Fatal("accept")
+	}
+	h.advance()
+	if h.ui().Mid != old.Mid || h.ui().Queue.Revision != old.Queue.Revision {
+		t.Fatal("lost state")
+	}
+}
+func TestNativeHomeLaunch(t *testing.T) {
+	for _, k := range []string{"auto", "change", "anime", "copy_messages", "edit"} {
+		t.Run(k, func(t *testing.T) {
+			h := newNative(t)
+			h.command("/start")
+			mid := h.ui().Mid
+			h.harness.tap("launch:" + k)
+			if h.ui().Mid != mid || h.ui().Queue.Kind != k {
+				t.Fatal(h.calls)
+			}
+			h.tap("home")
+			if h.ui().Mid != mid || h.ui().Queue != nil || !strings.Contains(fmt.Sprint(h.calls), "POST BUILDER") {
+				t.Fatal(h.calls)
+			}
+		})
+	}
+}
+func TestNativeCopyChoices(t *testing.T) {
+	for _, choice := range []string{"same", "other"} {
+		h := newNative(t)
+		h.command("/copy_messages")
+		h.command("1234567890")
+		h.command("Confirm")
+		h.rangeTask("copy_messages", 100)
+		h.tap(choice)
+		q := h.ui().Queue
+		if (choice == "other") != (q.Setup.Opening > 0) || len(q.Jobs[0].Final) != 1 || (choice == "same") != (len(q.Jobs[1].Final) == 1) {
+			t.Fatal(q)
+		}
+	}
+}
+func TestNativeCoverOnly(t *testing.T) {
+	h := newNative(t)
+	h.command("/edit")
+	h.dispatch(M{"forward_origin": M{"type": "channel", "chat": M{"id": -100555}, "message_id": 100}, "video": M{"file_id": "file100"}})
+	if !strings.Contains(fmt.Sprint(h.calls), "video_cover") {
+		t.Fatal(h.calls)
+	}
+	h.tap("video_cover")
+	h.dispatch(M{"photo": []M{{"file_id": "cover-id"}}})
+	h.tap("start")
+	h.drain()
+	for _, call := range h.calls {
+		if call.Method == "editMessageMedia" {
+			media := call.Body["media"].(map[string]any)
+			if media["media"] != "file100" || media["cover"] != "cover-id" || media["caption"] != "Episode 01 480p" || !strings.Contains(fmt.Sprint(call.Body), "Original Label") {
+				t.Fatal(call)
+			}
+			return
+		}
+	}
+	t.Fatal("missing edit")
+}
+func TestNativeMappedPin(t *testing.T) {
+	h := newNative(t)
+	h.command("/auto")
+	h.rangeTask("auto", 100)
+	h.tap("start")
+	h.drain()
+	pins := 0
+	for i, c := range h.calls {
+		if c.Method == "pinChatMessage" {
+			pins++
+			if i == 0 || c.Body["chat_id"] != float64(-100111) || h.calls[i-1].Method != "sendPhoto" || !strings.Contains(fmt.Sprint(h.calls[i-1].Body["reply_markup"]), "FileBot?start=") {
+				t.Fatal(c)
+			}
+		}
+	}
+	if pins != 1 {
+		t.Fatal(pins)
+	}
+}
+
+func TestNativePostLayout(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	mid := h.ui().Mid
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	tap := func(a string) {
+		t.Helper()
+		h.harness.tap("lay:" + a + ":" + id)
+		if h.ui().Mid != mid {
+			t.Fatal("panel changed")
+		}
+	}
+	h.harness.tap("capture:" + id)
+	h.command("Original text")
+	h.harness.tap("draft:" + id)
+	tap("main")
+	tap("add")
+	h.command("Watch HD - example.org")
+	if !strings.Contains(fmt.Sprint(h.calls), "Watch HD") || h.ui().Preview == 0 {
+		t.Fatal(h.calls)
+	}
+	preview := h.ui().Preview
+	tap("mode")
+	if !strings.Contains(fmt.Sprint(h.calls), "tg-button") || h.ui().Preview == preview {
+		t.Fatal(h.calls)
+	}
+	tap("rich")
+	tap("width")
+	tap("move")
+	tap("main")
+	tap("url")
+	h.command("https://example.org/image.jpg")
+	tap("place")
+	tap("link")
+	_, p, e := h.richPreview(t.Context(), 7, id)
+	if e != nil || !strings.Contains(fmt.Sprint(p), "Open media") || !strings.Contains(fmt.Sprint(p), "Watch HD") {
+		t.Fatal(p, e)
+	}
+	tap("remove")
+	tap("mode")
+	if !strings.Contains(fmt.Sprint(h.calls), "Watch HD") || strings.Contains(fmt.Sprint(h.calls), "tg-button") {
+		t.Fatal(h.calls)
+	}
+}
+
+func TestNativeBuilderActions(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	mid := h.ui().Mid
+	tap := func(op string) {
+		t.Helper()
+		h.harness.tap("postop:" + op + ":" + id)
+		if mid != h.ui().Mid {
+			t.Fatal(h.calls)
+		}
+	}
+	tap("name")
+	h.command("New draft")
+	tap("title")
+	h.dispatch(M{"text": "Hello", "entities": []M{{"type": "bold", "offset": 0, "length": 5}}})
+	tap("media")
+	tap("normal")
+	h.dispatch(M{"video": M{"file_id": "original"}})
+	tap("cover")
+	h.dispatch(M{"photo": []M{{"file_id": "thumbnail"}}})
+	tap("templates")
+	tap("save")
+	tid := fmt.Sprintf("t%d", h.seq)
+	h.harness.tap("draft:" + id)
+	tap("title")
+	h.command("New title")
+	tap("templates")
+	h.harness.tap("apply:" + tid)
+	method, p, e := h.richPreview(t.Context(), 7, id)
+	if e != nil || method != "sendVideo" || p["caption"] != "Hello" || p["cover"] != "thumbnail" || p["caption_entities"] == nil {
+		t.Fatal(method, p, e)
+	}
+	tap("copy")
+	clone := fmt.Sprintf("go_12_%d", h.seq)
+	h.harness.tap("postop:delete:" + clone)
+	h.harness.tap("postop:confirm:" + clone)
+	col := h.DB.Collection("drafts")
+	if col.FindOne(t.Context(), h.scope(7, clone)).Err() == nil || col.FindOne(t.Context(), h.scope(7, id)).Err() != nil {
+		t.Fatal("draft isolation")
+	}
+}
+
+func TestRichTitlePositionAndUTF16(t *testing.T) {
+	v, ok := formattedTitle("💫 A\nBC", []M{{"offset": 0, "length": 7, "type": "bold"}, {"offset": 3, "length": 1, "type": "italic"}}, map[int]string{1: "<hr/>"})
+	if !ok || v != "<p><b>💫 <i>A</i></b></p><hr/><p><b>BC</b></p>" {
+		t.Fatal(v)
+	}
+	if _, ok := formattedTitle("💫", []M{{"offset": 1, "length": 1, "type": "italic"}}, nil); ok {
+		t.Fatal("split emoji")
+	}
+	if movePosition("bottom", "a\nb", false, true) != 1 || movePosition(1, "a\nb", false, true) != "top" {
+		t.Fatal("line positions")
+	}
+}
+func TestLinkedPreviewSize(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.harness.tap("capture:" + id)
+	h.command("Hello")
+	h.harness.tap("draft:" + id)
+	tap := func(a string) { h.harness.tap("lay:" + a + ":" + id) }
+	tap("main")
+	tap("url")
+	h.command("https://example.org/a.jpg")
+	tap("link")
+	tap("size")
+	tap("place")
+	method, p, err := h.richPreview(t.Context(), 7, id)
+	if method != "sendMessage" || err != nil || p["link_preview_options"].(M)["prefer_small_media"] != true || p["link_preview_options"].(M)["show_above_text"] != true {
+		t.Fatal(p, err)
+	}
+}
+
+func TestCancelNestedWait(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	start := make(chan struct{}, 1)
+	transport := h.Client.Transport
+	h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			select {
+			case start <- struct{}{}:
+			default:
+				t.Error("duplicate attempt")
+			}
+			return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(`{"ok":false,"parameters":{"retry_after":86400}}`))}, nil
+		}
+		return transport.RoundTrip(r)
+	})
+	send := func(n int, text string) {
+		t.Helper()
+		data := fmt.Sprintf(`{"update_id":%d,"message":{"message_id":%d,"text":%q,"from":{"id":7},"chat":{"id":7,"type":"private"}}}`, n, n, text)
+		if post(h.Server, "/webhook", data, "test").Code != 200 {
+			t.Fatal("webhook")
+		}
+	}
+	send(11, "/auto")
+	v, _, err := h.Server.next(ctx)
+	if err != nil || v.Key == "" {
+		t.Fatal(err)
+	}
+	finished := make(chan struct{})
+	go func() { defer close(finished); h.process(ctx, v) }()
+	select {
+	case <-start:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no request")
+	}
+	send(12, "/cancel")
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancel blocked behind FloodWait")
+	}
+	h.Client.Transport = transport
+	h.advance()
+	if h.ui().Queue != nil {
+		t.Fatal("cancelled draft resumed")
+	}
+}
+
+func TestNativeScanRetryAndSkip(t *testing.T) {
+	for _, op := range []string{"retry", "skip"} {
+		t.Run(op, func(t *testing.T) {
+			h := newNative(t)
+			h.command("/auto")
+			h.rangeTask("auto", 100)
+			h.tap("add")
+			h.rangeTask("auto", 200)
+			q := h.ui().Queue
+			tr := h.Client.Transport
+			bad := true
+			h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+				if bad && strings.HasSuffix(r.URL.Path, "/forwardMessage") {
+					bad = false
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{"message_id":848,"text":"missing video"}}`))}, nil
+				}
+				return tr.RoundTrip(r)
+			})
+			h.tap("start")
+			h.advance()
+			h.advance()
+			c := h.paused()
+			if c.Phase != "scan_error" || c.Job != 0 {
+				t.Fatal(c)
+			}
+			h.recoveryTap(q.Jobs[0].Mid, c.Nonce, op)
+			if op == "skip" {
+				h.recoveryTap(q.Jobs[0].Mid, h.paused().Nonce, "omit")
+			}
+			h.drain()
+			if op == "retry" && h.videos != 6 || op == "skip" && h.videos != 3 {
+				t.Fatal(h.videos)
+			}
+		})
+	}
+}
+
+func TestButtonImportStyleAndRows(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.harness.tap("capture:" + id)
+	h.command("Hello")
+	h.harness.tap("draft:" + id)
+	tap := func(a string) { t.Helper(); h.harness.tap("lay:" + a + ":" + id) }
+	tap("main")
+	tap("import")
+	h.dispatch(M{"text": "source", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Watch HD", "url": "https://example.org"}, {"text": "Go", "callback_data": "KeepThis"}}}}})
+	tap("rows")
+	h.command("1 1")
+	tap("style")
+	tap("success")
+	_, p, e := h.richPreview(t.Context(), 7, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	rows := p["reply_markup"].(M)["inline_keyboard"].([][]M)
+	if len(rows) != 2 || rows[0][0]["text"] != "Watch HD" || rows[1][0]["callback_data"] != "KeepThis" || rows[0][0]["style"] != "success" {
+		t.Fatal(rows)
+	}
+}

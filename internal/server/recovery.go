@@ -36,11 +36,17 @@ func (c *deliveryCursor) recoveryPanel(uid, mid int64, note string) M {
 		body = "Send the first and last message IDs in the configured links channel, separated by a space. No new links will be generated."
 		rows = [][]M{back}
 	default:
-		if c.Phase == "validate" {
+		if c.Phase == "scan_error" {
+			title = "Auto · Scan blocked"
+			body = "Check the source videos, episode numbers and qualities. Retry this task after correcting the source, or skip it."
+		} else if c.Phase == "validate" {
 			title = "Missing quality"
 			body = repairText(c.Missing)
 		} else {
 			rows = append(rows, []M{btn("ʀᴇᴄᴏɴɴᴇᴄᴛ & ᴄᴏɴᴛɪɴᴜᴇ", "resume")}, []M{btn("ʀᴇᴄʜᴇᴄᴋ ʟɪɴᴋꜱ", "check"), btn("ꜱᴇʟᴇᴄᴛ ʀᴀɴɢᴇ", "range")}, []M{btn("ʀᴇɢᴇɴᴇʀᴀᴛᴇ ʟɪɴᴋꜱ", "regen")})
+		}
+		if c.Phase == "validate" || c.Phase == "scan_error" {
+			rows = append(rows, []M{btn("ʀᴇᴛʀʏ ᴛʜɪꜱ ᴛᴀꜱᴋ", "retry")})
 		}
 		rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
 	}
@@ -81,6 +87,9 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 		c.Page = "skip"
 	case op == "omit" && c.Page == "skip":
 		c.Phase = "skipped"
+		resume = true
+	case op == "retry" && c.Page == "" && (c.Phase == "scan_error" || c.Phase == "validate") && c.Sent == 0 && len(c.Receipts) == 0:
+		c = deliveryCursor{Job: c.Job, Phase: "probe"}
 		resume = true
 	case !links:
 		return

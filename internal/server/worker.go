@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +89,21 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			}
 			state.Flow.Source = v.Seq
 			return "editMessageText", scheduleForm(v.User, mid, state.Flow, ""), nil
+		}
+		if tail, ok := strings.CutPrefix(action, "postop:"); ok {
+			op, id, _ := strings.Cut(tail, ":")
+			return s.postAction(ctx, v, mid, op, id, nil)
+		}
+		if tid, ok := strings.CutPrefix(action, "apply:"); ok {
+			var state uiState
+			if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&state); e != nil || state.Flow.Step != "templates" {
+				return "", nil, e
+			}
+			return s.postAction(ctx, v, mid, "apply", state.Flow.Link, &Message{Text: tid})
+		}
+		if tail, ok := strings.CutPrefix(action, "lay:"); ok {
+			op, id, _ := strings.Cut(tail, ":")
+			return s.layout(ctx, v.User, mid, id, op, nil)
 		}
 		if action == "album_save" {
 			var state uiState
@@ -234,8 +248,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
-		p = panel(v.User, "Post Builder", "Create a draft in the Virtual Editor or reopen your most recent draft.", []M{button("ᴘᴏꜱᴛ", "post"), button("ᴏɴɢᴏɪɴɢ", "ongoing")}, []M{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_buttons")}, []M{button("ᴄᴀᴘᴛɪᴏɴ", "caption"), button("ғᴏɴᴛ", "font_menu")}, []M{button("ꜱᴇᴛᴛɪɴɢꜱ", "settings")})
-		p = s.homepageHeading(p)
+		p = s.ownerHome(v.User)
 	case "post":
 		p = panel(v.User, "Post", "Create a post, browse saved drafts or import a copy of a Python draft.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, []M{button("ɪᴍᴘᴏʀᴛ ᴘʏᴛʜᴏɴ ᴅʀᴀꜰᴛ", "legacy:0")}, []M{button("ꜱᴄʜᴇᴅᴜʟᴇᴅ ᴘᴏꜱᴛꜱ", "scheduled")}, back)
 	case "new", "drafts", "import_draft":
@@ -267,8 +280,11 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		} else {
 			return "", nil, nil
 		}
-		link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(pid)
-		p = panel(v.User, "Post Builder", "Open the Virtual Editor to edit your title, text and embedded media.", []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, []M{button("ᴛᴇʟᴇɢʀᴀᴍ ᴍᴇꜱꜱᴀɢᴇ", "capture:"+pid), button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "targets:"+pid)}, []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+pid), button("ʀᴇᴠɪᴇᴡ", "review:"+pid)}, []M{button("❮❮ ʙᴀᴄᴋ", fallback)})
+		var err error
+		p, err = s.builder(ctx, v.User, pid, fallback, "")
+		if err != nil {
+			return "", nil, err
+		}
 	case "details":
 		p = panel(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.", detailsRow())
 		p["_details"] = "details"
@@ -299,7 +315,15 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	if json.Unmarshal(v.Raw, &u) != nil {
 		return
 	}
-	if s.Owners[v.User] && s.NativeQueues && u.Callback != nil && strings.HasPrefix(u.Callback.Data, "job:") {
+	if s.NativeQueues && s.Owners[v.User] && !s.cancellation(v) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		stop := &taskStop{v.Seq, cancel}
+		s.interrupts.Store(v.User, stop)
+		defer s.interrupts.CompareAndDelete(v.User, stop)
+		defer cancel()
+	}
+	if s.Owners[v.User] && s.NativeQueues && u.Callback != nil && (strings.HasPrefix(u.Callback.Data, "job:") || strings.Contains(u.Callback.Data, ":launch:")) {
 		if s.queueUpdate(ctx, v, u) {
 			return
 		}
@@ -325,6 +349,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		state = "ready"
 		set = p
 	} else if method != "" {
+		live, _ := p["_live"].(string)
+		delete(p, "_live")
 		flow, _ := p["_flow"].(conversation)
 		delete(p, "_flow")
 		source, _ := p["_source"].(int64)
@@ -351,7 +377,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			actions = panelActions(p, v.Seq)
 		}
 		var out reply
-		if u.Callback != nil && strings.Contains(u.Callback.Data, ":backup:") || flow.Step == "protected" || u.Callback != nil && strings.Contains(u.Callback.Data, ":owner:") {
+		// These handlers have already committed a change. Retry only their response.
+		if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":apply:") || strings.Contains(u.Callback.Data, ":fmt:")) {
 			out = s.nested(ctx, method, p)
 		} else {
 			out = s.api(ctx, method, p)
@@ -422,6 +449,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						}
 						s.cleanAuto(ctx, v.User, m.ID, append(old.PreviewExtra, old.Mid, old.Preview, input, source)...)
 					}
+				}
+				if e == nil && live != "" {
+					e = s.livePreview(ctx, v.User, m.ID, live)
 				}
 				if e == nil && detailsPicker != "" {
 					e = s.openPicker(ctx, v.User, m.ID, false, detailsPicker, "")
@@ -547,6 +577,9 @@ func (s *Server) Run(ctx context.Context) {
 			break
 		}
 		recovery.Go(func() {
+			if s.recoverNative(ctx, uid) {
+				return
+			}
 			for {
 				due := s.recoverOwner(ctx, uid)
 				if due.IsZero() {

@@ -148,7 +148,8 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		if q.Kind == "auto" {
 			if !q.Config.Format.accepts(src) {
-				x.hold("The source range contains a non-video message.")
+				c.Phase = "scan_error"
+				x.pauseForInput("", 0)
 				return
 			}
 			id := x.j.First + int64(c.Index)
@@ -176,6 +177,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		} else {
 			c.Phase = "deliver"
 		}
+	case "scan_error":
+		x.pauseForInput("", 0)
+		return
 	case "validate":
 		if !x.validateAuto() {
 			return
@@ -403,7 +407,18 @@ func (x *execution) deliver() bool {
 	}
 	if q.Kind == "edit" {
 		p = M{"chat_id": dest, "message_id": id}
-		if media := replacement(&cover); media != nil {
+		if j.CoverOnly {
+			if src.Video == nil || src.Video.ID == "" || len(cover.Photo) == 0 {
+				x.hold("Check the original video and replacement cover.")
+				return false
+			}
+			method = "editMessageMedia"
+			media := M{"type": "video", "media": src.Video.ID, "cover": cover.Photo[len(cover.Photo)-1].ID, "caption": src.Caption, "has_spoiler": src.Spoiler, "show_caption_above_media": src.Above}
+			if len(src.Entities) > 0 {
+				media["caption_entities"] = src.Entities
+			}
+			p["media"] = media
+		} else if media := replacement(&cover); media != nil {
 			method = "editMessageMedia"
 			media["caption"] = cover.Caption
 			if len(cover.Entities) > 0 {
@@ -423,7 +438,7 @@ func (x *execution) deliver() bool {
 				p["entities"] = cover.TextEntities
 			}
 		}
-		if len(cover.Markup.Rows) > 0 {
+		if !j.CoverOnly && len(cover.Markup.Rows) > 0 {
 			src.Markup = cover.Markup
 		}
 	}
@@ -467,7 +482,7 @@ func (x *execution) deliver() bool {
 	if q.Kind == "auto" && c.Target == 0 {
 		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: fmt.Sprint(p["caption"]), Helper: q.Config.Format.Qualities[c.Index%len(q.Config.Format.Qualities)].Helper})
 	}
-	if c.Index == 0 && q.StreamCount == 0 && (q.Kind == "anime" || q.Kind == "change" || q.Kind == "auto") {
+	if q.Kind == "change" && c.Index == 0 && q.StreamCount == 0 || q.Kind == "anime" && c.Index == min(j.Intro, len(j.Posts)-1) {
 		c.Pin = sent.ID
 		c.PinChat = dest
 	}
@@ -517,8 +532,9 @@ func (x *execution) links() error {
 	parent := x.ctx
 	ctx, cancel := context.WithCancel(parent)
 	stop := &taskStop{x.v.Seq, cancel}
-	x.s.interrupts.Store(x.v.User, stop)
-	defer x.s.interrupts.CompareAndDelete(x.v.User, stop)
+	if _, loaded := x.s.interrupts.LoadOrStore(x.v.User, stop); !loaded {
+		defer x.s.interrupts.CompareAndDelete(x.v.User, stop)
+	}
 	defer cancel()
 	x.ctx = ctx
 	defer func() { x.ctx = parent }()
@@ -673,11 +689,10 @@ func (x *execution) publish() bool {
 		return false
 	}
 	c.Sent++
-	if c.Part == 0 || c.Part == 1 && f.ShowSeason != nil && !*f.ShowSeason {
+	if c.Part == 3 && c.Index == 0 {
 		c.Pin = sent.ID
 		c.PinChat = dest
-		c.After = "publish"
-		c.Phase = "pin"
+
 	}
 	switch c.Part {
 	case 0, 2:
@@ -716,6 +731,10 @@ func (x *execution) publish() bool {
 				c.Phase = "report"
 			}
 		}
+	}
+	if c.Pin > 0 {
+		c.After = c.Phase
+		c.Phase = "pin"
 	}
 	return true
 }

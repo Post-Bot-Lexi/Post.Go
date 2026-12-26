@@ -126,6 +126,12 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 	if f.Step == "backup" && m != nil {
 		return s.backupPage(ctx, v.User, mid, "backup:input", m)
 	}
+	if op, ok := strings.CutPrefix(f.Step, "postop:"); ok && m != nil {
+		return s.postAction(ctx, v, mid, op, f.Link, m)
+	}
+	if strings.HasPrefix(f.Step, "layout_") && m != nil {
+		return s.layout(ctx, uid, mid, f.Link, strings.TrimPrefix(f.Step, "layout_"), m)
+	}
 	if f.Step == "capture" && m != nil {
 		if m.Album != "" || f.AlbumID != "" {
 			return s.captureAlbum(ctx, v.User, mid, f, m)

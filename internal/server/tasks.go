@@ -29,6 +29,7 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
+	CoverOnly                                    bool
 	LegacyID                                     string
 	LegacyUpdated                                time.Time
 	Snapshot                                     *taskSettings
@@ -44,6 +45,8 @@ type jobInput struct {
 	FirstButtons, LastButtons                    []byte
 }
 type workQueue struct {
+	Boot, Resume     string
+	Home             bool
 	Pending          []jobInput
 	Stream           bool
 	StreamCount      int
@@ -88,6 +91,7 @@ func (s *Server) readUI(ctx context.Context, uid int64) (taskUI, error) {
 	return ui, err
 }
 func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
+	q.Boot = s.Boot
 	mid := q.Jobs[len(q.Jobs)-1].Mid
 	_, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$set": M{"queue": q, "mid": mid}, "$unset": M{"preview": "", "previewextra": "", "actions": "", "flow": ""}}, options.UpdateOne().SetUpsert(true))
 	return err
@@ -126,6 +130,16 @@ func (q *workQueue) view(uid int64, note string) M {
 	}
 	back := func() { add("❮❮ ʙᴀᴄᴋ", "back") }
 	switch q.Step {
+	case "resume":
+		title += " · Recovery"
+		body = q.resumeBody()
+		add("ᴄᴏɴᴛɪɴᴜᴇ", "resume")
+		add("ʀᴇᴍᴏᴠᴇ ᴀʟʟ ꜱᴀᴠᴇᴅ ᴛᴀꜱᴋꜱ", "discard")
+	case "reuse":
+		body = fmt.Sprintf("Reuse the previous destinations or choose new chats for this task.\nPrevious destinations · %v", j.Final)
+		add("ʀᴇᴜꜱᴇ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "reuse")
+		add("✚ ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "different")
+		back()
 	case "import":
 		title = "Saved Auto tasks"
 		body = fmt.Sprintf("Found %d queued tasks. Stop the Python service before importing. Each task will use its saved destinations and original report message. Use /cancel to leave the queue untouched.", len(q.Pending))
@@ -142,7 +156,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		for _, id := range q.Setup.Selected {
 			body += fmt.Sprintf("\n%d", id)
 		}
-		if q.Step == "choose_final" || q.Kind == "change" {
+		if q.Step == "choose_final" || q.Kind == "change" || len(q.Jobs) > 1 {
 			back()
 		}
 	case "first":
@@ -181,7 +195,13 @@ func (q *workQueue) view(uid int64, note string) M {
 		back()
 	case "edit_target":
 		body = "Forward the post to edit or send its Telegram message link."
+	case "video_cover":
+		body = "Send a photo to replace the video cover. The video and caption will stay unchanged."
+		back()
 	case "replacement":
+		if decodePost(j.FirstButtons).Video != nil {
+			add("ᴄʜᴀɴɢᴇ ᴄᴏᴠᴇʀ", "video_cover")
+		}
 		body = "Send the replacement text, caption or media for the selected post."
 		back()
 	case "bulk":
@@ -229,8 +249,22 @@ func (q *workQueue) view(uid int64, note string) M {
 			}
 		}
 		add("ꜱᴛᴀʀᴛ", "start")
-		add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
+		if strings.HasPrefix(q.Kind, "copy_") {
+			add("ᴜꜱᴇ ʟᴀꜱᴛ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "same")
+			add("✚ ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "other")
+		} else {
+			add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
+		}
 		back()
+	}
+	if q.Kind == "auto" && draftStep(q.Step) {
+		title = fmt.Sprintf("Auto · Step %d/3", map[string]int{"first": 1, "last": 2, "details": 3}[q.Step])
+		if len(rows) == 0 && !q.Home {
+			body = strings.ToUpper(title) + "\n" + body
+		}
+	}
+	if q.Home && len(q.Jobs) == 1 && q.Step == taskStart(q.Kind) {
+		add("❮❮ ʙᴀᴄᴋ", "home")
 	}
 	if note != "" {
 		body = note + "\n" + body
@@ -248,6 +282,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	if m != nil && m.OriginID == 0 && strings.HasPrefix(m.Text, "/") {
 		cmd = strings.TrimPrefix(m.Text, "/")
 	}
+	home := false
+	if u.Callback != nil && strings.Contains(u.Callback.Data, ":launch:") {
+		_, cmd, _ = strings.Cut(u.Callback.Data, ":launch:")
+		home = true
+	}
 	newCommand := slices.Contains([]string{"anime", "change", "auto", "edit", "copy_message", "copy_messages"}, cmd)
 	ui, err := s.readUI(ctx, uid)
 	finish := func(state string) { s.finish(ctx, v, state, M{}) }
@@ -256,6 +295,17 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		return true
 	}
 	q := ui.Queue
+	if home {
+		cb := u.Callback
+		key := s.taskKey(uid)
+		key["mid"] = cb.Message.ID
+		key["actions"] = cb.Data
+		if !newCommand || cb.Message.From.ID != s.Bot || q != nil || s.DB.Collection("go_panels_v1").FindOne(ctx, key).Err() != nil {
+			finish("done")
+			return true
+		}
+		s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": cb.ID})
+	}
 	if q == nil && !newCommand {
 		return false
 	}
@@ -279,6 +329,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		s.runQueue(ctx, v, q)
 		return true
 	}
+	if q != nil && q.Step == "running" && cmd != "" {
+		s.cleanAuto(ctx, uid, ui.Mid, m.ID)
+		finish("done")
+		return true
+	}
 	if q != nil && q.Step == "running" && m != nil && (q.Kind == "auto" || q.Kind == "anime") {
 		s.repairInput(ctx, v, q, m)
 		return true
@@ -287,7 +342,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		return false
 	}
 	action, note := "", ""
-	if cb := u.Callback; cb != nil {
+	if cb := u.Callback; cb != nil && !home {
 		s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": cb.ID})
 		prefix := fmt.Sprintf("job:%d:", q.Revision)
 		if cb.Message.From.ID != s.Bot || cb.Message.ID != ui.Mid || !strings.HasPrefix(cb.Data, prefix) {
@@ -303,7 +358,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			return true
 		}
 		raw, _ := json.Marshal(d)
-		q = &workQueue{Kind: cmd}
+		q = &workQueue{Kind: cmd, Home: home}
 		if json.Unmarshal(raw, &q.Config) != nil {
 			finish("review")
 			return true
@@ -329,6 +384,12 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				return true
 			}
 		}
+		if q.Step != "import" {
+			q.restartDraft(ui.Queue)
+		}
+		if home {
+			q.Jobs[0].Mid = ui.Mid
+		}
 	} else if q.Step == "running" {
 		finish("done")
 		return true
@@ -340,6 +401,33 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			action = "done"
 		}
 		switch {
+		case action == "home" && q.Home && q.Step == taskStart(q.Kind):
+			s.returnHome(ctx, v, ui.Mid, q)
+			return true
+		case q.Step == "resume":
+			switch action {
+			case "discard":
+				if !s.removeNative(ctx, uid, q) {
+					finish("review")
+				} else {
+					finish("done")
+				}
+				return true
+			case "resume":
+				q.Step = q.Resume
+				q.Resume = ""
+			default:
+				finish("done")
+				return true
+			}
+		case action == "reuse" && q.Step == "reuse":
+			q.Setup.Selected = slices.Clone(j.Final)
+			q.Step = "first"
+		case action == "different" && q.Step == "reuse":
+			q.Step = "choose"
+			q.Setup.Selected = nil
+		case action == "video_cover" && q.Step == "replacement" && decodePost(j.FirstButtons).Video != nil:
+			q.Step = "video_cover"
 		case action == "takeover" && q.Step == "import" && len(q.Pending) > 0:
 			s.startImported(ctx, v, q, ui.Mid)
 			return true
@@ -407,6 +495,12 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			return true
 		case action == "back":
 			switch q.Step {
+			case "video_cover":
+				q.Step = "replacement"
+			case "reuse":
+				s.cleanAuto(ctx, uid, q.Jobs[len(q.Jobs)-2].Mid, j.Mid)
+				q.Jobs = q.Jobs[:len(q.Jobs)-1]
+				q.Step = "ready"
 			case "choose", "choose_final":
 				if q.Setup.Opening > 0 && !s.dismiss(ctx, q.Setup) {
 					finish("review")
@@ -414,7 +508,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				}
 				q.Setup.Opening = 0
 				q.Setup.Selected = nil
-				if q.Step == "choose_final" {
+				if q.Step == "choose" && len(q.Jobs) > 1 && strings.HasPrefix(q.Kind, "copy_") {
+					j.Final = slices.Clone(q.Jobs[len(q.Jobs)-2].Final)
+					q.Setup.Selected = slices.Clone(j.Final)
+					q.Step = "reuse"
+				} else if q.Step == "choose_final" {
 					q.Step = "ready"
 					if strings.HasPrefix(q.Kind, "copy_") {
 						q.Setup.Selected = slices.Clone(j.Final)
@@ -436,6 +534,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					q.Step = "details"
 				case "edit":
 					q.Step = "replacement"
+					if j.CoverOnly {
+						q.Step = "video_cover"
+					}
 				default:
 					if j.First > 0 {
 						q.Step = "last"
@@ -453,6 +554,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				q.Step = "last"
 			case "first":
 				q.Step = taskStart(q.Kind)
+				if strings.HasPrefix(q.Kind, "copy_") && len(q.Jobs) > 1 {
+					q.Step = "reuse"
+				}
 			default:
 				finish("done")
 				return true
@@ -481,8 +585,17 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		case action == "posts" && q.Step == "starters":
 			j.Intro = len(j.Posts)
 			q.Step = "posts"
+		case (action == "same" || action == "other") && q.Step == "ready" && strings.HasPrefix(q.Kind, "copy_"):
+			q.Setup.Selected = slices.Clone(j.Final)
+			if action == "other" {
+				q.Setup.Selected = nil
+			}
+			q.newJob()
 		case action == "add" && q.Step == "ready":
 			q.newJob()
+			if strings.HasPrefix(q.Kind, "copy_") {
+				q.Step = "reuse"
+			}
 		case action == "done" && (q.Step == "posts" || q.Step == "direct"):
 			if len(j.Posts) > 0 {
 				q.Step = "ready"
@@ -593,7 +706,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			case "cover":
 				j.Cover = taskBody(m)
 				q.Step = "first"
-			case "first", "edit_target", "stream":
+			case "reuse", "first", "edit_target", "stream":
 				chat, id := s.bounds(ctx, m)
 				if q.Kind == "change" && (q.Step == "stream" || chat == 0 && m.OriginID == 0 && replacement(m) != nil) {
 					if len(j.Processing) == 0 && len(q.Config.Processing) == 0 {
@@ -656,7 +769,16 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					j.Cover = taskBody(m)
 					q.Step = "ready"
 				}
+			case "video_cover":
+				if len(m.Photo) == 0 {
+					note = "Send a photo to use as the new video cover."
+					break
+				}
+				j.CoverOnly = true
+				j.Cover = taskBody(m)
+				q.Step = "ready"
 			case "replacement":
+				j.CoverOnly = false
 				j.Cover = taskBody(m)
 				q.Step = "ready"
 			case "starters", "posts", "direct":
@@ -721,7 +843,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	var remove []int64
 	if newCommand {
 		remove = append(remove, ui.PreviewExtra...)
-		remove = append(remove, ui.Mid, ui.Preview)
+		remove = append(remove, ui.Preview)
+		if !slices.ContainsFunc(q.Jobs, func(job jobInput) bool { return job.Mid == ui.Mid }) {
+			remove = append(remove, ui.Mid)
+		}
 	}
 	if m != nil && !keep {
 		remove = append(remove, m.ID)

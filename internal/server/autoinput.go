@@ -152,13 +152,17 @@ func (s *Server) hasCheckpoint(ctx context.Context, uid int64) (bool, error) {
 }
 func (s *Server) cleanAuto(ctx context.Context, uid, fresh int64, ids ...int64) {
 	var list []int64
+	seen := make(map[int64]bool, len(ids))
 	for _, id := range ids {
-		if id > 0 && id != fresh {
+		if id > 0 && id != fresh && !seen[id] {
+			seen[id] = true
 			list = append(list, id)
 		}
 	}
-	if len(list) > 0 {
-		s.nested(ctx, "deleteMessages", M{"chat_id": uid, "message_ids": list})
+	for len(list) > 0 {
+		n := min(100, len(list))
+		s.nested(ctx, "deleteMessages", M{"chat_id": uid, "message_ids": list[:n]})
+		list = list[n:]
 	}
 }
 func (s *Server) autoInput(ctx context.Context, v Entry, u Update) (bool, string, M) {

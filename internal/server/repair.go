@@ -68,7 +68,8 @@ func (x *execution) validateAuto() bool {
 	if e != nil {
 		slot, season, ok := missingSlot(labels, c.Sources, keys)
 		if !ok {
-			x.hold("Check the episode order and missing or duplicated qualities.")
+			c.Phase = "scan_error"
+			x.pauseForInput("", 0)
 			return false
 		}
 		c.Phase = "validate"
@@ -125,6 +126,10 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 			}
 		}
 		s.cleanAuto(ctx, v.User, job.Mid, m.ID)
+		s.finish(ctx, v, "done", M{})
+		return
+	}
+	if c.Phase == "scan_error" {
 		s.finish(ctx, v, "done", M{})
 		return
 	}

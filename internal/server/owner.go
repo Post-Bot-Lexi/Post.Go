@@ -234,7 +234,7 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		return "wait", M{"position": row.Position + 1, "changed": row.Changed, "due": now}, nil
 	case "export":
 		if action != "owner:export" {
-			return show("Export", "Create a private JSON export of the saved drafts and reminders.", []M{button("ᴇxᴘᴏʀᴛ", "owner:export")})
+			return show("Export", "Create a private JSON export of all saved post drafts.", []M{button("ᴇxᴘᴏʀᴛ", "owner:export")})
 		}
 		return s.exportData(ctx, v, mid)
 	case "nonuser_message_settings":
@@ -366,16 +366,18 @@ func (s *Server) exportData(ctx context.Context, v Entry, mid int64) (string, M,
 	}
 	if check.Exported == 0 {
 		export := M{"export": M{"database": s.Database, "generated_at": time.Now().UTC(), "format": "JSON", "source": "MongoDB"}}
-		for _, name := range []string{"drafts", "reminders"} {
+		{
+			const name = "drafts"
 			cursor, e := s.DB.Collection(name).Find(ctx, M{})
 			if e != nil {
 				return "", nil, e
 			}
-			var docs []M
+			docs := []M{}
 			if e = cursor.All(ctx, &docs); e != nil {
 				return "", nil, e
 			}
 			export[name] = docs
+			export["counts"] = M{"drafts": len(docs), "total": len(docs)}
 		}
 		raw, e := bson.MarshalExtJSON(export, false, false)
 		if e != nil {
@@ -407,7 +409,7 @@ func (s *Server) exportData(ctx context.Context, v Entry, mid int64) (string, M,
 			return "", nil, errors.New("lost export receipt")
 		}
 	}
-	p := autoPrompt(v.User, "✨ The drafts and reminders export has been sent.")
+	p := autoPrompt(v.User, "✨ Your draft export has been sent.")
 	p["message_id"] = mid
 	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 	return "editMessageText", p, nil

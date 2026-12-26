@@ -73,6 +73,7 @@ func (s *Server) registerMenus(ctx context.Context) error {
 	for _, item := range names {
 		commands = append(commands, M{"command": item[0], "description": smallLabel(item[1])})
 	}
+	commands[0]["description"] = "Hᴇʟʟᴏ Wᴏʀʟᴅ ✨"
 	apply := func(scope M, items []M) error {
 		out := s.nested(ctx, "setMyCommands", M{"scope": scope, "commands": items})
 		var ok bool

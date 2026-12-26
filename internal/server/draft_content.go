@@ -12,6 +12,9 @@ import (
 )
 
 type publishedButton struct {
+	Icons    []string `bson:"custom_emoji_ids,omitempty"`
+	Callback string   `bson:"callback_data,omitempty"`
+
 	Text, Kind, URL, Data, Style string
 	Icon                         string `bson:"icon_custom_emoji_id"`
 	Copy                         any    `bson:"copy_text"`
@@ -20,6 +23,15 @@ type publishedButton struct {
 func (b publishedButton) render() (M, string, bool) {
 	if b.Text == "" || len([]rune(b.Text)) > 64 {
 		return nil, "", false
+	}
+	if b.Data == "" {
+		b.Data = b.Callback
+	}
+	if b.Kind == "callback" && b.Data == "" {
+		b.Data = "noop"
+	}
+	if b.Kind == "url" && !strings.Contains(b.URL, "://") && strings.Contains(b.URL, ".") {
+		b.URL = "https://" + b.URL
 	}
 	item := M{"text": b.Text}
 	attrs := ""
@@ -56,10 +68,21 @@ func (b publishedButton) render() (M, string, bool) {
 		item["style"] = b.Style
 		attrs += ` style="` + b.Style + `"`
 	}
-	if b.Icon != "" && strings.Trim(b.Icon, "0123456789") == "" {
-		item["icon_custom_emoji_id"] = b.Icon
-		label = `<tg-emoji emoji-id="` + b.Icon + `">⭐</tg-emoji>` + label
+	icons := b.Icons
+	if len(icons) == 0 && b.Icon != "" {
+		icons = []string{b.Icon}
 	}
+	var prefix strings.Builder
+	for _, icon := range icons {
+		if icon == "" || strings.Trim(icon, "0123456789") != "" {
+			continue
+		}
+		if item["icon_custom_emoji_id"] == nil {
+			item["icon_custom_emoji_id"] = icon
+		}
+		prefix.WriteString(`<tg-emoji emoji-id="` + icon + `">⭐</tg-emoji>`)
+	}
+	label = prefix.String() + label
 	return item, "<tg-button " + attrs + ">" + label + "</tg-button>", true
 }
 func (d Draft) buttons() ([][]M, string, bool) {
@@ -97,7 +120,10 @@ func (d Draft) buttons() ([][]M, string, bool) {
 		attr = ""
 	}
 	for _, group := range groups {
-		if len(group) == 0 || len(group) > 8 {
+		if len(group) == 0 {
+			continue
+		}
+		if len(group) > 8 {
 			return nil, "", false
 		}
 		var row []M

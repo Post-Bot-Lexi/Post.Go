@@ -31,6 +31,9 @@ func promoIDs(text string) []int64 {
 func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f conversation) (string, M, error) {
 	show := func(body string, next conversation) (string, M, error) {
 		var rows [][]M
+		if next.Step == "promo_ids" && mid > 0 {
+			rows = [][]M{{button("❮❮ ʙᴀᴄᴋ", "root")}}
+		}
 		if next.Step == "promo_source" {
 			rows = [][]M{{button("❮❮ ʙᴀᴄᴋ", "allpromo")}}
 		}
