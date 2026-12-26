@@ -38,7 +38,7 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 			rows = [][]M{{button("❮❮ ʙᴀᴄᴋ", "allpromo")}}
 		}
 		if next.Step == "" {
-			rows = [][]M{{button("✚ ɴᴇᴡ ʙʀᴏᴀᴅᴄᴀꜱᴛ", "allpromo")}}
+			rows = [][]M{{button("✚ ɴᴇᴡ ʙʀᴏᴀᴅᴄᴀꜱᴛ", "allpromo")}, {button("❮❮ ʙᴀᴄᴋ", "root")}}
 		}
 		var p M
 		if len(rows) > 0 {
@@ -66,7 +66,7 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 		}
 		f.Step = "promo_source"
 		f.Recipients = ids
-		return show(fmt.Sprintf("✨ Saved %d destinations. Send one message to copy to these chats. Use /cancel to stop delivery.", len(ids)), f)
+		return show(fmt.Sprintf("✨ Destinations saved · %d\nSend one message to copy to the selected chats. Use /cancel to stop delivery.", len(ids)), f)
 	}
 	col := s.inbox()
 	key := M{"_id": v.Key, "state": "sending"}
@@ -82,7 +82,7 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 		return "", nil, errors.New("invalid broadcast position")
 	}
 	if record.Offset == len(f.Recipients) || record.Uncertain {
-		summary := fmt.Sprintf("Delivered %d of %d copies. Failed destinations: %d.", record.Offset-len(record.Failed), len(f.Recipients), len(record.Failed))
+		summary := fmt.Sprintf("Delivered %d of %d. Failed destinations · %d.", record.Offset-len(record.Failed), len(f.Recipients), len(record.Failed))
 		if record.Uncertain && record.Offset < len(f.Recipients) {
 			summary += fmt.Sprintf(" Check chat %d before resending. Its delivery is unconfirmed. The remaining queue is paused for review.", f.Recipients[record.Offset])
 		}

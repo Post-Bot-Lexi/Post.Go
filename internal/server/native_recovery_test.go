@@ -376,3 +376,47 @@ func TestButtonImportStyleAndRows(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestCompletedCopyOffersNewEmptyTask(t *testing.T) {
+	for _, choice := range []string{"copy_last", "copy_messages"} {
+		h := newNative(t)
+		h.command("/copy_messages")
+		h.command("1234567890")
+		h.command("Confirm")
+		h.command("one private QA post")
+		h.tap("done")
+		mid := h.ui().Mid
+		h.tap("start")
+		h.drain()
+		ui := h.ui()
+		if ui.Queue != nil || ui.Mid != mid || ui.Flow.Step != "copy_complete" || fmt.Sprint(ui.Flow.Recipients) != "[-1001234567890]" {
+			t.Fatal(ui)
+		}
+		if h.recoverNative(t.Context(), 7) {
+			t.Fatal("completed task recovered")
+		}
+		h.harness.tap("launch:" + choice)
+		q := h.ui().Queue
+		if q == nil || len(q.Jobs) != 1 || len(q.Jobs[0].Posts) != 0 || q.Jobs[0].First != 0 || h.ui().Mid != mid {
+			t.Fatal(q, h.calls)
+		}
+		if choice == "copy_last" {
+			if q.Setup.Opening != 0 || q.Step != "first" || fmt.Sprint(q.Jobs[0].Final) != "[-1001234567890]" {
+				t.Fatal(q)
+			}
+			h.tap("back")
+		} else {
+			if q.Setup.Opening == 0 || q.Step != "choose" || len(q.Jobs[0].Final) != 0 {
+				t.Fatal(q)
+			}
+			h.command(pickerBack)
+		}
+		if h.ui().Queue.Step != "reuse" {
+			t.Fatal(h.ui())
+		}
+		h.tap("back")
+		if h.ui().Queue != nil {
+			t.Fatal("unclosed draft")
+		}
+	}
+}

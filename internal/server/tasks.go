@@ -47,6 +47,7 @@ type jobInput struct {
 type workQueue struct {
 	Boot, Resume     string
 	Home             bool
+	PreviousCopy     []int64
 	Pending          []jobInput
 	Stream           bool
 	StreamCount      int
@@ -122,7 +123,7 @@ func (q *workQueue) newJob() {
 }
 func (q *workQueue) picking() bool { return q.Step == "choose" || q.Step == "choose_final" }
 func (q *workQueue) pickerParent() string {
-	if q.Step == "choose_final" || q.Kind == "change" || len(q.Jobs) > 1 {
+	if q.Step == "choose_final" || q.Kind == "change" || len(q.Jobs) > 1 || len(q.PreviousCopy) > 0 {
 		return "back"
 	}
 	if q.Home {
@@ -298,6 +299,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		_, cmd, _ = strings.Cut(u.Callback.Data, ":launch:")
 		home = true
 	}
+	reuseCopy := home && cmd == "copy_last"
+	if reuseCopy {
+		cmd = "copy_messages"
+	}
 	newCommand := slices.Contains([]string{"anime", "change", "auto", "edit", "copy_message", "copy_messages"}, cmd)
 	ui, err := s.readUI(ctx, uid)
 	finish := func(state string) { s.finish(ctx, v, state, M{}) }
@@ -311,7 +316,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		key := s.taskKey(uid)
 		key["mid"] = cb.Message.ID
 		key["actions"] = cb.Data
-		if !newCommand || cb.Message.From.ID != s.Bot || q != nil || s.DB.Collection("go_panels_v1").FindOne(ctx, key).Err() != nil {
+		if reuseCopy && (ui.Flow.Step != "copy_complete" || len(ui.Flow.Recipients) == 0) || !newCommand || cb.Message.From.ID != s.Bot || q != nil || s.DB.Collection("go_panels_v1").FindOne(ctx, key).Err() != nil {
 			finish("done")
 			return true
 		}
@@ -370,6 +375,13 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 		raw, _ := json.Marshal(d)
 		q = &workQueue{Kind: cmd, Home: home}
+		if home && cmd == "copy_messages" && ui.Flow.Step == "copy_complete" {
+			q.PreviousCopy = slices.Clone(ui.Flow.Recipients)
+			q.Home = false
+			if reuseCopy {
+				q.Setup.Selected = slices.Clone(q.PreviousCopy)
+			}
+		}
 		if json.Unmarshal(raw, &q.Config) != nil {
 			finish("review")
 			return true
@@ -515,6 +527,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			case "video_cover":
 				q.Step = "replacement"
 			case "reuse":
+				if len(q.Jobs) == 1 {
+					s.returnHome(ctx, v, ui.Mid, q)
+					return true
+				}
 				s.cleanAuto(ctx, uid, q.Jobs[len(q.Jobs)-2].Mid, j.Mid)
 				q.Jobs = q.Jobs[:len(q.Jobs)-1]
 				q.Step = "ready"
@@ -525,7 +541,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				}
 				q.Setup.Opening = 0
 				q.Setup.Selected = nil
-				if q.Step == "choose" && len(q.Jobs) > 1 && strings.HasPrefix(q.Kind, "copy_") {
+				if q.Step == "choose" && len(q.Jobs) == 1 && len(q.PreviousCopy) > 0 {
+					j.Final = slices.Clone(q.PreviousCopy)
+					q.Step = "reuse"
+				} else if q.Step == "choose" && len(q.Jobs) > 1 && strings.HasPrefix(q.Kind, "copy_") {
 					j.Final = slices.Clone(q.Jobs[len(q.Jobs)-2].Final)
 					q.Setup.Selected = slices.Clone(j.Final)
 					q.Step = "reuse"
@@ -571,7 +590,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				q.Step = "last"
 			case "first":
 				q.Step = taskStart(q.Kind)
-				if strings.HasPrefix(q.Kind, "copy_") && len(q.Jobs) > 1 {
+				if len(q.Jobs) == 1 && len(q.PreviousCopy) > 0 && slices.Equal(j.Final, q.PreviousCopy) {
+					q.Step = "reuse"
+				} else if strings.HasPrefix(q.Kind, "copy_") && len(q.Jobs) > 1 {
 					q.Step = "reuse"
 				}
 			default:

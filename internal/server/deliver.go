@@ -248,7 +248,19 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if c.CleanupFailed {
 			report += "\nSome source messages could not be removed."
 		}
-		if !x.report(report) {
+		// Retire the completed jobs atomically with their action list. The
+		// next copy starts empty and inherits only the last destination IDs.
+		finished := M{"$unset": M{"queue": "", "mid": ""}}
+		if c.Job+1 == len(q.Jobs) && strings.HasPrefix(q.Kind, "copy_") && len(x.j.Final) > 0 && c.Phase == "report" {
+			body := fmt.Sprintf("Task %d of %d\n%s\nLast destinations · %v\nReuse these destinations or choose new ones for your next task.", c.Job+1, len(q.Jobs), report, x.j.Final)
+			p := panel(v.User, "Copy messages", body, []M{button("ᴜꜱᴇ ʟᴀꜱᴛ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_last")}, []M{button("✚ ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_messages")}, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
+			p["message_id"] = x.j.Mid
+			actions := panelActions(p, v.Seq)
+			if _, ok := x.call("editMessageText", p); !ok {
+				return
+			}
+			finished = M{"$unset": M{"queue": ""}, "$set": M{"mid": x.j.Mid, "actions": actions, "flow": conversation{Step: "copy_complete", Recipients: x.j.Final}}}
+		} else if !x.report(report) {
 			return
 		}
 		if q.Stream {
@@ -264,7 +276,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			return
 		}
 		if c.Job+1 == len(q.Jobs) {
-			r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": s.taskKey(v.User)["_id"], "queue.active": v.Seq}, M{"$unset": M{"queue": "", "mid": ""}})
+			r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": s.taskKey(v.User)["_id"], "queue.active": v.Seq}, finished)
 			if e != nil || r.MatchedCount != 1 {
 				s.finish(ctx, v, "review", M{})
 				return
