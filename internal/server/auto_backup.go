@@ -360,9 +360,8 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 	return show(fmt.Sprintf("Review the destinations and File Bots before replacing your Auto settings.\nProcessing · %v\nDelivery · %v\nLinks · %d\nFile Bots · %s\nQualities · %s", candidate.Processing, candidate.Final, candidate.Links, html.EscapeString(strings.Join(candidate.Helpers, ", ")), strings.Join(candidate.keys(), ", ")), conversation{Step: "restore", Link: string(raw)}, []M{button("ʀᴇꜱᴛᴏʀᴇ", "backup:apply")})
 }
 
-// Preserve schema 1 scanner settings on restoration, even when the Go
-// scheduler has no equivalent worker pool. Never change in-flight snapshots.
-var legacyFormatKeys = []string{"TitleAliases", "RequireTitle", "RequireSeason", "ScanBatch", "ScanWorkers", "MediaWorkers", "ScanProgress", "EpisodeProgress", "MetadataBatch", "PromptTimeout", "CountTimeout", "ForwardDelay"}
+// Policy fields retained for Python backups without separate editor controls.
+var legacyFormatKeys = []string{"TitleAliases", "RequireTitle", "RequireSeason"}
 
 func (f *episodeFormat) normalizeBackup() error {
 	for _, opt := range []struct {

@@ -16,9 +16,10 @@ import (
 // Peers only lives inside a WithAccount callback. Never reuse an access hash
 // with another account or retain unrelated chat metadata between jobs.
 type Peers struct {
-	API      *tg.Client
-	channels map[int64]*tg.InputPeerChannel
-	helpers  map[string]*tg.InputPeerUser
+	MetadataBatch int
+	API           *tg.Client
+	channels      map[int64]*tg.InputPeerChannel
+	helpers       map[string]*tg.InputPeerUser
 }
 
 func (p *Peers) Channel(ctx context.Context, id int64) (tg.InputPeerClass, error) {
@@ -144,7 +145,11 @@ func (p *Peers) ReadIDs(ctx context.Context, id int64, ids []int64, strict bool)
 		return nil, e
 	}
 	var posts []Post
-	for chunk := range slices.Chunk(ids, 100) {
+	size := p.MetadataBatch
+	if size < 1 || size > 100 {
+		size = 100
+	}
+	for chunk := range slices.Chunk(ids, size) {
 		req := make([]tg.InputMessageClass, len(chunk))
 		for i, n := range chunk {
 			if n < 1 || n > 2147483647 {

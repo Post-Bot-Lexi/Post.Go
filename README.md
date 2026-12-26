@@ -16,7 +16,7 @@ If you already have a Docker web service, keep it and clear any custom Docker co
 * Installation settings are loaded from MongoDB with environment defaults. Use the same bot identity for existing Telegram file references. Never run two receivers on the same live token or two workers on the same queue.
 * Webhook registration is off by default. Use a dedicated test bot and test database. Remove the old service's `WEBHOOK_URL` so Render supplies the new URL. Keep a valid `WEBHOOK_SECRET_TOKEN` (1–256 letters, digits, underscores or hyphens).
 * To register without shell access, set `REGISTER_WEBHOOK_ON_START=true` only on the intended receiver. The bot binds its port after MongoDB initialization, registers and verifies the webhook, sets menus and serves requests. Check the logs for `Webhook registration verified` and wait for `/health` to return 200. This setting repeats registration on every start, so remove it after successful registration when the token, URL and secret will stay unchanged. Alternatively run the binary with `register-webhook` once. Both paths preserve pending updates.
-* For production, drain Python jobs, back up MongoDB and stop the old service before connecting the live credentials. A second worker may process pending operations even with registration disabled. Use one instance and avoid overlapping receivers during a switch.
+* For production, drain in-flight Python jobs, back up MongoDB and stop the old service before connecting the live credentials. A second worker may process pending operations even with registration disabled. Use one instance and avoid overlapping receivers during a switch.
 
 ### Native Go alternative
 
@@ -30,7 +30,7 @@ Start with `./bin/postbot`. The same registration and environment settings apply
 
 ## Storage and rollback
 
-Back up the existing installation. Drain legacy tasks first. Pending Python tasks are not converted to native checkpoints. Native entries use `go_inbox_v1`. Each queue retains the setup ID of every task. Unconfirmed operations stay in review. Check Telegram receipts before issuing /cancel to release a blocked queue. Pending updates use the bot token to protect their content. Drain the inbox before token rotation.
+Back up the existing installation. Finish in-flight Python deliveries before switching. After stopping Python, open /auto with the same bot identity. If all active, non-cancelled Python tasks are untouched queued jobs with supported photo covers, the owner can review their destinations and choose Import & Start. Import marks those Python documents as migrated and uses each original report message ID. Cancelling the preview leaves the Python jobs untouched. Jobs with existing receipts, ambiguous deliveries or unsupported snapshots require review in the Python service. Never requeue a migrated job without reconciling its deliveries. Native entries use `go_inbox_v1`. Each queue retains the setup ID of every task. Unconfirmed operations stay in review. Check Telegram receipts before issuing /cancel to release a blocked queue. Pending updates use the bot token to protect their content. Drain the inbox before token rotation.
 
 Use the Post menu to import a copy of the latest shared or personal Python draft. The original record remains untouched. Check media and formatting before publishing. To roll back, stop the Go service, reconcile pending sends and restore the original Python service and webhook. Do not drop pending updates or delete the database.
 

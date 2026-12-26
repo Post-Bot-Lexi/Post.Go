@@ -1,0 +1,130 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// The revision is bound to a single recovery screen, not just to a queue.
+// Replayed callbacks can never authorize another round of generation.
+func (c *deliveryCursor) recoveryPanel(uid, mid int64, note string) M {
+	c.Nonce = rand.Text()
+	key := "job:recover:" + c.Nonce + ":"
+	btn := func(name, op string) M { return button(name, key+op) }
+	back := []M{btn("❮❮ ʙᴀᴄᴋ", "home")}
+	title := "Link recovery"
+	body := linkRequest(len(c.Resolved), len(c.Receipts))
+	var rows [][]M
+	switch c.Page {
+	case "regen":
+		title = "Regenerate links"
+		body = "The File Bots may already have created links. Generate another set only after checking the links channel. Existing video deliveries will be kept."
+		rows = [][]M{{btn("ʀᴇɢᴇɴᴇʀᴀᴛᴇ", "generate")}, back}
+	case "skip":
+		title = "Skip this task"
+		body = "Keep confirmed deliveries and skip the rest of this task. The next saved task will continue in order."
+		rows = [][]M{{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "omit")}, back}
+	case "range":
+		title = "Select link range"
+		body = "Send the first and last message IDs in the configured links channel, separated by a space. No new links will be generated."
+		rows = [][]M{back}
+	default:
+		if c.Phase == "validate" {
+			title = "Missing quality"
+			body = repairText(c.Missing)
+		} else {
+			rows = append(rows, []M{btn("ʀᴇᴄᴏɴɴᴇᴄᴛ & ᴄᴏɴᴛɪɴᴜᴇ", "resume")}, []M{btn("ʀᴇᴄʜᴇᴄᴋ ʟɪɴᴋꜱ", "check"), btn("ꜱᴇʟᴇᴄᴛ ʀᴀɴɢᴇ", "range")}, []M{btn("ʀᴇɢᴇɴᴇʀᴀᴛᴇ ʟɪɴᴋꜱ", "regen")})
+		}
+		rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
+	}
+	p := panel(uid, title, fmt.Sprintf("Task %d · %s%s", c.Job+1, note, body), rows...)
+	p["message_id"] = mid
+	return p
+}
+func (x *execution) pauseForInput(note string, season int) {
+	p := x.c.recoveryPanel(x.v.User, x.j.Mid, note)
+	if _, ok := x.call("editMessageText", p); !ok {
+		return
+	}
+	x.s.finish(x.ctx, x.v, "awaiting", M{"progress": x.c, "missing": x.c.Missing, "season": season})
+}
+func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *Callback) {
+	s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": cb.ID})
+	state := "done"
+	defer func() { s.finish(ctx, v, state, M{}) }()
+	token, op, ok := strings.Cut(strings.TrimPrefix(cb.Data, "job:recover:"), ":")
+	if !ok || token == "" || cb.Message.From.ID != s.Bot || q.Step != "running" {
+		return
+	}
+	query := M{"_id": fmt.Sprintf("%d:%d", s.Bot, q.Active), "user": v.User, "state": "awaiting", "progress.nonce": token}
+	var row struct{ Progress deliveryCursor }
+	if s.inbox().FindOne(ctx, query, options.FindOne().SetProjection(M{"progress": 1})).Decode(&row) != nil {
+		return
+	}
+	c := row.Progress
+	if c.Job < 0 || c.Job >= len(q.Jobs) || q.Jobs[c.Job].Mid != cb.Message.ID {
+		return
+	}
+	links := c.Phase == "request_links"
+	resume := false
+	switch {
+	case op == "home":
+		c.Page = ""
+	case op == "skip" && c.Page == "":
+		c.Page = "skip"
+	case op == "omit" && c.Page == "skip":
+		c.Phase = "skipped"
+		resume = true
+	case !links:
+		return
+	case (op == "range" || op == "regen") && c.Page == "":
+		c.Page = op
+	case op == "generate" && c.Page == "regen":
+		c.Progress = helpers.Progress{}
+		c.CheckFirst, c.CheckLast = 0, 0
+		c.Resolved = nil
+		c.Phase = "helpers"
+		resume = true
+	case op == "resume" && c.Page == "":
+		c.Phase = "helpers"
+		resume = true
+	case op == "check" && c.Page == "":
+		c.CheckFirst, c.CheckLast = 0, 0
+		c.Phase = "recheck"
+		resume = true
+	default:
+		return
+	}
+	set := M{}
+	if resume {
+		c.Page = ""
+		c.Nonce = ""
+		set["state"] = "ready"
+		set["due"] = time.Now()
+	} else {
+		r := s.nested(ctx, "editMessageText", c.recoveryPanel(v.User, cb.Message.ID, ""))
+		if !r.OK {
+			return
+		}
+	}
+	set["progress"] = c
+	if _, err := s.inbox().UpdateOne(ctx, query, M{"$set": set}); err != nil {
+		state = "review"
+	}
+}
+func parseBounds(text string) (int64, int64, bool) {
+	parts := strings.Fields(text)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	a, e := strconv.ParseInt(parts[0], 10, 64)
+	b, f := strconv.ParseInt(parts[1], 10, 64)
+	return a, b, e == nil && f == nil && a > 0 && b >= a && b-a < 20000
+}

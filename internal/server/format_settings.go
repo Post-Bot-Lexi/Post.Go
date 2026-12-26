@@ -69,6 +69,15 @@ func extraFromMessage(m *Message) (extraItem, bool) {
 }
 
 func (c taskSettings) formatValue(k string, m *Message) any {
+	for _, opt := range processingLimits {
+		if k == opt.key {
+			n, e := strconv.Atoi(strings.TrimSpace(m.Text))
+			if e == nil && n >= opt.low && n <= opt.high {
+				return n
+			}
+			return nil
+		}
+	}
 	switch k {
 	case "EpisodePrefixes", "SeasonPrefixes":
 		values := strings.Split(strings.TrimSpace(m.Text), "\n")
@@ -215,6 +224,11 @@ func (s *Server) formatPanel(ctx context.Context, uid, mid int64, action string,
 				val = []quality{defaultQuality("480", "480p [SD]"), defaultQuality("720", "720p [HD]"), defaultQuality("1080", "1080p [FHD]")}
 			default:
 				val = (*formatTemplate)(nil)
+				for _, opt := range processingLimits {
+					if k == opt.key {
+						val = opt.initial
+					}
+				}
 			}
 		default:
 			return "", nil, nil

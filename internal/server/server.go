@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -114,6 +115,7 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	prepared      atomic.Pointer[mediaBatch]
 	profileOnce   sync.Once
 	profileMu     sync.RWMutex
 	profile       botProfile

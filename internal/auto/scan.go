@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -131,6 +132,9 @@ func Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
 	return Labels{}.Scan(src, first, count, qualities)
 }
 func (l Labels) Scan(src []Source, first, count int, qualities []string) ([]Item, error) {
+	return l.ScanBatches(src, first, count, qualities, 1, 1)
+}
+func (l Labels) ScanBatches(src []Source, first, count int, qualities []string, batch, workers int) ([]Item, error) {
 	if first < 1 || count < 1 || len(qualities) == 0 || len(qualities) > MaxQualities || len(src)%len(qualities) != 0 || len(src)/len(qualities) != count {
 		return nil, fmt.Errorf("incomplete range of %d posts", len(src))
 	}
@@ -148,13 +152,40 @@ func (l Labels) Scan(src []Source, first, count int, qualities []string) ([]Item
 			break
 		}
 	}
+	parsed := make([]Item, len(src))
+	if !blank {
+		if batch < 1 {
+			batch = 16
+		}
+		if workers < 1 {
+			workers = 4
+		}
+		batch = min(64, batch)
+		workers = min(4, workers, (len(src)+batch-1)/batch)
+		parse := func(start int) {
+			for i := start; i < len(src); i += workers * batch {
+				for j := i; j < min(i+batch, len(src)); j++ {
+					parsed[j].Slot, parsed[j].Season = l.Parse(src[j].Caption)
+				}
+			}
+		}
+		if workers == 1 {
+			parse(0)
+		} else {
+			var wg sync.WaitGroup
+			for i := range workers {
+				wg.Go(func() { parse(i * batch) })
+			}
+			wg.Wait()
+		}
+	}
 	seen := map[Slot]Item{}
 	detectedSeason := 0
 	for i, p := range src {
 		if p.Chat != src[0].Chat || p.ID <= 0 || p.ID != src[0].ID+int64(i) {
 			return nil, fmt.Errorf("source gap at %d", src[0].ID+int64(i))
 		}
-		slot, seasonID := l.Parse(p.Caption)
+		slot, seasonID := parsed[i].Slot, parsed[i].Season
 		if blank {
 			slot = Slot{first + i/len(qualities), qualities[i%len(qualities)]}
 		}

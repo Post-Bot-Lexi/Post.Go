@@ -95,6 +95,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		s.finish(ctx, v, "review", M{})
 		return
 	}
+	q.useSnapshot(row.Progress.Job)
 	x := execution{s, ctx, v, q, row.Progress, q.Jobs[row.Progress.Job]}
 	c := &x.c
 	switch c.Phase {
@@ -122,6 +123,16 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if x.j.First > 0 {
 			c.Phase = "probe"
 		}
+	case "scan_progress":
+		if !x.report(fmt.Sprintf("Checked %d of %d source messages.", c.Index, x.j.Last-x.j.First+1)) {
+			return
+		}
+		c.Phase = "probe"
+	case "episode_progress":
+		if !x.report(fmt.Sprintf("Prepared %d of %d episodes for link generation.", c.Index/len(q.Config.Format.Qualities), len(c.Order)/len(q.Config.Format.Qualities))) {
+			return
+		}
+		c.Phase = "deliver"
 	case "probe":
 		id := x.j.First + int64(c.Index)
 		m, ok := x.call("forwardMessage", M{"from_chat_id": x.j.Chat, "message_id": id, "chat_id": v.User, "disable_notification": true})
@@ -150,6 +161,13 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			c.Index++
 			if id < x.j.Last {
 				c.Phase = "probe"
+				every := q.Config.Format.ScanProgress
+				if every <= 0 {
+					every = 64
+				}
+				if c.Index%every == 0 {
+					c.Phase = "scan_progress"
+				}
 				break
 			}
 			if !x.validateAuto() {
@@ -172,18 +190,15 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		c.Phase = c.After
 		c.Pin = 0
-	case "helpers", "resolved", "request_links":
-		if c.Phase == "helpers" {
+	case "helpers", "resolved", "request_links", "recheck":
+		if c.Phase == "helpers" || c.Phase == "recheck" {
 			if err := x.links(); err != nil {
 				c.Phase = "request_links"
 				c.Links = nil
 			}
 		}
 		if c.Phase == "request_links" {
-			if !x.report(linkRequest(0, len(c.Receipts))) {
-				return
-			}
-			s.finish(ctx, v, "awaiting", M{"progress": *c})
+			x.pauseForInput("", 0)
 			return
 		}
 		c.Index = 0
@@ -218,8 +233,11 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if end == len(x.j.Posts) {
 			c.Phase = "report"
 		}
-	case "report":
+	case "report", "skipped":
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
+		if c.Phase == "skipped" {
+			report = "Task skipped by the owner. Confirmed deliveries were kept."
+		}
 		if q.Stream {
 			report = fmt.Sprintf("✨ Delivered %d posts. Send the next post or use /done to finish.", q.StreamCount+1)
 		}
@@ -296,15 +314,13 @@ func (x *execution) deliver() bool {
 		j.Chat = x.v.User
 	}
 	if q.Kind == "auto" {
-		id = c.Order[c.Index]
-		var d struct{ Videos map[string][]byte }
-		field := fmt.Sprint(id)
-		err := x.s.inbox().FindOne(x.ctx, M{"_id": x.v.Key}, options.FindOne().SetProjection(M{"videos." + field: 1})).Decode(&d)
-		if err != nil || len(d.Videos[field]) == 0 {
+		var err error
+		src, err = x.video()
+		if err != nil {
 			x.hold("The saved video is missing.")
 			return false
 		}
-		src = decodePost(d.Videos[field])
+		id = c.Order[c.Index]
 	}
 	p := M{"chat_id": dest, "from_chat_id": j.Chat, "message_id": id}
 	method := "copyMessage"
@@ -479,7 +495,15 @@ func (x *execution) deliver() bool {
 			if q.Kind == "auto" {
 				c.Phase = "helpers"
 			}
-		} else if j.First > 0 && q.Kind != "auto" {
+		} else if q.Kind == "auto" {
+			every := q.Config.Format.EpisodeProgress
+			if every <= 0 {
+				every = 5
+			}
+			if c.Index%(every*len(q.Config.Format.Qualities)) == 0 {
+				c.Phase = "episode_progress"
+			}
+		} else if j.First > 0 {
 			c.Phase = "probe"
 		}
 	}
@@ -525,7 +549,31 @@ func (x *execution) links() error {
 		return errors.New("missing account")
 	}
 	return x.s.Account.WithAccount(x.ctx, id, func(ctx context.Context, client *telegram.Client, _ int64) error {
-		links, e := input.Collect(ctx, &session.Peers{API: client.API()}, &x.c.Progress, save)
+		peers := &session.Peers{API: client.API(), MetadataBatch: cfg.Format.MetadataBatch}
+		if x.c.Phase == "recheck" {
+			first, last := x.c.CheckFirst, x.c.CheckLast
+			groups := x.c.Progress.Groups
+			if first == 0 {
+				if len(groups) == 0 {
+					return errors.New("select a link range first")
+				}
+				first = x.c.Progress.Before + 1
+				var err error
+				last, err = peers.Latest(ctx, input.Channel)
+				if err != nil {
+					return err
+				}
+			} else {
+				groups = nil
+			}
+			input.Strict = x.q.Kind == "auto"
+			links, err := input.Recheck(ctx, peers, first, last, groups)
+			if err == nil {
+				x.c.Links = links
+			}
+			return err
+		}
+		links, e := input.Collect(ctx, peers, &x.c.Progress, save)
 		if e == nil {
 			x.c.Links = links
 		}
@@ -570,6 +618,8 @@ func (x *execution) publish() bool {
 		e = cfg.applyFormat(p, cover, "heading", 0, 0)
 	case 1:
 		p["caption"] = cover.Caption
+		p["has_spoiler"] = cover.Spoiler
+		p["show_caption_above_media"] = cover.Above
 		if len(cover.Entities) > 0 {
 			p["caption_entities"] = cover.Entities
 		}

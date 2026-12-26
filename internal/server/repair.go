@@ -63,7 +63,8 @@ func (x *execution) validateAuto() bool {
 		}
 	}
 	c.Offset = max(0, first-1)
-	items, e := labels.Scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys)
+	f := x.q.Config.Format
+	items, e := labels.ScanBatches(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys, f.ScanBatch, f.ScanWorkers)
 	if e != nil {
 		slot, season, ok := missingSlot(labels, c.Sources, keys)
 		if !ok {
@@ -71,10 +72,8 @@ func (x *execution) validateAuto() bool {
 			return false
 		}
 		c.Phase = "validate"
-		if !x.report(repairText(slot)) {
-			return false
-		}
-		x.s.finish(x.ctx, x.v, "awaiting", M{"progress": *c, "missing": slot, "season": season})
+		c.Missing = slot
+		x.pauseForInput("", season)
 		return false
 	}
 	for _, i := range items {
@@ -101,7 +100,34 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 		return
 	}
 	c := row.Progress
+	q.useSnapshot(c.Job)
 	job := q.Jobs[c.Job]
+	if c.Page != "" {
+		if c.Page == "range" {
+			if a, b, ok := parseBounds(m.Text); ok {
+				c.CheckFirst = a
+				c.CheckLast = b
+				c.Phase = "recheck"
+				c.Page = ""
+				c.Nonce = ""
+				if _, e := s.inbox().UpdateOne(ctx, query, M{"$set": M{"state": "ready", "due": time.Now(), "progress": c}}); e != nil {
+					s.finish(ctx, v, "review", M{})
+					return
+				}
+			} else {
+				p := c.recoveryPanel(v.User, job.Mid, "Check both IDs. ")
+				if r := s.nested(ctx, "editMessageText", p); r.OK {
+					if _, err := s.inbox().UpdateOne(ctx, query, M{"$set": M{"progress": c}}); err != nil {
+						s.finish(ctx, v, "review", M{})
+						return
+					}
+				}
+			}
+		}
+		s.cleanAuto(ctx, v.User, job.Mid, m.ID)
+		s.finish(ctx, v, "done", M{})
+		return
+	}
 	if c.Phase == "request_links" {
 		s.resolveLinks(ctx, v, q, query, c, job, m)
 		return
@@ -113,7 +139,12 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 	}
 	slot, season := labels.Parse(m.Caption)
 	if !q.Config.Format.accepts(*m) || slot != row.Missing || season < 0 || season > 0 && row.Season > 0 && season != row.Season {
-		p := autoPrompt(v.User, "Check the caption and season. "+repairText(row.Missing))
+		c.Missing = row.Missing
+		p := c.recoveryPanel(v.User, job.Mid, "Check the caption and season. ")
+		if _, e := s.inbox().UpdateOne(ctx, query, M{"$set": M{"progress": c}}); e != nil {
+			s.finish(ctx, v, "review", M{})
+			return
+		}
 		p["message_id"] = job.Mid
 		r := s.nested(ctx, "editMessageText", p)
 		if r.OK || strings.Contains(r.Description, "message is not modified") {
@@ -177,7 +208,8 @@ func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query 
 		set["state"] = "ready"
 		set["due"] = time.Now()
 	} else {
-		p := autoPrompt(v.User, note+linkRequest(len(c.Resolved), len(c.Receipts)))
+		p := c.recoveryPanel(v.User, job.Mid, note)
+		set["progress"] = c
 		p["message_id"] = job.Mid
 		r := s.nested(ctx, "editMessageText", p)
 		if !r.OK && !strings.Contains(r.Description, "message is not modified") {

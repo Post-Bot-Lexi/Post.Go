@@ -29,6 +29,9 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
+	LegacyID                                     string
+	LegacyUpdated                                time.Time
+	Snapshot                                     *taskSettings
 	Final                                        []int64
 	Processing                                   []int64
 	Manual                                       []episodeLink
@@ -41,6 +44,7 @@ type jobInput struct {
 	FirstButtons, LastButtons                    []byte
 }
 type workQueue struct {
+	Pending          []jobInput
 	Stream           bool
 	StreamCount      int
 	Kind, Step       string
@@ -56,6 +60,9 @@ type taskUI struct {
 	Queue        *workQueue
 }
 type deliveryCursor struct {
+	Nonce, Page                              string
+	Missing                                  auto.Slot
+	CheckFirst, CheckLast                    int64
 	CleanupFailed                            bool
 	Resolved                                 []episodeLink
 	Phase                                    string
@@ -119,6 +126,16 @@ func (q *workQueue) view(uid int64, note string) M {
 	}
 	back := func() { add("❮❮ ʙᴀᴄᴋ", "back") }
 	switch q.Step {
+	case "import":
+		title = "Saved Auto tasks"
+		body = fmt.Sprintf("Found %d queued tasks. Stop the Python service before importing. Each task will use its saved destinations and original report message. Use /cancel to leave the queue untouched.", len(q.Pending))
+		for i, row := range q.Pending {
+			body += fmt.Sprintf("\nTask %d · %d–%d · %v → %v", i+1, row.First, row.Last, row.Processing, row.Final)
+			if len(body) > 3200 {
+				break
+			}
+		}
+		add("ɪᴍᴘᴏʀᴛ & ꜱᴛᴀʀᴛ", "takeover")
 	case "choose", "choose_final":
 		title = "Select destination"
 		body = "Choose up to ten channels or groups, then confirm your selection."
@@ -242,6 +259,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	if q == nil && !newCommand {
 		return false
 	}
+	if cb := u.Callback; cb != nil && strings.HasPrefix(cb.Data, "job:recover:") {
+		s.recoveryAction(ctx, v, q, cb)
+		return true
+	}
 	if cmd == "cancel" && q != nil {
 		// Cancel before acknowledging, even when Telegram rejects the response.
 		_, err = s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$unset": M{"queue": ""}})
@@ -294,6 +315,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				return true
 			}
 			busy, e := s.hasCheckpoint(ctx, uid)
+			if e == nil && busy {
+				pending, loadErr := s.queuedPython(ctx, uid)
+				if loadErr == nil {
+					q.Pending = pending
+					q.Step = "import"
+					busy = false
+				}
+			}
 			if e != nil || busy {
 				s.nested(ctx, "sendMessage", autoPrompt(uid, "Check the previous Auto delivery before starting a new queue."))
 				finish("done")
@@ -311,6 +340,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			action = "done"
 		}
 		switch {
+		case action == "takeover" && q.Step == "import" && len(q.Pending) > 0:
+			s.startImported(ctx, v, q, ui.Mid)
+			return true
 		case action == "start" && q.Step == "ready":
 			for _, job := range q.Jobs {
 				if len(job.Manual) > 0 {

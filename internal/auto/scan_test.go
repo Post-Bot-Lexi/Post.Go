@@ -204,3 +204,21 @@ func TestConfiguredLabelRepair(t *testing.T) {
 		t.Fatal("duplicate alias")
 	}
 }
+
+func TestParallelScanOrder(t *testing.T) {
+	src := fixture(1)
+	keys := []string{"480", "720", "1080"}
+	for _, batch := range []int{1, 5, 16, 64} {
+		for _, workers := range []int{1, 2, 4} {
+			got, err := (Labels{}).ScanBatches(src, 1, 12, keys, batch, workers)
+			if err != nil || len(got) != len(src) {
+				t.Fatal(batch, workers, err)
+			}
+			for i, v := range got {
+				if v.Source != src[i] {
+					t.Fatal("order", i)
+				}
+			}
+		}
+	}
+}
