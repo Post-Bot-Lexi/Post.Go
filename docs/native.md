@@ -49,6 +49,9 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 Run `go test -run '^$' -bench 'SeasonScan|NativeTaskPanel' -benchmem ./internal/server`. These measure validation of 300 labelled sources and construction of one task panel. They exclude Telegram, MongoDB and network latency.
 
+* TestDirectChangeStream checks direct videos, counts and completion on the original message across restarts.
+* TestTaskDestinationIsolation runs two jobs with distinct destinations on each of the four task commands.
+
 ## Release blockers
 
 The Go command entry tests exercise sample paths. They do not cover the entire Python feature set. Compare live behavior before switching.

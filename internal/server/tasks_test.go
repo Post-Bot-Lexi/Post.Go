@@ -595,3 +595,105 @@ func TestDirectAlbumCleanup(t *testing.T) {
 		t.Fatal(h.calls)
 	}
 }
+
+func TestDirectChangeStream(t *testing.T) {
+	h := newNative(t)
+	h.command("/change")
+	mid := h.ui().Mid
+	h.command("Episode {0count} {quality}")
+	h.tap("destinations")
+	h.command("1234567890")
+	h.command("Confirm")
+	h.tap("quality_setup")
+	h.command("480 720")
+	for i, label := range []string{"Episode 01 480p", "Episode 01 720p", "Episode 02 480p"} {
+		h.seq++
+		body, _ := json.Marshal(M{"update_id": h.seq, "message": M{"message_id": h.seq, "from": M{"id": 7}, "chat": M{"id": 7, "type": "private"}, "video": M{"file_id": fmt.Sprint(i)}}})
+		if post(h.Server, "/webhook", string(body), "test").Code != 200 {
+			t.Fatal("update")
+		}
+		h.calls = nil
+		h.advance()
+		for range 10 {
+			if h.ui().Queue.Step == "stream" {
+				break
+			}
+			h.advance()
+		}
+		if h.ui().Mid != mid || h.ui().Queue.StreamCount != i+1 {
+			t.Fatal(h.calls)
+		}
+		found := false
+		for _, c := range h.calls {
+			if c.Method == "sendVideo" && c.Body["chat_id"] == float64(-1001234567890) && c.Body["caption"] == label {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal(label, h.calls)
+		}
+		if e := h.Init(t.Context()); e != nil {
+			t.Fatal(e)
+		}
+	}
+	h.command("/done")
+	if h.ui().Queue != nil || h.videos != 3 {
+		t.Fatal(h.calls)
+	}
+}
+
+func TestTaskDestinationIsolation(t *testing.T) {
+	for _, cmd := range []string{"anime", "auto", "copy_message", "change"} {
+		t.Run(cmd, func(t *testing.T) {
+			h := newNative(t)
+			h.command("/" + cmd)
+			for i := range 2 {
+				if i == 1 {
+					h.tap("add")
+				}
+				switch cmd {
+				case "copy_message":
+					if i == 0 {
+						h.command("1234567890")
+						h.command("Confirm")
+					}
+					h.rangeTask(cmd, 100+100*i)
+				case "anime":
+					h.tap("posts")
+					h.command("Intro")
+					h.tap("done")
+				case "auto":
+					h.rangeTask(cmd, 100+100*i)
+				case "change":
+					h.command("None")
+					h.tap("destinations")
+					h.command(fmt.Sprint(1234567890 + i))
+					h.command("Confirm")
+					h.forward(100 + 100*i)
+					h.forward(101 + 100*i)
+				}
+				if cmd != "change" {
+					h.tap("final_chats")
+					h.command(fmt.Sprint(1234567890 + i))
+					h.command("Confirm")
+				}
+			}
+			h.tap("start")
+			h.drain()
+			var dests []float64
+			for _, c := range h.calls {
+				if c.Method == "copyMessage" || cmd == "auto" && c.Method == "sendPhoto" || cmd == "change" && c.Method == "sendVideo" {
+					dests = append(dests, c.Body["chat_id"].(float64))
+				}
+			}
+			if len(dests) < 2 || len(dests)%2 != 0 {
+				t.Fatal(dests)
+			}
+			for i, id := range dests {
+				if id != float64(-1001234567890-i/(len(dests)/2)) {
+					t.Fatal(dests)
+				}
+			}
+		})
+	}
+}

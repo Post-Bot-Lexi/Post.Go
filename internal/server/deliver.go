@@ -220,10 +220,25 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 	case "report":
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
+		if q.Stream {
+			report = fmt.Sprintf("✨ Delivered %d posts. Send the next post or use /done to finish.", q.StreamCount+1)
+		}
 		if c.CleanupFailed {
 			report += "\nSome source messages could not be removed."
 		}
 		if !x.report(report) {
+			return
+		}
+		if q.Stream {
+			q.Step = "stream"
+			q.StreamCount++
+			q.Active = 0
+			q.Jobs[0].Posts = nil
+			if s.saveQueue(ctx, v.User, q) != nil {
+				s.finish(ctx, v, "review", M{})
+				return
+			}
+			s.finish(ctx, v, "done", M{})
 			return
 		}
 		if c.Job+1 == len(q.Jobs) {
@@ -245,11 +260,19 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 func (x *execution) deliver() bool {
 	q, c, j := x.q, &x.c, x.j
 	targets := q.Setup.Selected
+	if len(j.Final) > 0 {
+		targets = j.Final
+	}
 	switch q.Kind {
 	case "change", "auto":
 		targets = q.Config.Processing
+		if q.Kind == "change" && len(j.Processing) > 0 {
+			targets = j.Processing
+		}
 	case "anime":
-		targets = q.Config.Final
+		if len(j.Final) == 0 {
+			targets = q.Config.Final
+		}
 	case "edit":
 		targets = []int64{j.Chat}
 	}
@@ -317,7 +340,7 @@ func (x *execution) deliver() bool {
 				caption, entities = cover.Text, cover.TextEntities
 			}
 			if caption != "" && !strings.EqualFold(caption, "none") {
-				position, stage := j.qualityPosition(c.Index)
+				position, stage := j.qualityPosition(c.Index + q.StreamCount)
 				value, formatted, e := expandPost(caption, entities, position, stage)
 				if e != nil {
 					x.hold("The caption formatting could not be preserved.")
@@ -428,7 +451,7 @@ func (x *execution) deliver() bool {
 	if q.Kind == "auto" && c.Target == 0 {
 		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: fmt.Sprint(p["caption"]), Helper: q.Config.Format.Qualities[c.Index%len(q.Config.Format.Qualities)].Helper})
 	}
-	if c.Index == 0 && (q.Kind == "anime" || q.Kind == "change" || q.Kind == "auto") {
+	if c.Index == 0 && q.StreamCount == 0 && (q.Kind == "anime" || q.Kind == "change" || q.Kind == "auto") {
 		c.Pin = sent.ID
 		c.PinChat = dest
 	}
@@ -449,7 +472,7 @@ func (x *execution) deliver() bool {
 		}
 		if c.Index == n {
 			c.Phase = "report"
-			if strings.HasPrefix(q.Kind, "copy_") && j.First == 0 {
+			if (strings.HasPrefix(q.Kind, "copy_") || q.Kind == "change") && j.First == 0 {
 				c.Index = 0
 				c.Phase = "clear_direct"
 			}
@@ -514,7 +537,15 @@ func (x *execution) publish() bool {
 		return false
 	}
 	cover := decodePost(x.j.Cover)
-	dest := x.q.Config.Final[c.Target]
+	targets := x.j.Final
+	if len(targets) == 0 {
+		targets = x.q.Config.Final
+	}
+	if c.Target >= len(targets) {
+		x.hold("Check your delivery destinations.")
+		return false
+	}
+	dest := targets[c.Target]
 	p := M{"chat_id": dest, "photo": cover.Photo[len(cover.Photo)-1].ID}
 	method := "sendPhoto"
 	if c.Part == 0 && c.Offset > 0 {
@@ -626,7 +657,7 @@ func (x *execution) publish() bool {
 			c.Index = 0
 			c.Part = 0
 			c.Target++
-			if c.Target == len(x.q.Config.Final) {
+			if c.Target == len(targets) {
 				c.Phase = "report"
 			}
 		}

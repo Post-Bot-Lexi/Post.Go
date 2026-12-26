@@ -29,6 +29,8 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
+	Final                                        []int64
+	Processing                                   []int64
 	Manual                                       []episodeLink
 	Keys                                         []string
 	LinkChat, LinkFirst, LinkLast                int64
@@ -39,6 +41,8 @@ type jobInput struct {
 	FirstButtons, LastButtons                    []byte
 }
 type workQueue struct {
+	Stream           bool
+	StreamCount      int
 	Kind, Step       string
 	Setup            Picker
 	Config           taskSettings
@@ -99,7 +103,11 @@ func (q *workQueue) newJob() {
 	if q.Step == "choose" && len(q.Setup.Selected) > 0 {
 		q.Step = "first"
 	}
-	q.Jobs = append(q.Jobs, jobInput{})
+	dest := q.Config.Final
+	if strings.HasPrefix(q.Kind, "copy_") {
+		dest = q.Setup.Selected
+	}
+	q.Jobs = append(q.Jobs, jobInput{Processing: slices.Clone(q.Config.Processing), Final: slices.Clone(dest)})
 }
 func (q *workQueue) view(uid int64, note string) M {
 	j := q.Jobs[len(q.Jobs)-1]
@@ -111,11 +119,14 @@ func (q *workQueue) view(uid int64, note string) M {
 	}
 	back := func() { add("❮❮ ʙᴀᴄᴋ", "back") }
 	switch q.Step {
-	case "choose":
+	case "choose", "choose_final":
 		title = "Select destination"
 		body = "Choose up to ten channels or groups, then confirm your selection."
 		for _, id := range q.Setup.Selected {
 			body += fmt.Sprintf("\n%d", id)
+		}
+		if q.Step == "choose_final" || q.Kind == "change" {
+			back()
 		}
 	case "first":
 		body = "Forward the first source message or send its Telegram post link."
@@ -124,8 +135,18 @@ func (q *workQueue) view(uid int64, note string) M {
 			back()
 		}
 		if q.Kind == "change" {
+			body += " Send media directly for immediate one-by-one delivery."
+			add("ᴏɴᴇ ʙʏ ᴏɴᴇ", "stream")
+			add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "destinations")
+			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "quality_setup")
 			back()
 		}
+	case "stream":
+		body = "Send the next post to deliver it immediately, or use /done to finish."
+		back()
+	case "quality_setup":
+		body = "Send the first and last resolution, such as 480 1080. Add a batch size for grouped qualities."
+		back()
 	case "last":
 		body = fmt.Sprintf("First message · %d\nForward the last message from the same chat or send its post link.", j.First)
 		back()
@@ -183,6 +204,12 @@ func (q *workQueue) view(uid int64, note string) M {
 		}
 		if q.Kind == "change" {
 			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "qualities")
+		}
+		if q.Kind == "auto" || q.Kind == "anime" || strings.HasPrefix(q.Kind, "copy_") {
+			add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "final_chats")
+			if len(j.Final) > 0 {
+				body += fmt.Sprintf("\nDestinations · %v", j.Final)
+			}
 		}
 		add("ꜱᴛᴀʀᴛ", "start")
 		add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
@@ -300,9 +327,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			if note != "" {
 				break
 			}
-			if (q.Kind == "change" || q.Kind == "auto") && len(q.Config.Processing) == 0 {
+			missingProcessing := len(q.Config.Processing) == 0 && (q.Kind == "auto" || q.Kind == "change" && slices.ContainsFunc(q.Jobs, func(job jobInput) bool { return len(job.Processing) == 0 }))
+			if missingProcessing {
 				note = "Set a processing chat in /change_settings first."
-			} else if (q.Kind == "anime" || q.Kind == "auto") && len(q.Config.Final) == 0 {
+			} else if (q.Kind == "anime" || q.Kind == "auto") && len(q.Config.Final) == 0 && slices.ContainsFunc(q.Jobs, func(j jobInput) bool { return len(j.Final) == 0 }) {
 				note = "Set a delivery chat in /anime_settings first."
 			} else if q.Kind == "auto" && (len(q.Config.Helpers) == 0 || q.Config.Links >= 0) {
 				note = "Configure the File Bots and links channel first."
@@ -316,8 +344,54 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				s.runQueue(ctx, v, q)
 				return true
 			}
+		case action == "final_chats" && q.Step == "ready" && (q.Kind == "anime" || q.Kind == "auto" || strings.HasPrefix(q.Kind, "copy_")):
+			q.Step = "choose_final"
+			q.Setup.Selected = nil
+		case action == "quality_setup" && q.Kind == "change" && q.Step == "first":
+			q.Step = "quality_setup"
+		case action == "destinations" && q.Kind == "change" && q.Step == "first":
+			q.Step = "choose"
+			q.Setup.Selected = nil
+		case action == "stream" && q.Kind == "change" && q.Step == "first":
+			if len(j.Processing) == 0 && len(q.Config.Processing) == 0 {
+				note = "Choose at least one destination first."
+			} else {
+				q.Step = "stream"
+			}
+		case action == "done" && q.Step == "stream" && q.Stream && m != nil:
+			p := autoPrompt(uid, fmt.Sprintf("✨ Delivery complete. Processed posts · %d", q.StreamCount))
+			p["message_id"] = j.Mid
+			out := s.nested(ctx, "editMessageText", p)
+			if !out.OK && !strings.Contains(out.Description, "message is not modified") {
+				finish("review")
+				return true
+			}
+			if _, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$unset": M{"queue": "", "mid": ""}}); e != nil {
+				finish("review")
+				return true
+			}
+			s.cleanAuto(ctx, uid, j.Mid, m.ID)
+			finish("done")
+			return true
 		case action == "back":
 			switch q.Step {
+			case "choose", "choose_final":
+				if q.Setup.Opening > 0 && !s.dismiss(ctx, q.Setup) {
+					finish("review")
+					return true
+				}
+				q.Setup.Opening = 0
+				q.Setup.Selected = nil
+				if q.Step == "choose_final" {
+					q.Step = "ready"
+					if strings.HasPrefix(q.Kind, "copy_") {
+						q.Setup.Selected = slices.Clone(j.Final)
+					}
+				} else {
+					q.Step = "first"
+				}
+			case "quality_setup", "stream":
+				q.Step = "first"
 			case "link_last":
 				q.Step = "link_first"
 			case "qualities", "repeat", "bulk", "link_first":
@@ -395,7 +469,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			fallthrough
 		default:
 			switch q.Step {
-			case "choose":
+			case "choose", "choose_final":
 				if m.OriginID == 0 && (strings.EqualFold(m.Text, "Confirm") || m.Text == "ᴄᴏɴғɪʀᴍ") {
 					if len(q.Setup.Selected) == 0 {
 						note = "Choose at least one destination."
@@ -404,7 +478,16 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						return true
 					} else {
 						q.Setup.Opening = 0
-						q.Step = "first"
+						if q.Kind == "change" {
+							j.Processing = slices.Clone(q.Setup.Selected)
+						} else {
+							j.Final = slices.Clone(q.Setup.Selected)
+						}
+						if q.Step == "choose_final" {
+							q.Step = "ready"
+						} else {
+							q.Step = "first"
+						}
 					}
 				} else {
 					var ref any = reference(m.Text)
@@ -456,7 +539,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					j.Repeat = n
 					q.Step = "ready"
 				}
-			case "qualities":
+			case "qualities", "quality_setup":
 				names := []string{"480", "720", "1080", "2160"}
 				parts := strings.Fields(m.Text)
 				shift := 0
@@ -469,13 +552,42 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					j.Shift = shift
 					j.FromQuality = slices.Index(names, parts[0])
 					j.ToQuality = slices.Index(names, parts[1])
-					q.Step = "ready"
+					if q.Step == "quality_setup" {
+						q.Step = "first"
+					} else {
+						q.Step = "ready"
+					}
 				}
 			case "cover":
 				j.Cover = taskBody(m)
 				q.Step = "first"
-			case "first", "edit_target":
+			case "first", "edit_target", "stream":
 				chat, id := s.bounds(ctx, m)
+				if q.Kind == "change" && (q.Step == "stream" || chat == 0 && m.OriginID == 0 && replacement(m) != nil) {
+					if len(j.Processing) == 0 && len(q.Config.Processing) == 0 {
+						note = "Choose at least one destination first."
+						keep = true
+						break
+					}
+					j.Chat = uid
+					j.First = 0
+					j.Last = 0
+					j.Posts = append(j.Posts, taskBody(m))
+					if len(q.Jobs) > 1 {
+						q.Step = "direct"
+						keep = true
+						break
+					}
+					q.Stream = true
+					q.Active = v.Seq
+					q.Step = "running"
+					if s.saveQueue(ctx, uid, q) != nil {
+						finish("review")
+						return true
+					}
+					s.runQueue(ctx, v, q)
+					return true
+				}
 				if chat < 0 && id > 0 {
 					j.Chat = chat
 					j.First = id
@@ -554,7 +666,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		finish("review")
 		return true
 	}
-	if q.Step == "choose" && q.Setup.Opening == 0 {
+	if (q.Step == "choose" || q.Step == "choose_final") && q.Setup.Opening == 0 {
 		selected := q.Setup.Selected
 		q.Setup, err = newPicker(uid)
 		q.Setup.Selected = selected
