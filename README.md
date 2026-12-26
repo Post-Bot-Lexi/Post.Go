@@ -8,7 +8,7 @@ The default Dockerfile builds a static Go executable and runs it as an unprivile
 
 For a new service, select New → Blueprint, connect this repo on `PostBot.Go` and use `render.yaml`. The Blueprint selects a free Docker web service and waits for passing checks. The Dockerfile owns both the build and startup commands. Supply the requested variables at setup and add account and feature variables in Environment. Use `false` for registration until cutover.
 
-If you already have a Docker web service, keep it and clear any custom Docker command once. Do not create another receiver with the same credentials. Use the default Dockerfile, leave the start command empty and set the health check path to `/health`. Render supplies `PORT`. No keepalive or polling receiver is required.
+For Docker, leave Docker Command empty or use `./bin/postbot`. The image also supports `/usr/local/bin/postbot`. If you already have a Docker web service, keep it. Do not create another receiver with the same credentials. Use the default Dockerfile, leave the start command empty and set the health check path to `/health`. Render supplies `PORT`. No keepalive or polling receiver is required.
 
 * Keep `BOT_TOKEN`, `OWNER_ID` or `OWNER_IDS`, `MONGODB_URI`, `MONGODB_DATABASE` and `WEBHOOK_SECRET_TOKEN`. Keep webhook authentication enabled.
 * Set `WEBHOOK_URL` to the new HTTPS service origin or let Render supply its external hostname. An old origin would redirect registration and editor links to the previous service.
@@ -20,11 +20,7 @@ If you already have a Docker web service, keep it and clear any custom Docker co
 
 ### Native Go alternative
 
-Use Go 1.27.5 from go.mod with the repository root as the working directory. Docker pins this version and is the recommended choice. For the native Go runtime use this build command.
-
-```sh
-mkdir -p bin && GOMAXPROCS=2 GOMEMLIMIT=1550MiB CGO_ENABLED=0 go build -p=1 -gcflags="github.com/gotd/td/tg=-N -l" -trimpath -ldflags="-s -w" -o bin/postbot ./cmd/postbot
-```
+Choose the Blueprint path `render-native.yaml` on branch `PostBot.Go` to supply both commands automatically. A manual native service requires both fields. Use Go 1.27.5 from go.mod and the repository root. The build command is `sh scripts/build.sh`.
 
 Start with `./bin/postbot`. The same registration and environment settings apply to both runtimes.
 

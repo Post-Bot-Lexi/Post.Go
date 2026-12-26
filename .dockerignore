@@ -4,3 +4,5 @@
 !cmd/
 !internal/
 !runtime/
+
+!scripts/build.sh

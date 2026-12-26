@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: postbot-go
+    runtime: go
+    branch: PostBot.Go
+    plan: free
+    buildCommand: sh scripts/build.sh
+    startCommand: ./bin/postbot
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DATABASE
+        sync: false
+      - key: WEBHOOK_SECRET_TOKEN
+        sync: false
+      - key: REGISTER_WEBHOOK_ON_START
+        sync: false
