@@ -124,8 +124,16 @@ func TestMongo(t *testing.T) {
 		t.Fatal(n, e)
 	}
 	var calls atomic.Int32
+	var deletes atomic.Int32
 	s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
 		data, _ := io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/deleteMessages") {
+			deletes.Add(1)
+			if calls.Load() != 1 {
+				t.Error("premature cleanup")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":true}`))}, nil
+		}
 		if !bytes.Contains(data, []byte("POST BUILDER")) || !strings.HasSuffix(r.URL.Path, "/sendMessage") {
 			t.Error("payload")
 		}
@@ -143,7 +151,7 @@ func TestMongo(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if calls.Load() != 1 || s.inbox().FindOne(ctx, M{"state": "done", "mid": 99, "raw": M{"$exists": false}}).Err() != nil {
+	if deletes.Load() != 1 || calls.Load() != 1 || s.inbox().FindOne(ctx, M{"state": "done", "mid": 99, "raw": M{"$exists": false}}).Err() != nil {
 		t.Fatal("durable result", calls.Load())
 	}
 	id := bson.NewObjectID()

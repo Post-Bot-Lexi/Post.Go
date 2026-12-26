@@ -22,6 +22,17 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "register-webhook" {
+			log.Fatal("unknown command")
+		}
+		reg := server.Server{Config: c, Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		if err := reg.RegisterWebhook(ctx); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("Webhook registration verified")
+		return
+	}
 	db, e := mongo.Connect(options.Client().ApplyURI(c.URI).SetWriteConcern(writeconcern.Majority()).SetTimeout(10 * time.Second))
 	if e != nil {
 		log.Fatal("database configuration failed")

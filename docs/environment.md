@@ -21,3 +21,7 @@ See [lookups](lookups.tsv) for Python sites. Never copy production values into t
 | RENDER_GIT_COMMIT | Optional source build metadata | Public | Pending |
 
 The Python source uses two dynamic lookups for the helper credential trio and enumerates owner keys. No new runtime variable is required. LOCAL_MONGO_TEST enables tests only.
+
+## Explicit webhook cutover
+
+Review startup never registers a webhook. After migration acceptance, stop the previous consumer, start the Go service, check its health and run `./bin/postbot register-webhook` once with the target environment. This mode exits without starting a worker. It verifies bot identity, preserves pending updates, requests five connections and checks the resulting URL and connection count. An unconfirmed registration requires operator review. Do not run against the production bot during migration.

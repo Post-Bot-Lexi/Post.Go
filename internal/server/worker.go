@@ -196,8 +196,27 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					state = "review"
 				}
 			}
-			if p["reply_markup"] != nil {
-				_, e = s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}, M{"$set": M{"mid": m.ID, "actions": actions}}, options.UpdateOne().SetUpsert(true))
+			if s.Owners[v.User] {
+				key := M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}
+				var old struct{ Mid, Preview int64 }
+				var input int64
+				if u.Message != nil {
+					input = u.Message.ID
+				}
+				if method == "sendRichMessage" {
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"preview": m.ID}}).Decode(&old)
+					if e == nil {
+						s.cleanAuto(ctx, v.User, m.ID, old.Preview)
+					}
+				} else if p["reply_markup"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"mid": m.ID, "actions": actions}, "$unset": M{"preview": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					if errors.Is(e, mongo.ErrNoDocuments) {
+						e = nil
+					}
+					if e == nil {
+						s.cleanAuto(ctx, v.User, m.ID, old.Mid, old.Preview, input)
+					}
+				}
 				if e == nil && u.Callback != nil && strings.HasSuffix(u.Callback.Data, ":pick") {
 					e = s.openPicker(ctx, v.User, m.ID)
 				}

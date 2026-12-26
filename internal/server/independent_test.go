@@ -125,3 +125,24 @@ func TestUnavailableRunnerPreservesQueue(t *testing.T) {
 		t.Fatal(after, h.calls)
 	}
 }
+
+func TestFreshPanelCleanup(t *testing.T) {
+	h := fixture(t)
+	h.command("/start")
+	mid := h.next
+	h.command("/post")
+	if len(h.calls) != 2 || h.calls[0].Method != "sendMessage" || h.calls[1].Method != "deleteMessages" || fmt.Sprint(h.calls[1].Body["message_ids"]) != fmt.Sprintf("[%d 2]", mid) {
+		t.Fatal(h.calls)
+	}
+	h.calls = nil
+	h.fail = `{"ok":false,"parameters":{"retry_after":40}}`
+	post(h.Server, "/webhook", update, "test")
+	v, _, err := h.Server.next(t.Context())
+	if err != nil || v.Key == "" {
+		t.Fatal(err)
+	}
+	h.process(t.Context(), v)
+	if len(h.calls) != 1 || h.calls[0].Method != "sendMessage" {
+		t.Fatal(h.calls)
+	}
+}

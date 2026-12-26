@@ -108,7 +108,7 @@ func TestPickerRoundTrip(t *testing.T) {
 	}
 	dispatch(fmt.Sprintf(`{"update_id":44,"message":{"from":{"id":7},"chat":{"id":7,"type":"private"},"chat_shared":{"request_id":%d,"chat_id":-42}}}`, saved.Picker.Group))
 	dispatch(strings.NewReplacer("42", "45", "/start", "/done").Replace(update))
-	if strings.Join(methods, " ") != "sendMessage answerCallbackQuery editMessageText sendMessage getChat getChatMember getChatMember editMessageText sendMessage deleteMessages editMessageText" {
+	if strings.Join(methods, " ") != "sendMessage deleteMessages answerCallbackQuery editMessageText sendMessage getChat getChatMember getChatMember editMessageText sendMessage deleteMessages editMessageText deleteMessages" {
 		t.Fatal(methods)
 	}
 	ids, e = s.defaults(ctx)

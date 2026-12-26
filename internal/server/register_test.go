@@ -1,0 +1,59 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"path"
+	"strings"
+	"testing"
+)
+
+func TestRegisterWebhook(t *testing.T) {
+	for _, mode := range []string{"ok", "wrong bot", "lost ack", "wrong url"} {
+		t.Run(mode, func(t *testing.T) {
+			s := setup(t)
+			s.Hook = "https://example.org/webhook"
+			s.Secret = "test"
+			writes := 0
+			s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+				var data M
+				if e := json.NewDecoder(r.Body).Decode(&data); e != nil {
+					t.Fatal(e)
+				}
+				var out string
+				switch path.Base(r.URL.Path) {
+				case "getMe":
+					id := s.Bot
+					if mode == "wrong bot" {
+						id++
+					}
+					out = fmt.Sprintf(`{"ok":true,"result":{"id":%d,"is_bot":true}}`, id)
+				case "setWebhook":
+					writes++
+					if data["secret_token"] != "test" || data["url"] != s.Hook || data["drop_pending_updates"] != false || data["max_connections"] != float64(5) {
+						t.Fatal("wrong webhook options")
+					}
+					out = `{"ok":true,"result":true}`
+					if mode == "lost ack" {
+						out = ""
+					}
+				case "getWebhookInfo":
+					url := s.Hook
+					if mode == "wrong url" {
+						url += "/old"
+					}
+					out = fmt.Sprintf(`{"ok":true,"result":{"url":%q,"max_connections":5}}`, url)
+				default:
+					t.Fatal("unexpected request")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(out))}, nil
+			})}
+			err := s.RegisterWebhook(t.Context())
+			if (err == nil) != (mode == "ok") || writes > 1 || (mode == "wrong bot") != (writes == 0) {
+				t.Fatal(err, writes)
+			}
+		})
+	}
+}
