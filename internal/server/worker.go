@@ -149,32 +149,14 @@ func shortPanelHint(title string, rows [][]M) string {
 	case "replace links":
 		return "Select a Telegram username to change its links in the selected posts."
 	}
-	var labels []string
 	for _, row := range rows {
-		for _, b := range row {
-			if b["copy_text"] != nil {
+		for _, item := range row {
+			if item["copy_text"] != nil {
 				return "Tap a copy button to save its value to your clipboard."
 			}
-			if label, ok := b["text"].(string); ok && b["callback_data"] != nil {
-				labels = append(labels, label)
-			}
 		}
 	}
-	actions := strings.Join(labels, " ")
-	for _, hint := range []struct{ action, text string }{
-		{"ꜱᴛᴀʀᴛ", "Review the saved tasks before tapping Start to process the queue."},
-		{"ʀᴇᴍᴏᴠᴇ", "Select the item you want to remove from this list."},
-		{"ᴄᴏɴғɪʀᴍ", "Review the details above before confirming this action."},
-		{"ᴘʀᴇᴠɪᴇᴡ", "Open the preview to check the formatting before saving."},
-		{"ʀᴇᴛʀʏ", "Check the details above and retry the failed operation."},
-		{"✚ ᴀᴅᴅ", "Use the Add button to include another item in this list."},
-		{"❮❮", "Tap Back to return to the previous page without making further changes."},
-	} {
-		if strings.Contains(actions, hint.action) {
-			return hint.text
-		}
-	}
-	return "Select one of the options below to continue with " + strings.ToLower(panelTags.ReplaceAllString(title, "")) + "."
+	return ""
 }
 
 func panel(uid int64, title, body string, rows ...[]M) M {
