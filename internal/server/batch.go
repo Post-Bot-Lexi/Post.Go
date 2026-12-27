@@ -207,7 +207,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 			label = html.EscapeString(string(rawLabel[:min(1400, len(rawLabel))]))
 			controls = []M{button("Replace Button layout", "fake_layout"), button("Remove", "fake_clear")}
 		}
-		return show("Fake Buttons settings", note+"Button layout · "+label, controls, []M{button("Back", "settings")})
+		return show("Fake Buttons settings", note+"Forward a post with URL or copy buttons to configure the reusable button layout.\nButton layout · "+label, controls, []M{button("Back", "settings")})
 	}
 	layout := func(note string) (string, M, error) {
 		f = conversation{Step: "batch_layout"}
@@ -242,7 +242,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		return show("Fake buttons", "Forward one or more channel posts here. A confirmation appears 1 second after your latest forwarded post.", back)
 	case "replace_media":
 		f = conversation{Step: "batch_media", Batch: editBatch{Kind: action}}
-		return show("Replace media", "Send one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.", back)
+		return show("Replace media", "Send one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.")
 	}
 	b := &f.Batch
 	if action == "batch_apply" && f.Step == "batch_collect" && len(b.Posts) > 0 {
