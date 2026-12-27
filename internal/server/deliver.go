@@ -456,17 +456,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			finished = M{"$unset": M{"data": "", "queue": "", "preview": ""}, "$set": M{"flow": conversation{Step: "edit_again"}, "mid": x.j.Mid}}
 		}
 		if c.Job+1 == len(q.Jobs) && strings.HasPrefix(q.Kind, "copy_") && len(x.j.Final) > 0 && c.Phase == "report" {
-			reportBody := strings.TrimPrefix(report, fmt.Sprintf("COPY MESSAGES · TASK %d\n", c.Job+1))
-			reportBody = strings.Replace(reportBody, "✨ Complete", "Complete ✨", 1)
-			body := reportBody + "\n\nNext task? Last: " + copyLabels(x.j.Final, q.Config.Titles)
-			p := panel(v.User, fmt.Sprintf("Copy messages · Task %d", c.Job+1), body, copyChoiceRow("launch:copy_last", "launch:copy_messages"), []M{button("Back", "root")})
-			p["message_id"] = x.j.Mid
-			actions := panelActions(p, v.Seq)
-			if _, ok := x.call("editMessageText", p); !ok {
+			report = "✨ Copy completed successfully."
+			finished = M{"$unset": M{"data": "", "queue": ""}, "$set": M{"mid": x.j.Mid, "flow": conversation{Step: "copy_complete", Recipients: x.j.Final}}}
+			if !x.report(report) {
 				return
 			}
-			finished = M{"$unset": M{"data": "", "queue": ""}, "$set": M{"mid": x.j.Mid, "actions": actions, "flow": conversation{Step: "copy_complete", Recipients: x.j.Final}}}
-		} else if q.Kind == "edit" && c.Phase == "report" {
+		else if q.Kind == "edit" && c.Phase == "report" {
 			p := headedPrompt(v.User, "Edit Post", editInstructions+"\n\n"+report)
 			p["message_id"] = x.j.Mid
 			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
