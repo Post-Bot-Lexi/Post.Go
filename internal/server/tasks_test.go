@@ -189,7 +189,7 @@ func TestNativeTaskReports(t *testing.T) {
 					links += strings.Count(fmt.Sprint(call.Body["reply_markup"]), "FileBot?start=")
 				case "editMessageText":
 					text := call.Body["text"].(string)
-					if strings.Contains(text, "Delivery complete") || strings.Contains(text, "Range complete") || strings.Contains(text, "✨ Complete") || strings.Contains(text, "Complete ✨") || strings.Contains(text, "COPY MESSAGES · TASK") && strings.Contains(text, "Complete") {
+					if strings.HasPrefix(k, "copy") && strings.Contains(text, "✨ Copy completed successfully.") || strings.Contains(text, "Delivery complete") || strings.Contains(text, "Range complete") || strings.Contains(text, "✨ Complete") || strings.Contains(text, "Complete ✨") {
 						reports = append(reports, int64(call.Body["message_id"].(float64)))
 					}
 				}
