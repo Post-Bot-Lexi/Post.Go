@@ -19,6 +19,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+const checkChats = "ᴄʜᴇᴄᴋ ᴄʜᴀᴛꜱ"
+const bulkHelp = "Send one chat per line across as many messages as needed. Tap Check Chats when the list is complete."
 const addedChats = "ᴀᴅᴅᴇᴅ ᴄʜᴀᴛs"
 
 type seasonRef struct{ Chat, Message, Expires int64 }
@@ -98,8 +100,11 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 	}
 	var p M
 	switch op {
-	case "add", "edit", "season":
+	case "add", "edit", "season", "bulk":
 		body := "Send the chat name, chat ID and Link Bot URL in any order. Use one line per chat."
+		if op == "bulk" {
+			body = bulkHelp
+		}
 		if op == "season" {
 			body = "Send the season number and a Telegram post link for the season details."
 		}
@@ -137,7 +142,7 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 		if len(nav) > 0 {
 			kb = append(kb, nav)
 		}
-		kb = append(kb, []M{button("✚ Add chat", fmt.Sprintf("dir:add:%d", offset))}, []M{button("Back", "settings")})
+		kb = append(kb, []M{button("✚ Add chat", fmt.Sprintf("dir:add:%d", offset)), button("Import list", fmt.Sprintf("dir:bulk:%d", offset))}, []M{button("Back", "settings")})
 		p = panel(uid, "Chats", fmt.Sprintf("Manage delivery chats, Link Bot URLs and saved season messages.\nSaved chats: %d", len(rows)), kb...)
 	}
 	p["message_id"] = mid
@@ -182,6 +187,28 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 		}
 	} else {
 		lines := strings.Split(strings.TrimSpace(m.Text), "\n")
+		if parts[1] == "bulk" {
+			if m.Text != checkChats {
+				if m.Shared != nil || m.OriginID != 0 || strings.TrimSpace(m.Text) == "" {
+					return prompt("Send one line per chat, including the chat ID and Link Bot URL.")
+				}
+				for _, line := range lines {
+					if strings.TrimSpace(line) != "" {
+						p.ImportRows = append(p.ImportRows, line)
+					}
+				}
+				k := s.pickerKey(uid)
+				k["picker.opening"] = p.Opening
+				if _, e := s.DB.Collection("go_pickers_v1").UpdateOne(ctx, k, M{"$set": M{"picker.importrows": p.ImportRows}}); e != nil {
+					return "", nil, true, e
+				}
+				return prompt(fmt.Sprintf("%s\nRows received: %d", bulkHelp, len(p.ImportRows)))
+			}
+			if len(p.ImportRows) == 0 {
+				return prompt("Send the chat list first.")
+			}
+			lines = p.ImportRows
+		}
 		var request int64
 		if m.Shared != nil {
 			lines = []string{fmt.Sprint(m.Shared.Chat)}
@@ -192,7 +219,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 		if id != 0 && len(lines) > 1 {
 			return prompt("Edit one chat at a time.")
 		}
-		if len(lines) > 1 {
+		if len(lines) > 1 || parts[1] == "bulk" {
 			var check Message
 			res := s.nested(ctx, "sendMessage", autoPrompt(uid, "Checking..."))
 			if res.OK && json.Unmarshal(res.Result, &check) == nil && check.ID > 0 {
@@ -222,7 +249,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 						r.Link = rows[0].Link
 					}
 				}
-				if len(lines) == 1 {
+				if len(lines) == 1 && parts[1] != "bulk" {
 					if r.ID == 0 && ref == nil {
 						r.ID = p.Pending.ID
 					}
@@ -262,7 +289,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 						missing = append(missing, "Link Bot URL")
 					}
 					if len(missing) > 0 {
-						if len(lines) == 1 {
+						if len(lines) == 1 && parts[1] != "bulk" {
 							k := s.pickerKey(uid)
 							k["picker.opening"] = p.Opening
 							if _, err := s.DB.Collection("go_pickers_v1").UpdateOne(ctx, k, M{"$set": M{"picker.pending": r}}); err != nil {
@@ -279,7 +306,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 				}
 			}
 			if e != nil {
-				if len(lines) == 1 {
+				if len(lines) == 1 && parts[1] != "bulk" {
 					return prompt(e.Error())
 				}
 				failed = append(failed, fmt.Sprint(i+1))

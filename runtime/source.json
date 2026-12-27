@@ -1,5 +1,5 @@
 {
-  "commit": "0f75a0bf1b475707775d15d9ad3629ad2ad88c04",
+  "commit": "6eccaf35b0edbf716510909e8a4b51da0fb232f4",
   "files": {
     "bot.py": "9161ad32c3940406286de4290ae39fec0ddeae5257c2dbf78c5d5becd2bc98a1",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -18,7 +18,7 @@
     "features/auto_settings.py": "82cd2844e51dc69518be7c0f474d32c06835c8f27b5f216ed2a0e436868e366c",
     "features/caption_details.py": "b2a85e69b18b2eeeb8ceac128a8f49edb47838a0485d0ea4933ee295abb72231",
     "features/change.py": "088fefaa13d5665fde5e6b7cbc48647614d4ebecfbf5be9fc7817346589a25ce",
-    "features/chats.py": "0956840b002bece79554c3dc8ef67e81ad7e86a3656b756c9a659a6c4a309bb7",
+    "features/chats.py": "d6d123707eed37a38b6fdb531d8daea3813f9abfdfc7302f1c1ec8b5fdc76f7a",
     "features/copy_queue.py": "0c875acbf8f996cc168bebf0223302599db43844b216f8f8187f6d449543cb32",
     "features/destination_picker.py": "75c1158bd516640d4379ea93ad3ec1efb38f7828d2a665e3ffa7b4a9ab45e9e8",
     "features/fake.py": "323a4c979ac2f1e80dc3eebcdd0fad2a646e41330df4ea2c0b02c34bdfb08df8",

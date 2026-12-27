@@ -60,3 +60,32 @@ func TestDirectoryPicker(t *testing.T) {
 		t.Fatal(rows, e, h.calls)
 	}
 }
+
+func TestDirectoryImportParts(t *testing.T) {
+	h := newNative(t)
+	h.command("/settings")
+	h.harness.tap("dir:list:0")
+	h.harness.tap("dir:bulk:0")
+	for n := range 4 {
+		batch := ""
+		for i := range 40 {
+			k := 40*n + i
+			batch += fmt.Sprintf("%d. Sky %d Hindi / -100%d / https://t.me/DemoBot?start=Sample%d\n", k+1, k, 2100000000+k, k)
+		}
+		h.command(batch)
+	}
+	h.command(checkChats)
+	rows, e := h.directory(t.Context(), M{}, 0)
+	if e != nil || len(rows) != 160 {
+		t.Fatal(len(rows), e, h.calls)
+	}
+	count := 0
+	for _, c := range h.calls {
+		if c.Method == "sendMessage" && c.Body["text"] == "<i>Checking...</i>" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatal(count)
+	}
+}
