@@ -17,6 +17,7 @@ func TestTelegramPublication(t *testing.T) {
 			mid := h.ui().Mid
 			h.harness.tap("new")
 			pid := fmt.Sprintf("go_12_%d", h.seq)
+			h.command("Post")
 			h.harness.tap("capture:" + pid)
 			msg := M{"reply_markup": M{"inline_keyboard": [][]M{{{"text": "Keep My Font", "url": "https://example.org", "style": "success"}, {"text": "Owner button", "callback_data": "Original_Action"}}}}}
 			entities := []M{{"type": "bold", "offset": 0, "length": 4}}
@@ -32,6 +33,8 @@ func TestTelegramPublication(t *testing.T) {
 				msg["caption_entities"] = entities
 			}
 			h.dispatch(msg)
+			h.command("https://fresh.example")
+			h.command("https://second.example")
 			verify := func(dest int64) {
 				t.Helper()
 				for _, c := range h.calls {
@@ -39,7 +42,7 @@ func TestTelegramPublication(t *testing.T) {
 						continue
 					}
 					b := fmt.Sprint(c.Body)
-					if !strings.Contains(b, "Keep My Font") || c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)[0].([]any)[1].(map[string]any)["callback_data"] != "Original_Action" || !strings.Contains(b, "bold") || !strings.Contains(b, "Test content") || kind != "text" && c.Body[kind] != "id_123" {
+					if !strings.Contains(b, "Keep My Font") || c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)[0].([]any)[1].(map[string]any)["url"] != "https://second.example" || strings.Contains(b, "Original_Action") || !strings.Contains(b, "https://fresh.example") || !strings.Contains(b, "bold") || !strings.Contains(b, "Test content") || kind != "text" && c.Body[kind] != "id_123" {
 						t.Fatal(c)
 					}
 					return
@@ -82,6 +85,7 @@ func TestLegacyAlbumPublication(t *testing.T) {
 	mid := h.ui().Mid
 	h.harness.tap("new")
 	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	_, e := h.DB.Collection("drafts").UpdateOne(ctx, h.scope(7, id), M{"$set": M{"data.title": "Caption", "data.media_items": []M{{"type": "photo", "file_id": "poster"}, {"type": "video", "file_id": "clip"}}}})
 	if e != nil {
 		t.Fatal(e)
@@ -124,6 +128,7 @@ func TestDraftTargetsIsolation(t *testing.T) {
 	mid := h.ui().Mid
 	h.harness.tap("new")
 	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	h.harness.tap("targets:" + id)
 	h.command("1234567890")
 	h.command("1234567891")
@@ -166,6 +171,7 @@ func TestTelegramAlbumCapture(t *testing.T) {
 	mid := h.ui().Mid
 	h.harness.tap("new")
 	pid := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	h.harness.tap("capture:" + pid)
 	for _, caption := range []string{"First", "Second"} {
 		h.dispatch(M{"media_group_id": "group1", "audio": M{"file_id": "file" + caption}, "caption": caption, "caption_entities": []M{{"type": "italic", "offset": 0, "length": 4}}})

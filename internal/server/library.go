@@ -20,14 +20,17 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 		page = 0
 	}
 	const size = 6
-	cur, e := s.DB.Collection("drafts").Find(ctx, libraryFilter(uid, s.Bot), options.Find().SetProjection(M{"id": 1, "data.name": 1, "data.title": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}}).SetSkip(int64(page*size)).SetLimit(size+1))
+	cur, e := s.DB.Collection("drafts").Find(ctx, libraryFilter(uid, s.Bot), options.Find().SetProjection(M{"id": 1, "data.name": 1, "data.name_entities": 1, "data.title": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}}).SetSkip(int64(page*size)).SetLimit(size+1))
 	if e != nil {
 		return nil, e
 	}
 	defer cur.Close(ctx)
 	var docs []struct {
 		ID   string
-		Data struct{ Name, Title string }
+		Data struct {
+			Name, Title string
+			Entities    []M `bson:"name_entities"`
+		}
 	}
 	if e = cur.All(ctx, &docs); e != nil {
 		return nil, e
@@ -47,14 +50,21 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 			label = fmt.Sprintf("ᴅʀᴀғᴛ %d", page*size+i+1)
 		}
 		r := []rune(label)
-		if len(r) > 36 {
-			label = string(r[:35]) + "…"
+		if len(r) > 45 {
+			label = string(r[:44]) + "…"
 		}
 		data := fmt.Sprintf("open:%d:%s", page, d.ID)
 		if len(data) > 52 {
 			continue
 		}
-		rows = append(rows, []M{button(label, data)})
+		b := M{"text": label, "callback_data": data}
+		for _, entity := range d.Data.Entities {
+			if icon, ok := entity["custom_emoji_id"].(string); ok && icon != "" {
+				b["icon_custom_emoji_id"] = icon
+				break
+			}
+		}
+		rows = append(rows, []M{b})
 	}
 	var nav []M
 	if page > 0 {

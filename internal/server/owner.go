@@ -71,11 +71,11 @@ func (s *Server) visitor(ctx context.Context, uid int64, start bool) M {
 	if e != nil {
 		return deny
 	}
-	if doc["public_mode"] == true || s.DB.Collection("bot_users").FindOne(ctx, M{"telegram_id": uid, "active": true, "$or": bson.A{M{"expires_at": nil}, M{"expires_at": M{"$gt": time.Now().UTC().Format(time.RFC3339Nano)}}}}).Err() == nil {
+	if s.canPost(ctx, uid) {
 		if start {
-			return s.profilePanel(uid, "Manage Bot", startGuide)
+			return memberHome(uid, s)
 		}
-		return autoPrompt(uid, "Your account has access. Only the owner can manage this bot.")
+		return autoPrompt(uid, "Open /start to use Font and Post.")
 	}
 	if raw, ok := doc["non_user_message"].(bson.D); ok {
 		v := M{}

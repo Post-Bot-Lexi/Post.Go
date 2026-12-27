@@ -28,21 +28,19 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 	if deliveryMethod(p) == "" {
 		return show("Save a valid post in the Virtual Editor before publishing it.")
 	}
-	var draft struct {
-		Data struct{ Targets []struct{ ID any } }
-	}
+	var draft Draft
 	if err = s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, pid)).Decode(&draft); err != nil {
 		return "", nil, err
 	}
 	var ids []int64
 	for _, t := range draft.Data.Targets {
-		id, e := strconv.ParseInt(fmt.Sprint(t.ID), 10, 64)
+		id, e := strconv.ParseInt(fmt.Sprint(t["id"]), 10, 64)
 		if e == nil && id < 0 && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
 	if len(ids) == 0 {
-		defaults, e := s.defaults(ctx)
+		defaults, e := s.postDefaults(ctx, uid)
 		if e != nil {
 			return "", nil, e
 		}
@@ -54,7 +52,10 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 		}
 	}
 	if len(ids) == 0 {
-		return show("Choose your destinations in /post_settings before publishing this draft.")
+		return show("Choose destinations before publishing this draft.", []M{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+pid)})
+	}
+	if len(ids) > 10 {
+		return show("Choose up to ten destinations for this draft.")
 	}
 	delete(p, "chat_id")
 	text := "Confirm publication of the saved version to these destinations."
@@ -62,7 +63,7 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 		text += fmt.Sprintf("\n%d", id)
 	}
 	method, panelData, err := show(text, []M{button("ᴘᴜʙʟɪꜱʜ", "publish:"+pid)})
-	panelData["_flow"] = conversation{Step: "publication", Link: pid, Recipients: ids, Rendered: p}
+	panelData["_flow"] = conversation{Step: "publication", Link: pid, Recipients: ids, Rendered: p, CountPost: countTokenInTitle(draft.Data.Title + "\n" + draft.Data.Heading + "\n" + draft.Data.Body)}
 	return method, panelData, err
 }
 func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid string) (string, M, error) {
@@ -90,6 +91,14 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 	}
 	i := len(row.Published) / len(parts)
 	if i < len(f.Recipients) {
+		if !s.Owners[v.User] {
+			selector := Picker{User: v.User, Page: "targets:" + pid}
+			if err := s.selectDestination(ctx, &selector, v.User, 0, f.Recipients[i], 1); err != nil {
+				p := panel(v.User, "Publication paused", "Check your permissions in the destination before continuing. Verify any earlier deliveries before sending again.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+pid)})
+				p["message_id"] = mid
+				return "editMessageText", p, nil
+			}
+		}
 		payload := parts[len(row.Published)%len(parts)]
 		payload["chat_id"] = f.Recipients[i]
 		r := s.api(ctx, deliveryMethod(payload), payload)
@@ -107,6 +116,13 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 				return "", nil, errors.New("lost publication claim")
 			}
 			return "editMessageText", p, nil
+		}
+		if f.CountPost && len(row.Published)+1 == len(parts) {
+			key := s.scope(v.User, pid)
+			key["last_counter_update"] = M{"$ne": v.Key}
+			if _, err := s.DB.Collection("drafts").UpdateOne(ctx, key, M{"$inc": M{"data.title_count": 1}, "$set": M{"last_counter_update": v.Key}}); err != nil {
+				return "", nil, err
+			}
 		}
 		return "wait", M{"due": time.Now().UTC(), "published": append(row.Published, sent.ID), "targets": f.Recipients, "draft": pid}, nil
 	}

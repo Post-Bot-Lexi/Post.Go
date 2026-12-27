@@ -55,7 +55,7 @@ func importLabels(rows [][]M) ([]publishedButton, []int) {
 
 func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversation, m *Message) (string, M, error) {
 	uid := v.User
-	if !s.Owners[uid] || mid <= 0 {
+	if !s.canPost(ctx, uid) || mid <= 0 {
 		return "", nil, nil
 	}
 	show := func(p M) (string, M, error) {
@@ -68,30 +68,44 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 	if f.Step == "post_import" {
 		item, ok := extraFromMessage(m)
 		if !ok || item.Kind == "sticker" || item.Kind == "video_note" {
+			if f.Link != "" {
+				return s.captureDraft(ctx, uid, mid, f.Link)
+			}
 			return show(importPrompt(uid, "This post contains no supported text or media. "))
-		}
-		targets, err := s.defaults(ctx)
-		if err != nil {
-			return "", nil, err
 		}
 		rows := m.Markup.Rows
 		if len(rows) == 0 && m.OriginID < 0 && m.OriginMessage > 0 {
 			rows, _ = s.buttons.lookup(m.OriginID, m.OriginMessage)
 		}
 		items, sizes := importLabels(rows)
-		f = conversation{Step: "post_link", Link: fmt.Sprintf("go_%d_%d", s.Bot, v.Seq)}
-		data := M{"id": f.Link, "name": "Imported Post", "targets": targets, "title": item.Text, "title_entities": item.Entities, "button_items": items, "button_row_formats": sizes}
+		data := M{"title": item.Text, "title_entities": item.Entities, "button_items": items, "button_row_formats": sizes, "buttons": nil, "media": nil, "media_items": nil, "buttons_mode": "inline", "video_cover_id": "", "embed_url": "", "rich_title_format": "", "title_count": 0}
 		if item.ID != "" {
 			data["media_items"] = []M{{"type": item.Kind, "file_id": item.ID}}
 		}
-		_, err = col.UpdateOne(ctx, s.scope(uid, f.Link), M{"$setOnInsert": M{"data": data, "created_at": now, "updated_at": now}}, options.UpdateOne().SetUpsert(true))
-		if err != nil {
-			return "", nil, err
+		if f.Link == "" {
+			f.Link = fmt.Sprintf("go_%d_%d", s.Bot, v.Seq)
+			targets, err := s.postDefaults(ctx, uid)
+			if err != nil {
+				return "", nil, err
+			}
+			data["id"], data["name"], data["targets"] = f.Link, "Imported Post", targets
+			_, err = col.UpdateOne(ctx, s.scope(uid, f.Link), M{"$setOnInsert": M{"data": data, "created_at": now, "updated_at": now}}, options.UpdateOne().SetUpsert(true))
+			if err != nil {
+				return "", nil, err
+			}
+		} else {
+			set := M{"updated_at": now}
+			for k, val := range data {
+				set["data."+k] = val
+			}
+			if _, err := col.UpdateOne(ctx, s.scope(uid, f.Link), M{"$set": set}); err != nil {
+				return "", nil, err
+			}
 		}
+		f.Step = "post_link"
 	} else if m != nil {
 		value := strings.TrimSpace(m.Text)
-		u, err := url.Parse(value)
-		if err != nil || len(value) > 2048 || strings.ContainsAny(value, " \t\r\n") || !(webURL(value) || u.Scheme == "tg" && u.Hostname() != "" && u.User == nil) {
+		if !validPostLink(value) {
 			notice = "Send a valid https://, http:// or tg:// link. "
 		} else {
 			key := s.scope(uid, f.Link)
@@ -126,4 +140,95 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 		return "", nil, err
 	}
 	return show(p)
+}
+
+func destinationLabels(d Draft) string {
+	var names []string
+	for _, t := range d.Data.Targets {
+		name, _ := t["title"].(string)
+		if name == "" {
+			name = fmt.Sprint(t["id"])
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return "None"
+	}
+	return strings.Join(names, ", ")
+}
+
+func draftLabels(d Draft) ([]publishedButton, []int) {
+	items, sizes := d.Data.ButtonItems, d.Data.RowSizes
+	if len(items) == 0 {
+		sizes = nil
+		for _, row := range d.Data.Buttons {
+			items = append(items, row...)
+			sizes = append(sizes, len(row))
+		}
+	}
+	return items, sizes
+}
+
+func validPostLink(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && len(value) <= 2048 && !strings.ContainsAny(value, " \t\r\n") && (webURL(value) || u.Scheme == "tg" && u.Hostname() != "" && u.User == nil)
+}
+
+func (s *Server) linkMenu(ctx context.Context, uid, mid int64, id string, index int) (string, M, error) {
+	var d Draft
+	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); err != nil {
+		return "", nil, err
+	}
+	items, _ := draftLabels(d)
+	rows := [][]M{}
+	body := "Choose a button to replace its link."
+	if len(items) == 0 {
+		body = "Add a button first."
+		rows = append(rows, []M{button("✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ", "lay:add:"+id)})
+	}
+	for i, b := range items {
+		if b.Kind == "url" && b.URL == "" && index < 0 {
+			return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id}, nil)
+		}
+		rows = append(rows, []M{{"text": b.Text, "callback_data": fmt.Sprintf("setlink:%d:%s", i, id)}})
+	}
+	if index >= 0 && index < len(items) {
+		body = "Send a new URL for " + html.EscapeString(items[index].Text) + "."
+		rows = nil
+	}
+	p := panel(uid, "Links", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})...)
+	if index >= 0 && index < len(items) {
+		p["_flow"] = conversation{Step: "replace_link", Link: id, LinkIndex: index}
+	}
+	p["message_id"] = mid
+	return "editMessageText", p, nil
+}
+
+func (s *Server) updateLink(ctx context.Context, uid, mid int64, f conversation, value string) (string, M, error) {
+	value = strings.TrimSpace(value)
+	if !validPostLink(value) {
+		return s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex)
+	}
+	col := s.DB.Collection("drafts")
+	key := s.scope(uid, f.Link)
+	var d Draft
+	if err := col.FindOne(ctx, key).Decode(&d); err != nil {
+		return "", nil, err
+	}
+	items, sizes := draftLabels(d)
+	if f.LinkIndex < 0 || f.LinkIndex >= len(items) {
+		return s.linkMenu(ctx, uid, mid, f.Link, -1)
+	}
+	b := &items[f.LinkIndex]
+	b.Kind, b.URL, b.Copy, b.Data, b.Callback = "url", value, nil, "", ""
+	_, err := col.UpdateOne(ctx, key, M{"$set": M{"data.button_items": items, "data.button_row_formats": sizes, "data.buttons": nil, "updated_at": time.Now().UTC()}})
+	if err != nil {
+		return "", nil, err
+	}
+	p, err := s.builder(ctx, uid, f.Link, "post", "✨ Link updated. ")
+	if err != nil {
+		return "", nil, err
+	}
+	p["message_id"] = mid
+	return "editMessageText", p, nil
 }

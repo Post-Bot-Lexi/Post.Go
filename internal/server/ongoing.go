@@ -28,6 +28,7 @@ type ongConfig struct {
 }
 type conversation struct {
 	LinkIndex  int
+	CountPost  bool
 	AlbumID    string
 	AlbumItems []albumPart
 	Grant      ownerGrant
@@ -121,6 +122,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
+	if !s.Owners[uid] && !memberFlow(f.Step) {
+		return "", nil, nil
+	}
 	if strings.HasPrefix(f.Step, "fmt:input:") && m != nil {
 		return s.formatPanel(ctx, v.User, mid, f.Step, m)
 	}
@@ -137,7 +141,11 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		if m.Album != "" || f.AlbumID != "" {
 			return s.captureAlbum(ctx, v.User, mid, f, m)
 		}
-		return s.captureDraft(ctx, v.User, mid, f.Link, m)
+		f.Step = "post_import"
+		return s.importPost(ctx, v, mid, f, m)
+	}
+	if f.Step == "replace_link" && m != nil {
+		return s.updateLink(ctx, uid, mid, f, m.Text)
 	}
 	if (f.Step == "post_import" || f.Step == "post_link") && m != nil {
 		return s.importPost(ctx, v, mid, f, m)

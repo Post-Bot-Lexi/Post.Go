@@ -15,6 +15,7 @@ func TestMediaSequenceCheckpoints(t *testing.T) {
 	h.command("/post")
 	h.harness.tap("new")
 	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	items := []M{{"type": "video", "file_id": "first"}, {"type": "video", "file_id": "second", "caption": "Next"}}
 	if _, e := h.DB.Collection("drafts").UpdateOne(ctx, h.scope(7, id), M{"$set": M{"data.title": "Original", "data.media_items": items, "data.media_layout": "separate"}}); e != nil {
 		t.Fatal(e)

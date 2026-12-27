@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -91,14 +92,22 @@ func panel(uid int64, title, body string, rows ...[]M) M {
 }
 func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
 	if !s.Owners[v.User] {
-		return "sendMessage", s.visitor(ctx, v.User, u.Message != nil && u.Message.Text == "/start"), nil
+		if !s.canPost(ctx, v.User) {
+			return "sendMessage", s.visitor(ctx, v.User, false), nil
+		}
+		if m := u.Message; m != nil && m.OriginID == 0 && !m.privateForward() && strings.HasPrefix(m.Text, "/") {
+			if m.Text == "/start" {
+				return "sendMessage", memberHome(v.User, s), nil
+			}
+			return "", nil, nil
+		}
 	}
 	if m := u.Message; m.privateForward() {
 		ui, err := s.readUI(ctx, v.User)
-		if err != nil || ui.Flow.Step != "post_import" {
+		if err != nil || ui.Flow.Step != "post_import" && ui.Flow.Step != "capture" && ui.Flow.Step != "layout_import" {
 			return "", nil, err
 		}
-		return s.importPost(ctx, v, ui.Mid, ui.Flow, m)
+		return s.ongoing(ctx, v, m, "", ui.Mid)
 	}
 	action := ""
 	mid := int64(0)
@@ -114,6 +123,17 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, e
 		}
 		_, action, _ = strings.Cut(cb.Data, ":")
+		if !s.Owners[v.User] && !memberAction(action) {
+			return "", nil, nil
+		}
+		if tail, ok := strings.CutPrefix(action, "setlink:"); ok {
+			raw, id, _ := strings.Cut(tail, ":")
+			i, err := strconv.Atoi(raw)
+			if err != nil {
+				return "", nil, err
+			}
+			return s.linkMenu(ctx, v.User, mid, id, i)
+		}
 		if tail, ok := strings.CutPrefix(action, "postop:"); ok {
 			op, id, _ := strings.Cut(tail, ":")
 			return s.postAction(ctx, v, mid, op, id, nil)
@@ -140,7 +160,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return s.captureAlbum(ctx, v.User, mid, state.Flow, nil)
 		}
 		if pid, ok := strings.CutPrefix(action, "capture:"); ok {
-			return s.captureDraft(ctx, v.User, mid, pid, nil)
+			return s.captureDraft(ctx, v.User, mid, pid)
 		}
 		if pid, ok := strings.CutPrefix(action, "review:"); ok {
 			return s.reviewDraft(ctx, v.User, mid, pid)
@@ -166,7 +186,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		u.Message = nil
 	}
 	if strings.HasPrefix(action, "targets:") && mid > 0 {
-		p := pickerPrompt(v.User, "Draft destinations", "Select up to three chats, then confirm to replace the destinations for this draft only.")
+		p := pickerPrompt(v.User, "Draft destinations", "Select up to ten chats, then confirm to replace the destinations for this draft only.")
 		p["_details"] = action
 		p["message_id"] = mid
 		return "editMessageText", p, nil
@@ -246,7 +266,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 				return "", nil, e
 			}
 		}
-		targets, e := s.defaults(ctx)
+		targets, e := s.postDefaults(ctx, v.User)
 		if e != nil {
 			return "", nil, e
 		}
@@ -263,7 +283,11 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
 	case "root", "start":
-		p = s.ownerHome(v.User)
+		if s.Owners[v.User] {
+			p = s.ownerHome(v.User)
+		} else {
+			p = memberHome(v.User, s)
+		}
 	case "post":
 		rows := [][]M{{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ɪᴍᴘᴏʀᴛ ᴘᴏꜱᴛꜱ", "post_import")}, {button("ᴅʀᴀꜰᴛꜱ", "drafts")}}
 		if mid > 0 {
@@ -284,7 +308,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if existing {
 			pid = draftID
 		} else if action == "new" {
-			targets, e := s.defaults(ctx)
+			targets, e := s.postDefaults(ctx, v.User)
 			if e != nil {
 				return "", nil, e
 			}
@@ -296,6 +320,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, nil
 		}
 		var err error
+		if action == "new" {
+			return s.postAction(ctx, v, mid, "name", pid, nil)
+		}
 		p, err = s.builder(ctx, v.User, pid, fallback, "")
 		if err != nil {
 			return "", nil, err
@@ -385,7 +412,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_details")
 		root := ""
 		preview := u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:")
-		if !preview && s.NativeQueues && s.Owners[v.User] {
+		if !preview && s.NativeQueues && s.canPost(ctx, v.User) {
 			root, e = s.rootPage(ctx, v.User, u, p)
 			if e != nil {
 				s.finish(ctx, v, "review", M{})
@@ -422,7 +449,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					state = "review"
 				}
 			}
-			if s.Owners[v.User] {
+			if s.canPost(ctx, v.User) {
 				var cleanup []int64
 				if adminPicker {
 					out := s.nested(ctx, "sendMessage", pickerControls(flow.Grant.Selector.keyboard(), pickerBack))

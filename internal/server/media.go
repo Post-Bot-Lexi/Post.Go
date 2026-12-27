@@ -41,7 +41,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	uid, _ := strconv.ParseInt(p[0], 10, 64)
 	expires, _ := strconv.ParseInt(p[3], 10, 64)
-	if !s.Owners[uid] || expires < time.Now().Unix() {
+	if !s.canPost(r.Context(), uid) || expires < time.Now().Unix() {
 		w.WriteHeader(403)
 		return
 	}

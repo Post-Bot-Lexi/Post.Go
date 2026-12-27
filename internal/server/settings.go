@@ -150,6 +150,9 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		return "", nil, true, e
 	}
 	p := d.Picker
+	if !s.Owners[uid] && (!strings.HasPrefix(p.Page, "targets:") || p.Ongoing || p.Field != "") {
+		return "", nil, true, nil
+	}
 	key["picker.opening"] = p.Opening
 	closePicker := func() error {
 		if !s.dismiss(ctx, p) {
@@ -208,9 +211,10 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	title, parent := "Default channels", "post_settings"
 	pid, draft := strings.CutPrefix(p.Page, "targets:")
 	if draft {
+		limit = 10
 		title = "Draft destinations"
 		parent = "draft:" + pid
-		notice = "Choose up to three chats and confirm the destinations for this draft only."
+		notice = "Choose up to ten chats and confirm the destinations for this draft only."
 	}
 	if p.Page == "details" {
 		limit = 1

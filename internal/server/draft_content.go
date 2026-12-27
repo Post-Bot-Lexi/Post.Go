@@ -253,35 +253,27 @@ func (d Draft) plain(uid int64, rows [][]M) (string, M, error) {
 	return deliveryMethod(p), p, nil
 }
 func countTokenInTitle(s string) bool {
-	return strings.Contains(strings.ToLower(s), "count") && formatToken.MatchString(s)
+	for _, match := range formatToken.FindAllStringSubmatch(s, -1) {
+		if countToken.MatchString(strings.ToLower(strings.Join(strings.Fields(match[1]), ""))) {
+			return true
+		}
+	}
+	return false
 }
 
-func (s *Server) captureDraft(ctx context.Context, uid, mid int64, id string, m *Message) (string, M, error) {
+func (s *Server) captureDraft(ctx context.Context, uid, mid int64, id string) (string, M, error) {
 	p := panel(uid, "Telegram post", "Send a formatted message, media item or album to replace the content in this draft.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
 	p["message_id"] = mid
 	p["_flow"] = conversation{Step: "capture", Link: id}
-	if m == nil {
-		return "editMessageText", p, nil
+	var d Draft
+	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); err != nil {
+		return "", nil, err
 	}
-	item, ok := extraFromMessage(m)
-	if !ok || item.Kind == "sticker" || item.Kind == "video_note" || m.Album != "" {
-		p["text"] = "<b><u>Tᴇʟᴇɢʀᴀᴍ ᴘᴏsᴛ</u></b>\n\n<i>Send text, a photo, a video, an animation, a voice message, audio or a document.</i>"
-		return "editMessageText", p, nil
+	if d.Data.Body != "" || d.Data.Heading != "" {
+		p = panel(uid, "Import Post", "Switch to a normal title before replacing rich content.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
+		p["message_id"] = mid
 	}
-	var media []M
-	if item.Kind != "text" {
-		media = []M{{"type": item.Kind, "file_id": item.ID}}
-	}
-	var buttons [][]M
-	for _, row := range m.Markup.Rows {
-		for _, b := range row {
-			if cb, ok := b["callback_data"]; ok {
-				b["data"] = cb
-			}
-		}
-		buttons = append(buttons, row)
-	}
-	return s.saveCaptured(ctx, uid, mid, id, item, media, buttons)
+	return "editMessageText", p, nil
 }
 func (s *Server) saveCaptured(ctx context.Context, uid, mid int64, id string, item extraItem, media []M, buttons [][]M) (string, M, error) {
 	set := M{"updated_at": time.Now(), "data.title": item.Text, "data.title_entities": item.Entities, "data.media_items": media, "data.buttons": buttons, "data.buttons_mode": "inline", "data.rich_title_format": "", "data.rich_title_content": "", "data.rich_title_title_html": "", "data.embed_url": ""}

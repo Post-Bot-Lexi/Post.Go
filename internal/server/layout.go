@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"go.mongodb.org/mongo-driver/v2/bson"
 	"net/url"
 	"strconv"
 	"strings"
@@ -12,7 +11,7 @@ import (
 
 // Layout controls are owner UI. Published button labels always come from the draft.
 func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, m *Message) (string, M, error) {
-	if mid <= 0 || !s.Owners[uid] {
+	if mid <= 0 || !s.canPost(ctx, uid) {
 		return "", nil, nil
 	}
 	var d Draft
@@ -44,21 +43,16 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			p["_flow"] = conversation{Step: "layout_import", Link: id}
 			return "editMessageText", p, nil
 		}
-		raw, err := bson.Marshal(M{"buttons": m.Markup.Rows})
-		if err != nil {
+		imported, widths := importLabels(m.Markup.Rows)
+		if len(imported) == 0 {
+			return s.layout(ctx, uid, mid, id, "import", nil)
+		}
+		previous, sizes := draftLabels(d)
+		fields := M{"data.buttons": nil, "data.button_items": append(previous, imported...), "data.button_row_formats": append(sizes, widths...), "updated_at": time.Now().UTC()}
+		if _, err := col.UpdateOne(ctx, key, M{"$set": fields}); err != nil {
 			return "", nil, err
 		}
-		var imported struct{ Buttons [][]publishedButton }
-		if e := bson.Unmarshal(raw, &imported); e != nil {
-			return "", nil, e
-		}
-		x.Buttons = imported.Buttons
-		x.ButtonItems = nil
-		x.RowSizes = nil
-		set["data.buttons"] = x.Buttons
-		set["data.button_items"] = nil
-		set["data.button_row_formats"] = nil
-		hasButtons = true
+		return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id, LinkIndex: len(previous)}, nil)
 	case "rows", "style", "primary", "danger", "success", "default":
 		if !hasButtons {
 			return "", nil, nil

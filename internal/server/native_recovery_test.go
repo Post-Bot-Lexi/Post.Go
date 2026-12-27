@@ -149,6 +149,7 @@ func TestNativePostLayout(t *testing.T) {
 	mid := h.ui().Mid
 	h.harness.tap("new")
 	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	tap := func(a string) {
 		t.Helper()
 		h.harness.tap("lay:" + a + ":" + id)
@@ -158,7 +159,6 @@ func TestNativePostLayout(t *testing.T) {
 	}
 	h.harness.tap("capture:" + id)
 	h.command("Original text")
-	h.harness.tap("draft:" + id)
 	tap("main")
 	tap("add")
 	h.command("Watch HD - example.org")
@@ -194,6 +194,7 @@ func TestNativeBuilderActions(t *testing.T) {
 	h.command("/post")
 	h.harness.tap("new")
 	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	mid := h.ui().Mid
 	tap := func(op string) {
 		t.Helper()
@@ -250,9 +251,9 @@ func TestLinkedPreviewSize(t *testing.T) {
 	h.command("/post")
 	h.harness.tap("new")
 	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	h.harness.tap("capture:" + id)
 	h.command("Hello")
-	h.harness.tap("draft:" + id)
 	tap := func(a string) { h.harness.tap("lay:" + a + ":" + id) }
 	tap("main")
 	tap("url")
@@ -356,13 +357,16 @@ func TestButtonImportStyleAndRows(t *testing.T) {
 	h.command("/post")
 	h.harness.tap("new")
 	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
 	h.harness.tap("capture:" + id)
 	h.command("Hello")
-	h.harness.tap("draft:" + id)
 	tap := func(a string) { t.Helper(); h.harness.tap("lay:" + a + ":" + id) }
 	tap("main")
 	tap("import")
 	h.dispatch(M{"text": "source", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Watch HD", "url": "https://example.org"}, {"text": "Go", "callback_data": "KeepThis"}}}}})
+	h.command("https://fresh.example")
+	h.command("https://second.example")
+	tap("main")
 	tap("rows")
 	h.command("1 1")
 	tap("style")
@@ -372,7 +376,7 @@ func TestButtonImportStyleAndRows(t *testing.T) {
 		t.Fatal(e)
 	}
 	rows := p["reply_markup"].(M)["inline_keyboard"].([][]M)
-	if len(rows) != 2 || rows[0][0]["text"] != "Watch HD" || rows[1][0]["callback_data"] != "KeepThis" || rows[0][0]["style"] != "success" {
+	if len(rows) != 2 || rows[0][0]["text"] != "Watch HD" || rows[1][0]["url"] != "https://second.example" || rows[0][0]["url"] != "https://fresh.example" || rows[0][0]["style"] != "success" {
 		t.Fatal(rows)
 	}
 }

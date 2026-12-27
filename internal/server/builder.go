@@ -20,21 +20,14 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 	if e := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); e != nil {
 		return nil, e
 	}
-	link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(id)
 	btn := func(label, op string) M { return button(label, "postop:"+op+":"+id) }
 	rows := [][]M{
 		{btn("ɴᴀᴍᴇ", "name"), btn("ᴛɪᴛʟᴇ", "title")},
 		{btn("ᴛᴇᴍᴘʟᴀᴛᴇꜱ", "templates"), btn("ᴅᴜᴘʟɪᴄᴀᴛᴇ", "copy")},
-		{btn("ᴍᴇᴅɪᴀ", "media"), button("ɪᴍᴘᴏʀᴛ ᴍᴇꜱꜱᴀɢᴇ", "capture:"+id)},
-		{button("ᴘᴏꜱᴛ ʟᴀʏᴏᴜᴛ", "lay:main:"+id), button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "targets:"+id)},
-		{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}},
-		{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)},
-	}
-	for _, b := range d.Data.ButtonItems {
-		if b.Kind == "url" && b.URL == "" {
-			rows = append(rows, []M{btn("ʀᴇꜱᴜᴍᴇ ʟɪɴᴋꜱ", "links")})
-			break
-		}
+		{btn("ᴍᴇᴅɪᴀ", "media"), button("ɪᴍᴘᴏʀᴛ", "capture:"+id)},
+		{button("ʙᴜᴛᴛᴏɴꜱ", "lay:main:"+id), btn("ʟɪɴᴋꜱ", "links")},
+		{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+id), button("ᴘᴜʙʟɪꜱʜ", "review:"+id)},
+		{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id)},
 	}
 	media := d.Data.Single
 	if len(d.Data.Items) == 1 {
@@ -44,12 +37,16 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 		rows = append(rows, []M{btn("ᴄʜᴀɴɢᴇ ᴄᴏᴠᴇʀ", "cover")})
 	}
 	rows = append(rows, []M{btn("ᴅᴇʟᴇᴛᴇ ᴅʀᴀꜰᴛ", "delete")}, []M{button("❮❮ ʙᴀᴄᴋ", parent)})
-	return panel(uid, "Post Builder", notice+"Edit the post, check its preview and review the delivery destinations.\nDraft · "+html.EscapeString(d.Data.Name), rows...), nil
+	p := panel(uid, "Post Builder", notice+"Post Name · "+html.EscapeString(d.Data.Name)+"\nDestination · "+html.EscapeString(destinationLabels(d)), rows...)
+	if d.Data.Title != "" || d.Data.Body != "" || d.Data.Heading != "" || len(d.Data.Items) > 0 || d.Data.Single != nil {
+		p["_live"] = id
+	}
+	return p, nil
 }
 
 func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id string, m *Message) (string, M, error) {
 	uid := v.User
-	if !s.Owners[uid] || mid <= 0 {
+	if !s.canPost(ctx, uid) || mid <= 0 {
 		return "", nil, nil
 	}
 	col := s.DB.Collection("drafts")
@@ -75,13 +72,24 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 	note := "✨ Draft updated. "
 	switch op {
 	case "links":
-		return s.importPost(ctx, v, mid, conversation{Step: "post_link", Link: id}, nil)
+		return s.linkMenu(ctx, uid, mid, id, -1)
 	case "name":
-		if m == nil || strings.TrimSpace(m.Text) == "" || len([]rune(m.Text)) > 60 {
-			return ask("Draft name", "Send a name of up to 60 characters to identify this draft in your library.")
+		if m == nil || strings.TrimSpace(m.Text) == "" || len([]rune(m.Text)) > 100 {
+			return ask("Draft name", "Send a name of up to 100 characters to identify this draft in your library.")
 		}
-		set["data.name"] = strings.TrimSpace(m.Text)
-	case "title":
+		item, valid := extraFromMessage(m)
+		if !valid || item.Kind != "text" {
+			return ask("Draft name", "Send a name of up to 100 characters.")
+		}
+		set["data.name"] = m.Text
+		set["data.name_entities"] = item.Entities
+	case "title", "normal_title":
+		if m == nil && op == "title" {
+			link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(id)
+			p := panel(uid, "Post Title", "Choose a title format or send formatted text.", []M{button("ɴᴏʀᴍᴀʟ ᴛɪᴛʟᴇ", "postop:normal_title:"+id)}, []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, back)
+			p["_flow"] = conversation{Step: "postop:title", Link: id}
+			return show(p, nil)
+		}
 		if m == nil || m.Text == "" {
 			return ask("Post title", "Send the formatted text for the post title or media caption.")
 		}
@@ -89,9 +97,14 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		if !ok || item.Kind != "text" {
 			return ask("Post title", "Send formatted text to replace the title of this draft.")
 		}
+		if row.Data["title"] != item.Text {
+			set["data.title_count"] = 0
+		}
 		set["data.title"] = item.Text
 		set["data.title_entities"] = item.Entities
 		set["data.rich_title_title_html"] = ""
+		set["data.rich_title_format"] = ""
+		set["data.rich_title_content"] = ""
 	case "separate", "album", "auto":
 		set["data.media_layout"] = op
 	case "media":

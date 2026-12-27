@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	_ "embed"
@@ -55,7 +56,7 @@ func (s *Server) authenticate(raw string, now int64) int64 {
 		return 0
 	}
 	var user struct{ ID int64 }
-	if json.Unmarshal([]byte(f.Get("user")), &user) != nil || !s.Owners[user.ID] {
+	if json.Unmarshal([]byte(f.Get("user")), &user) != nil || !s.canPost(context.Background(), user.ID) {
 		return 0
 	}
 	return user.ID
@@ -135,6 +136,7 @@ type Media struct {
 type Draft struct {
 	Data struct {
 		Name, Title    string
+		Targets        []M
 		Layout         string  `bson:"media_layout"`
 		Format         string  `bson:"rich_title_format"`
 		Entities       []M     `bson:"title_entities"`

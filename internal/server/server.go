@@ -327,7 +327,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		}
 	case u.Callback != nil:
 		uid = u.Callback.From.ID
-		if u.Callback.Message.Chat.Type != "private" || uid != u.Callback.Message.Chat.ID || !s.Owners[uid] {
+		if u.Callback.Message.Chat.Type != "private" || uid != u.Callback.Message.Chat.ID || !s.canPost(r.Context(), uid) {
 			return
 		}
 	default:
@@ -339,6 +339,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Owner inputs are temporary. The inbox removes raw data after completion.
 	if u.Message != nil {
+		allowed := s.canPost(r.Context(), uid)
 		u.Message.OriginID = 0
 		u.Message.OriginMessage = 0
 		if len(u.Message.Forward) > 0 {
@@ -359,25 +360,25 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			}
 			if u.Message.OriginID < 0 {
 				u.Message.Forward = nil
-			} else if s.Owners[uid] && (origin.Type == "user" || origin.Type == "hidden_user") {
+			} else if allowed && (origin.Type == "user" || origin.Type == "hidden_user") {
 				// Retain only a marker. A forwarded command must never run.
 				u.Message.Forward = json.RawMessage(`{"type":"private"}`)
 			} else {
 				return
 			}
 		}
-		if !s.Owners[uid] {
+		if !allowed {
 			u.Message.Caption = ""
 			u.Message.Entities = nil
 		}
 		rawText := u.Message.Text
-		if !s.Owners[uid] {
+		if !allowed {
 			u.Message.TextEntities = nil
 			u.Message.Markup.Rows = nil
 		}
 		fields := strings.Fields(u.Message.Text)
 		u.Message.Text = ""
-		if (u.Message.OriginID < 0 || len(u.Message.Forward) > 0) && s.Owners[uid] {
+		if (u.Message.OriginID < 0 || len(u.Message.Forward) > 0) && allowed {
 			u.Message.Text = rawText
 		} else if len(fields) > 0 {
 			if strings.HasPrefix(fields[0], "/") {
@@ -391,7 +392,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
-				if s.Owners[uid] && !strings.HasPrefix(fields[0], "/") {
+				if allowed && !strings.HasPrefix(fields[0], "/") {
 					u.Message.Text = rawText
 				} else if len(fields) == 1 && reference(fields[0]) != nil {
 					u.Message.Text = fields[0]

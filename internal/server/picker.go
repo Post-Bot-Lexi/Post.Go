@@ -89,7 +89,7 @@ func (p Picker) keyboard() M {
 }
 func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestID int64, ref any, limit int) error {
 	invalid := errors.New("destination unavailable")
-	if p.User != uid || !s.Owners[uid] || ref == nil || len(p.Selected) >= limit || requestID != 0 && requestID != p.Channel && requestID != p.Group {
+	if p.User != uid || !s.Owners[uid] && (!strings.HasPrefix(p.Page, "targets:") || !s.canPost(ctx, uid)) || ref == nil || len(p.Selected) >= limit || requestID != 0 && requestID != p.Channel && requestID != p.Group {
 		return invalid
 	}
 	var chat struct {
@@ -125,7 +125,7 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 	return nil
 }
 func (s *Server) dismiss(ctx context.Context, p Picker) bool {
-	if p.Opening <= 0 || p.User <= 0 || !s.Owners[p.User] {
+	if p.Opening <= 0 || p.User <= 0 || !s.Owners[p.User] && !strings.HasPrefix(p.Page, "targets:") {
 		return false
 	}
 	remove := func(text string) reply {

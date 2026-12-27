@@ -251,6 +251,7 @@ func TestNativePublish(t *testing.T) {
 		h.command("/post")
 		h.harness.tap("new")
 		id := fmt.Sprintf("go_12_%d", h.seq)
+		h.command("Post")
 		save := func(text string) {
 			r, e := h.DB.Collection("drafts").UpdateOne(ctx, h.scope(7, id), M{"$set": M{"data.rich_title_content": text}})
 			if e != nil || r.MatchedCount != 1 {
