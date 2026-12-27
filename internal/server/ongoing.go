@@ -27,6 +27,7 @@ type ongConfig struct {
 	Template     ongoing.Template
 }
 type conversation struct {
+	LinkIndex  int
 	AlbumID    string
 	AlbumItems []albumPart
 	Grant      ownerGrant
@@ -138,8 +139,8 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		}
 		return s.captureDraft(ctx, v.User, mid, f.Link, m)
 	}
-	if f.Step == "schedule" && m != nil {
-		return s.scheduleInput(ctx, v, mid, f, m)
+	if (f.Step == "post_import" || f.Step == "post_link") && m != nil {
+		return s.importPost(ctx, v, mid, f, m)
 	}
 	if f.Step == "protected" {
 		return s.ownerPanel(ctx, v, mid, "", m, f)

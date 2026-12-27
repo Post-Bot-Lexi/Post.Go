@@ -5,70 +5,31 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"strings"
 	"testing"
-	"time"
 )
 
-func TestScheduledVersion(t *testing.T) {
-	for _, cancel := range []bool{false, true} {
-		h := newNative(t)
-		ctx := t.Context()
-		if e := h.changeDefaults(ctx, []int64{-100555, -100666}); e != nil {
-			t.Fatal(e)
-		}
-		h.command("/post")
-		h.harness.tap("new")
-		id := fmt.Sprintf("go_12_%d", h.seq)
-		save := func(text string) {
-			if _, e := h.DB.Collection("drafts").UpdateOne(ctx, h.scope(7, id), M{"$set": M{"data.rich_title_content": text}}); e != nil {
-				t.Fatal(e)
-			}
-		}
-		save("First")
-		h.harness.tap("review:" + id)
-		h.harness.tap("schedule:" + id)
-		seq := h.seq
-		mid := h.ui().Mid
-		h.command("2000-01-01 00:00")
-		if h.ui().Flow.Step != "schedule" {
-			t.Fatal(h.calls)
-		}
-		h.command(time.Now().In(ist).Add(time.Hour).Format(scheduleLayout))
-		if h.ui().Mid != mid {
-			t.Fatal("panel changed")
-		}
-		save("Second")
-		h.command("/post")
-		h.harness.tap("scheduled")
-		panelID := h.ui().Mid
-		if cancel {
-			h.harness.tap(fmt.Sprintf("unschedule:%d", seq))
-		}
-		q := M{"scheduled": true, "user": 7}
-		r, e := h.inbox().UpdateOne(ctx, q, M{"$set": M{"due": time.Unix(0, 0)}})
-		if e != nil || r.MatchedCount != 1 {
-			t.Fatal(r, e, h.calls)
-		}
-		if e = h.Init(ctx); e != nil {
-			t.Fatal(e)
-		}
-		if cancel {
-			v, _, e := h.Server.next(ctx)
-			if e != nil || v.Key != "" {
-				t.Fatal("cancel resumed", v.Key, e)
-			}
-			continue
-		}
-		h.calls = nil
-		h.advance()
-		h.advance()
-		if h.ui().Mid != panelID || len(h.calls) != 2 {
-			t.Fatal(h.calls)
-		}
-		for i, c := range h.calls {
-			if c.Method != "sendRichMessage" || !strings.Contains(fmt.Sprint(c.Body), "First") || c.Body["chat_id"] != []float64{-100555, -100666}[i] {
-				t.Fatal(c)
-			}
-		}
+func TestPostImport(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	mid := h.ui().Mid
+	if menu := fmt.Sprint(h.calls); strings.Contains(menu, "legacy:") || strings.Contains(menu, "scheduled") {
+		t.Fatal(menu)
+	}
+	h.harness.tap("post_import")
+	h.dispatch(M{"caption": "Title", "photo": []M{{"file_id": "img"}}, "caption_entities": []M{{"type": "bold", "offset": 0, "length": 5}}, "reply_markup": M{"inline_keyboard": [][]M{{{"text": "One", "url": "https://old.example"}, {"text": "Two", "callback_data": "foreign", "style": "primary"}}}}})
+	id := h.ui().Flow.Link
+	h.command("bad")
+	if h.ui().Flow.Step != "post_link" || h.ui().Flow.LinkIndex != 0 {
+		t.Fatal(h.ui())
+	}
+	h.command("https://new.example")
+	h.command("tg://resolve?domain=example")
+	var d Draft
+	if e := h.DB.Collection("drafts").FindOne(t.Context(), h.scope(7, id)).Decode(&d); e != nil {
+		t.Fatal(e)
+	}
+	b := d.Data.ButtonItems
+	if h.ui().Mid != mid || d.Data.Title != "Title" || len(d.Data.Entities) != 1 || len(d.Data.Items) != 1 || len(b) != 2 || b[0].URL != "https://new.example" || b[1].Data != "" || b[1].Style != "primary" || b[1].URL != "tg://resolve?domain=example" {
+		t.Fatal(d)
 	}
 }
 
@@ -87,13 +48,13 @@ func TestDraftLibraryPages(t *testing.T) {
 	}
 	h.command("/post")
 	id := h.ui().Mid
-	for _, a := range []string{"drafts", "drafts:1", "open:1:go_12_0", "drafts:1", "post", "legacy:0", "load:0:" + oid.Hex(), "legacy:0"} {
+	for _, a := range []string{"drafts", "drafts:1", "open:1:go_12_0", "drafts:1", "post"} {
 		h.harness.tap(a)
 		if h.ui().Mid != id {
 			t.Fatal("changed panel", a)
 		}
 	}
-	if n, e := c.CountDocuments(ctx, M{"data.name": "Saved content"}); e != nil || n != 2 {
+	if n, e := c.CountDocuments(ctx, M{"data.name": "Saved content"}); e != nil || n != 1 {
 		t.Fatal(n, e)
 	}
 }

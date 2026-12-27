@@ -335,13 +335,12 @@ func TestLegacyDraftIsolation(t *testing.T) {
 	if _, err := d.InsertOne(ctx, M{"id": "legacy", "admin_id": 0, "data": M{"id": "legacy", "rich_title_content": "Content", "custom": "other"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.importDraft(ctx, 7, "converted"); err != nil {
-		t.Fatal(err)
+	h.command("/post")
+	h.harness.tap("drafts")
+	if n, err := d.CountDocuments(ctx, libraryFilter(7, h.Bot)); err != nil || n != 0 {
+		t.Fatal("legacy draft exposed", n, err)
 	}
-	if err := h.importDraft(ctx, 8, "unauthorized"); err == nil {
-		t.Fatal("non-owner import")
-	}
-	if d.FindOne(ctx, M{"admin_id": 0, "id": "legacy", "data.id": "legacy"}).Err() != nil || d.FindOne(ctx, M{"admin_id": 7, "id": "converted", "data.id": "converted", "data.custom": "other"}).Err() != nil {
+	if d.FindOne(ctx, M{"admin_id": 0, "id": "legacy", "data.id": "legacy"}).Err() != nil {
 		t.Fatal("data loss")
 	}
 }

@@ -61,7 +61,7 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 	for _, id := range ids {
 		text += fmt.Sprintf("\n%d", id)
 	}
-	method, panelData, err := show(text, []M{button("ᴘᴜʙʟɪꜱʜ", "publish:"+pid), button("ꜱᴄʜᴇᴅᴜʟᴇ", "schedule:"+pid)})
+	method, panelData, err := show(text, []M{button("ᴘᴜʙʟɪꜱʜ", "publish:"+pid)})
 	panelData["_flow"] = conversation{Step: "publication", Link: pid, Recipients: ids, Rendered: p}
 	return method, panelData, err
 }

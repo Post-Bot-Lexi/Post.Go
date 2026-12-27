@@ -164,7 +164,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 			}
 			body = "✨ Template saved. " + body
 		}
-		cur, e := templates.Find(ctx, libraryFilter(uid, s.Bot, false), options.Find().SetProjection(M{"id": 1, "name": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}}).SetLimit(18))
+		cur, e := templates.Find(ctx, libraryFilter(uid, s.Bot), options.Find().SetProjection(M{"id": 1, "name": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}}).SetLimit(18))
 		if e != nil {
 			return "", nil, e
 		}

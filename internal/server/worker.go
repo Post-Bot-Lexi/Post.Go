@@ -107,20 +107,6 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, e
 		}
 		_, action, _ = strings.Cut(cb.Data, ":")
-		if action == "scheduled" || strings.HasPrefix(action, "unschedule:") {
-			return s.scheduledList(ctx, v, mid, strings.TrimPrefix(strings.TrimPrefix(action, "scheduled"), "unschedule:"))
-		}
-		if pid, ok := strings.CutPrefix(action, "schedule:"); ok {
-			var state uiState
-			if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&state); e != nil {
-				return "", nil, e
-			}
-			if state.Flow.Step != "publication" || state.Flow.Link != pid {
-				return "", nil, nil
-			}
-			state.Flow.Source = v.Seq
-			return "editMessageText", scheduleForm(v.User, mid, state.Flow, ""), nil
-		}
 		if tail, ok := strings.CutPrefix(action, "postop:"); ok {
 			op, id, _ := strings.Cut(tail, ":")
 			return s.postAction(ctx, v, mid, op, id, nil)
@@ -219,10 +205,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		return s.ongoing(ctx, v, u.Message, action, mid)
 	}
 	fallback := "post"
-	var source []any
 	if mid > 0 {
 		prefix, page, _ := strings.Cut(action, ":")
-		if prefix == "drafts" || prefix == "legacy" {
+		if prefix == "drafts" {
 			p, e := s.library(ctx, v.User, action)
 			if e != nil {
 				return "", nil, e
@@ -235,19 +220,6 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if ok && prefix == "open" {
 			fallback = "drafts:" + page
 			action = "draft:" + id
-		}
-		if ok && (prefix == "load" || prefix == "loadstr") {
-			fallback = "legacy:" + page
-			action = "import_draft"
-			if prefix == "load" {
-				oid, err := bson.ObjectIDFromHex(id)
-				if err != nil {
-					return "", nil, err
-				}
-				source = []any{oid}
-			} else {
-				source = []any{id}
-			}
 		}
 	}
 	draftID, existing := strings.CutPrefix(action, "draft:")
@@ -286,8 +258,17 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "root", "start":
 		p = s.ownerHome(v.User)
 	case "post":
-		p = panel(v.User, "Post", "Create a post, browse saved drafts or import a copy of a Python draft.", []M{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ᴅʀᴀꜰᴛꜱ", "drafts")}, []M{button("ɪᴍᴘᴏʀᴛ ᴘʏᴛʜᴏɴ ᴅʀᴀꜰᴛ", "legacy:0")}, []M{button("ꜱᴄʜᴇᴅᴜʟᴇᴅ ᴘᴏꜱᴛꜱ", "scheduled")}, back)
-	case "new", "drafts", "import_draft":
+		rows := [][]M{{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ɪᴍᴘᴏʀᴛ ᴘᴏꜱᴛꜱ", "post_import")}, {button("ᴅʀᴀꜰᴛꜱ", "drafts")}}
+		if mid > 0 {
+			rows = append(rows, back)
+		}
+		p = panel(v.User, "Post", "Create a new post, import an existing post or open a saved draft.", rows...)
+	case "post_import":
+		if mid == 0 {
+			return "", nil, nil
+		}
+		p = importPrompt(v.User, "")
+	case "new", "drafts":
 		if mid == 0 || s.Hook == "" {
 			return "", nil, nil
 		}
@@ -295,15 +276,6 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		drafts := s.DB.Collection("drafts")
 		if existing {
 			pid = draftID
-		} else if action == "import_draft" {
-			e := s.importDraft(ctx, v.User, pid, source...)
-			if errors.Is(e, mongo.ErrNoDocuments) {
-				p = panel(v.User, "Import draft", "There are no previous drafts available for this account.", []M{button("❮❮ ʙᴀᴄᴋ", "post")})
-				break
-			}
-			if e != nil {
-				return "", nil, e
-			}
 		} else if action == "new" {
 			targets, e := s.defaults(ctx)
 			if e != nil {
