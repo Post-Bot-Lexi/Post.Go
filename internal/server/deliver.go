@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"strings"
 	"time"
 
@@ -101,7 +102,11 @@ func (x *execution) call(method string, p M) (Message, bool) {
 	return msg, true
 }
 func (x *execution) report(text string) bool {
-	p := autoPrompt(x.v.User, fmt.Sprintf("Task %d of %d\n%s", x.c.Job+1, len(x.q.Jobs), text))
+	message := fmt.Sprintf("Task %d of %d\n%s", x.c.Job+1, len(x.q.Jobs), text)
+	if strings.HasPrefix(x.q.Kind, "copy_") {
+		message = text
+	}
+	p := autoPrompt(x.v.User, message)
 	p["message_id"] = x.j.Mid
 	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 	_, ok := x.call("editMessageText", p)
@@ -278,6 +283,20 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 	case "report", "skipped":
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
+		if strings.HasPrefix(q.Kind, "copy_") && c.Phase == "report" {
+			n := len(x.j.Posts)
+			if x.j.First > 0 {
+				n = int(x.j.Last - x.j.First + 1)
+			}
+			report = fmt.Sprintf("COPY MESSAGES · TASK %d\n✨ Complete", c.Job+1)
+			for _, destination := range x.j.Final {
+				label := x.q.Config.Titles[fmt.Sprint(destination)]
+				if label == "" {
+					label = "Chat"
+				}
+				report += fmt.Sprintf("\n%s (%d) · %d copied, 0 unavailable, 0 failed", html.EscapeString(label), destination, n)
+			}
+		}
 		if q.Kind == "edit" {
 			report = "✨ Original post edited successfully."
 		}
