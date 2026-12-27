@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"github.com/gotd/td/telegram"
@@ -25,6 +28,94 @@ type execution struct {
 	q   *workQueue
 	c   deliveryCursor
 	j   jobInput
+}
+
+var animeCountToken = regexp.MustCompile(`(?i)\{\s*(?:full\s*)?(\d+)?\s*count(?:\s*[xX]\s*(\d+))?\s*\}`)
+var animeHTMLTags = regexp.MustCompile(`<[^>]+>`)
+
+func animeProcessDetails(j jobInput, number int, status string) string {
+	title, season := "Anime process", ""
+	var countToken string
+	countStart, countStep := 1, 1
+	qualities := j.templateQualities()
+	labels := make([]string, 0, len(qualities))
+	for _, quality := range qualities {
+		if quality == "2160" {
+			labels = append(labels, "4K")
+		} else {
+			labels = append(labels, quality+"p")
+		}
+	}
+	for _, raw := range j.Posts {
+		m := decodePost(raw)
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
+			text = strings.TrimSpace(m.Caption)
+		}
+		if text == "" {
+			continue
+		}
+		plain := animeHTMLTags.ReplaceAllString(text, " ")
+		plain = strings.NewReplacer("*", "", "_", "", "~", "", "`", "").Replace(plain)
+		parsed, _ := caption.Parse(plain)
+		if title == "Anime process" && strings.TrimSpace(parsed.Title) != "" {
+			title = strings.TrimSpace(parsed.Title)
+		}
+		if season == "" && strings.TrimSpace(parsed.Season) != "" {
+			season = "Season " + strings.TrimSpace(parsed.Season)
+		}
+		if countToken == "" {
+			if match := animeCountToken.FindStringSubmatch(text); len(match) > 0 {
+				countToken = match[0]
+				if match[2] != "" {
+					if value, err := strconv.Atoi(match[2]); err == nil && value > 0 {
+						countStep = value
+					}
+				}
+				if match[1] == "" {
+					countStart = countStep
+				} else if value, err := strconv.Atoi(match[1]); err == nil {
+					countStart = max(1, value)
+				}
+			}
+		}
+		if title == "Anime process" {
+			for _, line := range strings.Split(plain, "\n") {
+				line = strings.TrimSpace(strings.Join(strings.Fields(line), " "))
+				if line == "" || strings.Contains(line, ":") && strings.Contains(strings.ToLower(line), "season") {
+					continue
+				}
+				title = line
+				break
+			}
+		}
+	}
+	if title == "" {
+		title = "Anime process"
+	}
+	lines := []string{fmt.Sprintf("Process %d · %s", number, status), "Name: " + html.EscapeString(title)}
+	if season != "" {
+		lines = append(lines, html.EscapeString(season))
+	}
+	lines = append(lines,
+		fmt.Sprintf("Starter messages: %d", j.Intro),
+		fmt.Sprintf("Template posts: %d", max(0, len(j.Posts)-j.Intro)),
+		"Qualities: "+strings.Join(labels, ", "),
+		"Count variable: "+countToken,
+	)
+	if len(labels) == 0 {
+		lines[len(lines)-2] = "Qualities: Not detected"
+	}
+	if countToken == "" {
+		lines[len(lines)-1] = "Count variable: None"
+	}
+	if countToken != "" {
+		lines = append(lines, fmt.Sprintf("Starting episode: %d", countStart))
+	} else {
+		lines = append(lines, "Episode numbering: detected link IDs")
+	}
+	lines = append(lines, fmt.Sprintf("Destinations: %d", len(j.Final)))
+	return strings.Join(lines, "\n")
 }
 
 func (x *execution) next() { x.s.yieldTask(x.ctx, x.v, &x.c, time.Now().UTC()) }
@@ -103,7 +194,7 @@ func (x *execution) call(method string, p M) (Message, bool) {
 }
 func (x *execution) report(text string) bool {
 	message := fmt.Sprintf("Task %d of %d\n%s", x.c.Job+1, len(x.q.Jobs), text)
-	if strings.HasPrefix(x.q.Kind, "copy_") {
+	if strings.HasPrefix(x.q.Kind, "copy_") || x.q.Kind == "anime" || x.q.Kind == "change" && x.j.First > 0 {
 		message = text
 	}
 	if x.q.Kind == "change" && x.j.First > 0 {
@@ -132,7 +223,11 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	c := &x.c
 	switch c.Phase {
 	case "":
-		if !x.report("Processing the saved messages in delivery order.") {
+		starting := "Processing the saved messages in delivery order."
+		if q.Kind == "anime" {
+			starting = animeProcessDetails(x.j, c.Job+1, "Starting...")
+		}
+		if !x.report(starting) {
 			return
 		}
 		c.Phase = "deliver"
@@ -286,6 +381,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 	case "report", "skipped":
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
+		if q.Kind == "anime" && c.Phase == "report" {
+			report = animeProcessDetails(x.j, c.Job+1, "✨ Delivery complete")
+		}
 		if q.Kind == "change" && c.Phase == "report" && x.j.First > 0 {
 			total := int(x.j.Last - x.j.First + 1)
 			destinations := x.j.Processing
