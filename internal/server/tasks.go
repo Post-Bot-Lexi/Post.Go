@@ -870,6 +870,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			q.Step = "posts"
 		case action == "another_destination" && q.Step == "first" && strings.HasPrefix(q.Kind, "copy_"):
 			q.Setup.Selected = nil
+			j.Final = nil
 			q.Step = "choose"
 		case (action == "same" || action == "other") && q.Step == "ready" && strings.HasPrefix(q.Kind, "copy_"):
 			q.Setup.Selected = slices.Clone(j.Final)
