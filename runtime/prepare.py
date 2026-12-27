@@ -9,8 +9,9 @@ source, dest = map(Path, sys.argv[1:])
 manifest = json.loads(Path(__file__).with_name("source.json").read_text())
 for name, expected in manifest["files"].items():
     raw = (source / name).read_bytes()
-    if sha256(raw).hexdigest() != expected:
-        raise SystemExit(f"Unexpected Python revision for {name}")
+    actual = sha256(raw).hexdigest()
+    if actual != expected:
+        raise SystemExit(f"Unexpected Python revision for {name}: expected {expected}, got {actual}")
     if name == "bot.py":
         # Go owns webhook registration, receipt, scheduling and acknowledgement.
         # Do not import either Python entry point or allow a polling fallback.
