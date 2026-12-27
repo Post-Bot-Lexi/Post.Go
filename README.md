@@ -37,7 +37,7 @@ Open /post → Import Posts and forward a post. The bot saves a new draft and pr
 * Destination accepts up to ten channels or groups. Select chats and confirm to replace the draft list. Use Remove and the numbered list to remove one saved destination.
 * **Publish sends immediately.** Choose Review for a separate confirmation screen. Both paths freeze the content and destinations before delivery. Check Telegram before retrying any delivery reported as uncertain.
 * Open /edit and forward a post or send its Telegram link. Stage caption, media, button, URL or video cover changes. Save Edit applies them together. Cancel Edit leaves the source unchanged.
-* Members with active access can open Font and Post from /start. Their drafts are separate from owner drafts and do not inherit owner destinations. Only owners can use administrative commands.
+* Only configured owners can open bot features. Everyone else receives the configured non-user message; public/private mode and user-access management are unavailable.
 
 ## Compatibility checks
 
