@@ -128,6 +128,12 @@ func TestPythonUI(t *testing.T) {
 				if got.Text != want.Text {
 					t.Errorf("text: %q want %q", got.Text, want.Text)
 				}
+				if len(got.Rows) > 0 {
+					parts := strings.SplitN(got.Text, "\n\n", 2)
+					if len(parts) != 2 || len([]rune(strings.TrimSpace(parts[1]))) < 48 {
+						t.Errorf("panel body must be meaningful copy at least 48 characters: %q", got.Text)
+					}
+				}
 				if !reflect.DeepEqual(got.Rows, want.Rows) {
 					t.Errorf("rows: %v want %v", got.Rows, want.Rows)
 				}
