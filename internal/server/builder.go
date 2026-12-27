@@ -101,7 +101,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 				description = "Remove the attached media before opening the Virtual Editor."
 			}
 			if op == "virtual" && virtual["web_app"] == nil {
-				title := "Virtual Editor unavailable"
+				title := "Virtual editor unavailable"
 				body := "Set the Render HTTPS URL in hosting before opening the editor for this post."
 				rows := [][]M{{button("Back", "postop:title:"+id)}}
 				if current.Data.Single != nil || len(current.Data.Items) > 0 {
