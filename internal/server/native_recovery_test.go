@@ -422,7 +422,7 @@ func TestCompletedCopyShowsSuccessAndDefaultsLastDestination(t *testing.T) {
 	}
 	h.command("/copy_messages")
 	q := h.ui().Queue
-	if q == nil || q.Step != "first" || fmt.Sprint(q.Jobs[0].Final) != "[-1001234567890]" || h.ui().Mid != mid {
+	if q == nil || q.Step != "first" || fmt.Sprint(q.Jobs[0].Final) != "[-1001234567890]" || h.ui().Mid == mid {
 		t.Fatal(q, h.calls)
 	}
 	rows := q.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
