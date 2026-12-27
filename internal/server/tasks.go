@@ -365,7 +365,14 @@ func (q *workQueue) view(uid int64, note string) M {
 			if j.First > 0 {
 				n = int(j.Last - j.First + 1)
 			}
-			body = fmt.Sprintf("Saved %s for %s.\nLast: %s\nChoose where to send the next task, or tap Start to deliver the saved queue.", countLabel(n, "message"), countLabel(len(j.Final), "destination"), copyLabels(j.Final, q.Config.Titles))
+			messageWord, destinationWord := "messages", "destinations"
+			if n == 1 {
+				messageWord = "message"
+			}
+			if len(j.Final) == 1 {
+				destinationWord = "destination"
+			}
+			body = fmt.Sprintf("✨ Saved %d %s for %d %s.\nLast: %s\nChoose where to send the next task, or tap Start to deliver the saved queue.", n, messageWord, len(j.Final), destinationWord, copyLabels(j.Final, q.Config.Titles))
 			rows = append(rows, copyChoiceRow(fmt.Sprintf("job:%d:same", q.Revision), fmt.Sprintf("job:%d:other", q.Revision)))
 			add("Start", "start")
 		} else {
