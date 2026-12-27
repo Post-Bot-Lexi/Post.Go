@@ -666,7 +666,7 @@ func (x *execution) deliver() bool {
 				p["cover"] = cover.Photo[len(cover.Photo)-1].ID
 			}
 		}
-		if q.Kind == "auto" {
+		if q.Kind == "auto" || q.Kind == "change" && j.SeasonFormat && j.First > 0 {
 			if src.Document != nil && src.Video == nil {
 				method = "sendDocument"
 				p = M{"chat_id": dest, "document": src.Document.ID}
@@ -680,7 +680,7 @@ func (x *execution) deliver() bool {
 				return false
 			}
 		}
-		if q.Kind == "change" {
+		if q.Kind == "change" && (!j.SeasonFormat || j.First == 0) {
 			caption, entities := cover.Caption, cover.Entities
 			if caption == "" {
 				caption, entities = cover.Text, cover.TextEntities
@@ -1079,6 +1079,11 @@ func (x *execution) publish() bool {
 		c.LastCaption, _ = p["caption"].(string)
 		raw, _ := json.Marshal(p["caption_entities"])
 		_ = json.Unmarshal(raw, &c.LastEntities)
+		if sent.Caption != "" {
+			c.LastCaption = sent.Caption
+			c.LastEntities = nil
+			_ = json.Unmarshal(sent.Entities, &c.LastEntities)
+		}
 	}
 	if first {
 		c.Pin = sent.ID

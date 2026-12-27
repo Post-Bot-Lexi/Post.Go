@@ -106,7 +106,9 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 			body = bulkHelp
 		}
 		if op == "season" {
-			body = "Send the season number and a Telegram post link for the season details."
+			p = panel(uid, "Update season", "Send the season number and a Telegram post link for the season details.", []M{button("Back", fmt.Sprintf("dir:view:%d:%d", offset, id))})
+			p["_flow"] = conversation{Step: action}
+			break
 		}
 		p = autoPrompt(uid, body)
 		p["_details"] = action
@@ -172,19 +174,6 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 	notice := "✨ Chat details saved."
 	if m.Text == pickerBack && m.OriginID == 0 {
 		notice = ""
-	} else if parts[1] == "season" {
-		a := seasonPost.FindStringSubmatch(strings.TrimSpace(m.Text))
-		if a == nil || "-100"+a[2] != fmt.Sprint(id) {
-			return prompt("Send a season number and a post link from this chat.")
-		}
-		n, _ := strconv.Atoi(a[1])
-		mid, _ := strconv.ParseInt(a[3], 10, 64)
-		if n == 0 || mid <= 0 {
-			return prompt("Send a valid season number and post link.")
-		}
-		if e := s.saveSeason(ctx, id, fmt.Sprint(n), id, mid); e != nil {
-			return "", nil, true, e
-		}
 	} else {
 		lines := strings.Split(strings.TrimSpace(m.Text), "\n")
 		if parts[1] == "bulk" {
@@ -432,4 +421,35 @@ func (s *Server) cachedSeason(ctx context.Context, uid int64, raw string) (Messa
 	post.OriginID = ref.Chat
 	post.OriginMessage = ref.Message
 	return post, true
+}
+
+func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action, text string) (string, M, error) {
+	parts := strings.Split(action, ":")
+	if len(parts) != 4 {
+		return "", nil, errors.New("invalid season selection")
+	}
+	id, err := strconv.ParseInt(parts[3], 10, 64)
+	if err != nil {
+		return "", nil, err
+	}
+	a := seasonPost.FindStringSubmatch(strings.TrimSpace(text))
+	n := 0
+	var post int64
+	if a != nil && "-100"+a[2] == parts[3] {
+		n, _ = strconv.Atoi(a[1])
+		post, _ = strconv.ParseInt(a[3], 10, 64)
+	}
+	if n <= 0 || post <= 0 {
+		p, e := s.directoryPage(ctx, uid, mid, action)
+		s.nested(ctx, "sendMessage", autoPrompt(uid, "Send a season number and a post link from this chat."))
+		return "editMessageText", p, e
+	}
+	if err = s.saveSeason(ctx, id, fmt.Sprint(n), id, post); err != nil {
+		return "", nil, err
+	}
+	p, e := s.directoryPage(ctx, uid, mid, "dir:view:"+parts[2]+":"+parts[3])
+	if e == nil {
+		s.nested(ctx, "sendMessage", autoPrompt(uid, "✨ Chat details saved."))
+	}
+	return "editMessageText", p, e
 }

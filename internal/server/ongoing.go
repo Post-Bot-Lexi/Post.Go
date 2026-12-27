@@ -139,6 +139,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 	if !s.Owners[uid] {
 		return "", nil, nil
 	}
+	if strings.HasPrefix(f.Step, "dir:season:") && m != nil {
+		return s.seasonInput(ctx, uid, mid, f.Step, m.Text)
+	}
 	if strings.HasPrefix(f.Step, "as:") && m != nil {
 		return s.autoMenu(ctx, uid, mid, f.Step, m)
 	}

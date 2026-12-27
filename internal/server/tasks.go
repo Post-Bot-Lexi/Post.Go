@@ -32,6 +32,7 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
+	SeasonFormat                                 bool
 	Cached                                       bool
 	ArchiveChat                                  int64
 	ArchiveSeason                                string
@@ -513,7 +514,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		s.commandNotice(ctx, v, m.ID, "A task is still open. Check its progress message or use /cancel to stop it before starting another command.")
 		return true
 	}
-	if q != nil && q.Step == "running" && m != nil && (q.Kind == "auto" || q.Kind == "anime") {
+	if q != nil && q.Step == "running" && m != nil && (q.Kind == "auto" || q.Kind == "anime" || q.Kind == "change") {
 		s.repairInput(ctx, v, q, m)
 		return true
 	}
@@ -1060,7 +1061,19 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					q.Step = "optional_cover"
 				} else if q.Kind == "change" {
 					lower := strings.ToLower(input.Caption)
-					j.Detect = strings.Contains(lower, "count") || strings.Contains(lower, "quality") || strings.Contains(lower, "season")
+					_, parseError := caption.Parse(input.Caption)
+					j.SeasonFormat = parseError == nil && !animeCountToken.MatchString(input.Caption)
+					j.Detect = j.SeasonFormat || animeCountToken.MatchString(input.Caption) || strings.Contains(lower, "quality")
+					if j.SeasonFormat {
+						settings := q.Config
+						if err := s.autoDefaults(ctx, &settings); err != nil {
+							finish("review")
+							return true
+						}
+						q.Config.Format = settings.Format
+						q.Config.Audio = settings.Audio
+						q.Config.Branding = settings.Branding
+					}
 
 				}
 			case "edit_target", "edit_content":
@@ -1120,6 +1133,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						hint := m.Caption
 						if hint == "" {
 							hint = decodePost(j.FirstButtons).Caption
+						}
+						if _, season := auto.Parse(hint); season <= 0 && s.DB.Collection("chats").FindOne(ctx, M{"key": M{"$exists": true}}).Err() == nil {
+							probe := s.nested(ctx, "forwardMessage", M{"chat_id": uid, "from_chat_id": j.Chat, "message_id": j.First, "disable_notification": true})
+							var first Message
+							if probe.OK && json.Unmarshal(probe.Result, &first) == nil && first.ID > 0 {
+								hint = first.Caption
+								s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": first.ID})
+							}
 						}
 						if cached, ok := s.cachedSeason(ctx, uid, hint); ok {
 							j.Cover = taskBody(&cached)

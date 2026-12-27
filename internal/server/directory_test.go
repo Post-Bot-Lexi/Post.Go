@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -87,5 +88,40 @@ func TestDirectoryImportParts(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatal(count)
+	}
+}
+
+func TestChangeDetectedCount(t *testing.T) {
+	h := newNative(t)
+	h.command("/change")
+	h.dispatch(M{"photo": []M{{"file_id": "cover"}}, "caption": "Episode {05count} {qualityD}"})
+	h.forward(100)
+	h.forward(102)
+	h.tap("start")
+	h.drain()
+	if h.videos != 3 {
+		t.Fatal(h.calls)
+	}
+	for _, c := range h.calls {
+		if c.Method == "sendVideo" && !strings.Contains(fmt.Sprint(c.Body["caption"]), "05") {
+			t.Fatal(c)
+		}
+	}
+}
+func TestChangeSeasonDetails(t *testing.T) {
+	h := newNative(t)
+	h.command("/change")
+	h.dispatch(M{"photo": []M{{"file_id": "cover"}}, "caption": "Example\nSeason: 1\nEpisodes: 1"})
+	h.forward(100)
+	h.forward(102)
+	h.tap("start")
+	h.drain()
+	if h.videos != 3 {
+		t.Fatal(h.calls)
+	}
+	for _, c := range h.calls {
+		if c.Method == "sendVideo" && !strings.Contains(fmt.Sprint(c.Body["caption"]), "Example") {
+			t.Fatal(c)
+		}
 	}
 }

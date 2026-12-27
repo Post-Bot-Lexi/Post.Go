@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -87,8 +89,18 @@ func (x *execution) validateAuto() bool {
 		return false
 	}
 	first := 0
+	var season, total int
+	if x.j.SeasonFormat {
+		details, _ := caption.Parse(decodePost(x.j.Cover).Caption)
+		season, _ = strconv.Atoi(details.Season)
+		total, _ = strconv.Atoi(details.Episodes)
+	}
 	for _, src := range c.Sources {
-		slot, _ := labels.Parse(src.Caption)
+		slot, n := labels.Parse(src.Caption)
+		if x.j.SeasonFormat && (n > 0 && season != n || total > 0 && slot.Episode > total) {
+			x.hold("Check the source season and episode numbers against the season details.")
+			return false
+		}
 		if slot.Episode > 0 && (first == 0 || slot.Episode < first) {
 			first = slot.Episode
 		}
