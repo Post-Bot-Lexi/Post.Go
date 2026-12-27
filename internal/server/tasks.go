@@ -178,7 +178,15 @@ func (q *workQueue) view(uid int64, note string) M {
 	add := func(label, action string) {
 		rows = append(rows, []M{button(label, fmt.Sprintf("job:%d:%s", q.Revision, action))})
 	}
-	back := func() { add("❮❮ ʙᴀᴄᴋ", "back") }
+	back := func() {
+		if strings.HasPrefix(q.Kind, "copy_") {
+			b := button("Back", fmt.Sprintf("job:%d:%s", q.Revision, "back"))
+			delete(b, "style")
+			rows = append(rows, []M{b})
+			return
+		}
+		add("❮❮ ʙᴀᴄᴋ", "back")
+	}
 	switch q.Step {
 	case "resume":
 		title += " · Recovery"
