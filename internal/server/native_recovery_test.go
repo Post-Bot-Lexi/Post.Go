@@ -367,7 +367,6 @@ func TestButtonImportStyleAndRows(t *testing.T) {
 	tap("import")
 	h.dispatch(M{"text": "source", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Watch HD", "url": "https://example.org"}, {"text": "Go", "callback_data": "KeepThis"}}}}})
 	h.command("https://second.example")
-	tap("main")
 	tap("rows")
 	h.command("1 1")
 	tap("style")

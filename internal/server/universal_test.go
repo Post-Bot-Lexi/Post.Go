@@ -68,7 +68,7 @@ func TestCancelledPickerOrdering(t *testing.T) {
 	h.command("/copy_messages")
 	opening := h.ui().Queue.Setup.Opening
 	h.command("/cancel")
-	if opening <= 0 || len(h.calls) < 4 || h.calls[0].Method != "sendMessage" || !strings.Contains(fmt.Sprint(h.calls[0].Body["text"]), "✨") || h.calls[1].Body["text"] != "\u2063" || h.calls[2].Method != "deleteMessage" || !strings.Contains(fmt.Sprint(h.calls[3].Body["message_ids"]), fmt.Sprint(opening)) || h.ui().Queue != nil {
+	if opening <= 0 || len(h.calls) < 4 || h.calls[0].Method != "sendMessage" || !strings.Contains(fmt.Sprint(h.calls[0].Body["text"]), "✨") || h.calls[1].Body["text"] != "Keyboard closed." || h.calls[2].Method != "deleteMessage" || !strings.Contains(fmt.Sprint(h.calls[3].Body["message_ids"]), fmt.Sprint(opening)) || h.ui().Queue != nil {
 		t.Fatal(h.calls)
 	}
 }

@@ -83,7 +83,7 @@ func TestNativeCommandEntry(t *testing.T) {
 		h.command("/" + cmd)
 		var sent bool
 		for _, call := range h.calls {
-			if call.Method == "sendMessage" && call.Body["text"] != "\u2063" {
+			if call.Method == "sendMessage" && call.Body["text"] != "Keyboard closed." {
 				body := fmt.Sprint(call.Body["text"])
 				if strings.Contains(body, "unavailable in the Go preview") || !strings.Contains(body, "<i>") {
 					t.Fatal(cmd, body)

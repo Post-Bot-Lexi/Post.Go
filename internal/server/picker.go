@@ -135,7 +135,8 @@ func (s *Server) dismiss(ctx context.Context, p Picker) bool {
 	remove := func(text string) reply {
 		return s.nested(ctx, "sendMessage", M{"chat_id": p.User, "text": text, "reply_markup": M{"remove_keyboard": true}})
 	}
-	out := remove("\u2063")
+	// If Telegram cannot delete the reset message, leave a readable status.
+	out := remove("Keyboard closed.")
 	if !out.OK && (strings.Contains(strings.ToLower(out.Description), "text is empty") || strings.Contains(strings.ToLower(out.Description), "text must be non-empty") || strings.Contains(strings.ToLower(out.Description), "message_text_empty")) {
 		out = remove("...")
 	}

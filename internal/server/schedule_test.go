@@ -91,3 +91,41 @@ func TestImportThenLabelOnly(t *testing.T) {
 		t.Fatal(err, p)
 	}
 }
+
+func TestButtonImportReturnsToSettings(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("post_import")
+	h.command("Title")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	tap := func(op string) { h.harness.tap("lay:" + op + ":" + id) }
+	tap("main")
+	tap("import")
+	const original = "https://example.org/watch?ep=1"
+	h.dispatch(M{"text": "Source", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Watch", "url": original}}}}})
+	if h.ui().Flow.Step == "post_link" {
+		t.Fatal("prompted for original URL")
+	}
+	tap("import")
+	h.dispatch(M{"text": "Source", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "More", "callback_data": "foreign"}}}}})
+	if f := h.ui().Flow; f.Step != "post_link" || f.LinkIndex != 1 {
+		t.Fatal(f)
+	}
+	h.command("https://example.org/more")
+	tap("one-0-menu")
+	if !strings.Contains(fmt.Sprint(h.calls), original) {
+		t.Fatal(h.calls)
+	}
+	tap("main")
+	tap("mode")
+	tap("rich")
+	tap("full")
+	tap("top")
+	var d Draft
+	if err := h.DB.Collection("drafts").FindOne(t.Context(), h.scope(7, id)).Decode(&d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Data.Width != "full" || d.Data.ButtonPosition != "top" || len(d.Data.ButtonItems) != 2 || d.Data.ButtonItems[0].URL != original || d.Data.ButtonItems[1].URL != "https://example.org/more" {
+		t.Fatal(d.Data)
+	}
+}

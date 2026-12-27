@@ -36,8 +36,19 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		if b.Copy != nil {
 			value = fmt.Sprint(b.Copy)
 		}
-		body := html.EscapeString(b.Text + "\n" + value)
-		return show(body, []M{btn("ᴛᴇxᴛ", "text"), btn("ʟɪɴᴋ", "url"), btn("ᴄᴏᴘʏ", "copy")}, []M{btn("ꜱᴛʏʟᴇ", "style"), btn("ʀᴇᴍᴏᴠᴇ", "remove")}, []M{button("❮❮ ʙᴀᴄᴋ", "lay:main:"+id)})
+		kind := "Link"
+		if b.Copy != nil {
+			kind = "Copy"
+		}
+		if value == "" {
+			value = "Not set"
+		}
+		style := b.Style
+		if style == "" {
+			style = "normal"
+		}
+		body := html.EscapeString("Text: " + b.Text + "\n" + kind + ": " + value + "\nStyle: " + style)
+		return show(body, []M{btn("ᴛᴇxᴛ", "text")}, []M{btn("ʟɪɴᴋ", "url"), btn("ᴄᴏᴘʏ", "copy")}, []M{btn("ꜱᴛʏʟᴇ", "style")}, []M{btn("ʀᴇᴍᴏᴠᴇ", "remove")}, []M{button("❮❮ ʙᴀᴄᴋ", "lay:main:"+id)})
 	case "style":
 		return show("Choose a style for this button.", []M{btn("ᴘʀɪᴍᴀʀʏ", "primary"), btn("ꜱᴜᴄᴄᴇꜱꜱ", "success")}, []M{btn("ᴅᴀɴɢᴇʀ", "danger"), btn("ᴅᴇꜰᴀᴜʟᴛ", "default")}, back)
 	case "primary", "success", "danger", "default":

@@ -57,7 +57,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		if _, err := col.UpdateOne(ctx, key, M{"$set": fields}); err != nil {
 			return "", nil, err
 		}
-		return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id, LinkIndex: len(previous)}, nil)
+		return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id, LinkIndex: len(previous), ButtonOnly: true}, nil)
 	case "rows", "style", "primary", "danger", "success", "default":
 		if !hasButtons {
 			return "", nil, nil
@@ -320,13 +320,15 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			}
 			rows = append(rows, []M{button("Links", "postop:links:"+id)})
 			rows = append(rows, []M{btn("ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ", "rows"), btn("ꜱᴛʏʟᴇ", "style")}, []M{btn("ʀᴇᴍᴏᴠᴇ ʟᴀꜱᴛ ʙᴜᴛᴛᴏɴ", "undo")})
-			label := "ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ ⇄ ʀɪᴄʜ ʙᴜᴛᴛᴏɴꜱ"
+			label := "ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ"
+			body = "Tap Inline Buttons to switch to Rich Buttons."
 			if x.Mode == "rich" {
-				label = "ʀɪᴄʜ ʙᴜᴛᴛᴏɴꜱ ⇄ ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ"
+				label = "ʀɪᴄʜ ʙᴜᴛᴛᴏɴꜱ"
+				body = "Tap Rich Buttons to switch to Inline Buttons."
 			}
 			rows = append(rows, []M{btn(label, "mode")})
 			if x.Mode == "rich" {
-				rows = append(rows, []M{btn("ʀɪᴄʜ ʙᴜᴛᴛᴏɴꜱ", "rich")})
+				rows = append(rows, []M{btn("ʀɪᴄʜ ʙᴜᴛᴛᴏɴ ꜱᴇᴛᴛɪɴɢꜱ", "rich")})
 			}
 		}
 		if x.Embed != "" {

@@ -28,6 +28,7 @@ type ongConfig struct {
 }
 type conversation struct {
 	LinkIndex  int
+	ButtonOnly bool `bson:",omitempty"`
 	CountPost  bool
 	AlbumID    string
 	AlbumItems []albumPart

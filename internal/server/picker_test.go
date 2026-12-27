@@ -126,3 +126,22 @@ func TestPickerRoundTrip(t *testing.T) {
 		t.Fatal("lost fields")
 	}
 }
+
+func TestPickerCleanupRetriesResetID(t *testing.T) {
+	s := setup(t)
+	p, err := newPicker(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Opening = 33
+	var calls []string
+	s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(r.Body)
+		calls = append(calls, path.Base(r.URL.Path)+" "+string(b))
+		result := []string{`{"ok":true,"result":{"message_id":555}}`, `{"ok":false,"description":"delete failed"}`, `{"ok":true,"result":true}`}[len(calls)-1]
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(result))}, nil
+	})}
+	if !s.dismiss(t.Context(), p) || len(calls) != 3 || !strings.Contains(calls[0], `"text":"Keyboard closed."`) || !strings.Contains(calls[0], `"remove_keyboard":true`) || !strings.Contains(calls[1], `"message_id":555`) || !strings.Contains(calls[2], `"message_ids":[33,555]`) {
+		t.Fatal(calls)
+	}
+}

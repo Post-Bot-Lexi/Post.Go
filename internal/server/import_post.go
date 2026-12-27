@@ -134,10 +134,17 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 	}
 	if f.LinkIndex < len(items) {
 		body := fmt.Sprintf("%sLink for button %d/%d · %s\nSend its URL.", notice, f.LinkIndex+1, len(items), html.EscapeString(items[f.LinkIndex].Text))
-		p := panel(uid, "Import Post", body, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+f.Link)})
+		back := "draft:" + f.Link
+		if f.ButtonOnly {
+			back = "lay:main:" + f.Link
+		}
+		p := panel(uid, "Import Post", body, []M{button("❮❮ ʙᴀᴄᴋ", back)})
 		p["_flow"] = f
 		p["_live"] = f.Link
 		return show(p)
+	}
+	if f.ButtonOnly {
+		return s.layout(ctx, uid, mid, f.Link, "main", nil)
 	}
 	p, err := s.builder(ctx, uid, f.Link, "post", "✨ Post imported. ")
 	if err != nil {
