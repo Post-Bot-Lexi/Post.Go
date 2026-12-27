@@ -15,7 +15,7 @@ import (
 // Compare visible text and ordered labels/styles independently of callback encoding.
 func TestPythonUI(t *testing.T) {
 	type snapshot struct {
-		Text string
+		Text         string
 		Rows         [][][2]string
 		PromptItalic bool `json:"prompt_italic"`
 	}
@@ -111,7 +111,7 @@ func TestPythonUI(t *testing.T) {
 					Text   string
 					Markup struct {
 						Rows   [][]struct{ Text, Style string } `json:"inline_keyboard"`
-						Remove bool                 `json:"remove_keyboard"`
+						Remove bool                             `json:"remove_keyboard"`
 					} `json:"reply_markup"`
 				}
 				raw, err := json.Marshal(c.Body)
