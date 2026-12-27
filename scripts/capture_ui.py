@@ -81,6 +81,7 @@ for name, (cmd, action) in cases.items():
         snapshots[name] = {
             "text": html.unescape(re.sub("<[^>]+>", "", panel["text"])),
             "rows": [[[b["text"], b.get("style", "")] for b in row] for row in rows],
+            "prompt_italic": not rows and panel["text"].startswith("<i>") and panel["text"].endswith("</i>"),
         }
     finally:
         h.doCleanups()
