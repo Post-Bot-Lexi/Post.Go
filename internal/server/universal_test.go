@@ -2,19 +2,60 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestRetiredWidgetIgnored(t *testing.T) {
+func TestOwnerWidgetQueries(t *testing.T) {
 	s := setup(t)
-	for _, k := range []string{"widget_query", "shared_widget_query"} {
-		if v, e := s.admit([]byte(fmt.Sprintf(`{"update_id":41,"%s":{"id":"q","from":{"id":7}}}`, k))); e == nil && v.User != 0 {
-			t.Fatal(k)
+	calls := 0
+	s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+		var got M
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if path.Base(r.URL.Path) != "answerWidgetQuery" || got["widget_query_id"] == nil {
+			t.Fatal(r.URL.Path, got)
+		}
+		var result map[string]any
+		if err := json.Unmarshal([]byte(got["data"].(string)), &result); err != nil || result["ok"] != true {
+			t.Fatal(got, err)
+		}
+		calls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{\"ok\":true,\"result\":true}"))}, nil
+	})}
+	for _, body := range []string{
+		"{\"update_id\":41,\"widget_query\":{\"id\":\"q1\",\"from\":{\"id\":7},\"data\":\"hello\"}}",
+		"{\"update_id\":42,\"shared_widget_query\":{\"id\":\"q2\",\"from\":{\"id\":7}}}",
+	} {
+		if w := post(s, "/webhook", body, "test"); w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+	}
+	if calls != 2 {
+		t.Fatal("owner widgets were not acknowledged", calls)
+	}
+	if w := post(s, "/webhook", "{\"update_id\":43,\"widget_query\":{\"id\":\"q3\",\"from\":{\"id\":99},\"data\":\"ignored\"}}", "test"); w.Code != 200 || calls != 2 {
+		t.Fatal("non-owner widget query was answered", w.Code, calls)
+	}
+	seal, err := s.inboxCipher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Features = &Features{seal: seal}
+	for _, body := range []string{
+		"{\"update_id\":44,\"widget_query\":{\"id\":\"q4\",\"from\":{\"id\":7}}}",
+		"{\"update_id\":45,\"shared_widget_query\":{\"id\":\"q5\",\"from\":{\"id\":7}}}",
+	} {
+		v, e := s.admit([]byte(body))
+		if e != nil || v.Key == "" || v.User != 7 {
+			t.Fatal(body, v, e)
 		}
 	}
 }
