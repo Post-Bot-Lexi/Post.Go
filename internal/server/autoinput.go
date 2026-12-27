@@ -84,7 +84,11 @@ func inputPrompt(uid int64, d inputs) M {
 		}
 		return autoPrompt(uid, fmt.Sprintf("AUTO · STEP %d/3\n%s", map[string]int{"first": 1, "last": 2, "details": 3}[d.Step], autoDraftText(d.Step, first)))
 	case "queued":
-		return panel(uid, fmt.Sprintf("Auto · Task %d", len(d.Queue)), fmt.Sprintf("✨ %d queued. Forward the next FIRST video or tap Start to process the saved tasks in order.", len(d.Queue)), []M{button("ꜱᴛᴀʀᴛ", fmt.Sprintf("auto:start:%d", d.Revision+1))})
+		var cover []byte
+		if n := len(d.Queue); n > 0 {
+			cover = d.Queue[n-1].Details
+		}
+		return panel(uid, fmt.Sprintf("Auto · Task %d", len(d.Queue)), autoSavedBody(cover, len(d.Queue)), []M{button("ꜱᴛᴀʀᴛ", fmt.Sprintf("auto:start:%d", d.Revision+1))})
 	case "running":
 		return autoPrompt(uid, "The /auto queue is already running.")
 	default:
@@ -472,7 +476,18 @@ func (s *Server) recoverOwner(ctx context.Context, uid int64) time.Time {
 		if d.Step == "queued" {
 			action = "start"
 		}
-		rows = [][]M{{button("ᴄᴏɴᴛɪɴᴜᴇ", "auto:"+action+":"+rev)}, {button("ʀᴇᴍᴏᴠᴇ ᴀʟʟ ꜱᴀᴠᴇᴅ ᴛᴀꜱᴋꜱ", "auto:remove:"+rev)}}
+		q := workQueue{Kind: "auto", Resume: d.Step}
+		if action == "start" {
+			q.Resume = "ready"
+		}
+		for _, item := range d.Queue {
+			q.Jobs = append(q.Jobs, jobInput{Cover: item.Details, First: item.First, Last: item.Last})
+		}
+		if draftStep(d.Step) && d.Draft != nil {
+			q.Jobs = append(q.Jobs, jobInput{First: d.Draft.First, Last: d.Draft.Last})
+		}
+		body = q.resumeBody()
+		rows = [][]M{{styledButton("Continue", "auto:"+action+":"+rev, "success")}, {button("Remove All Saved Tasks", "auto:remove:"+rev)}}
 	} else {
 		body = "An interrupted delivery needs review. Automatic replay is blocked to avoid duplicate sends."
 	}

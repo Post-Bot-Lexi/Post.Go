@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
+	"html"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -105,7 +108,59 @@ func (q *workQueue) restartDraft(old *workQueue) {
 	q.Jobs = append(old.Jobs[:n:n], q.Jobs...)
 }
 
+func queueName(cover []byte, limit int, fallback string) string {
+	d, _ := caption.Parse(decodePost(cover).Caption)
+	raw := []rune(strings.TrimSpace(d.Title))
+	if len(raw) == 0 {
+		return fallback
+	}
+	return html.EscapeString(string(raw[:min(limit, len(raw))]))
+}
+
+func autoSavedBody(cover []byte, n int) string {
+	return fmt.Sprintf("%s saved. %d queued.\nForward the next FIRST video or tap Start. All tasks finish /change before link generation and delivery.", queueName(cover, 100, "Season"), n)
+}
+
 func (q *workQueue) resumeBody() string {
+	n := len(q.Jobs)
+	if n > 0 && q.Kind == "auto" && (draftStep(q.Resume) || q.Resume == "ready") {
+		j := q.Jobs[n-1]
+		stage := q.Resume
+		label := fmt.Sprintf("Current task: #%d · %s", n, queueName(j.Cover, 100, "New season"))
+		hint := map[string]string{"first": "Forward the first video or send its Telegram link.", "last": "Forward the last video from the same channel or send its link.", "details": "Send the original Season Details post with its cover."}[stage]
+		if stage == "ready" {
+			stage = "queued"
+			names := make([]string, 0, min(n, 12))
+			for i, item := range q.Jobs[:min(n, 12)] {
+				names = append(names, fmt.Sprintf("#%d %s", i+1, queueName(item.Cover, 60, "New season")))
+			}
+			label = "Saved queue: " + strings.Join(names, ", ")
+			hint = "Start with #1 and run the queue in order."
+		}
+		lines := []string{fmt.Sprintf("Saved tasks: %d", n), label, "Stage: " + stage}
+		if stage == "queued" {
+			lines = append(lines, hint)
+			hint = "Continue from the last saved checkpoint."
+		}
+		if j.First > 0 {
+			last := "?"
+			if j.Last > 0 {
+				last = strconv.FormatInt(j.Last, 10)
+			}
+			lines = append(lines, fmt.Sprintf("Source: %d–%s", j.First, last))
+		}
+
+		return strings.Join(append(lines, hint), "\n")
+	}
+	if q.Resume == "ready" {
+		switch q.Kind {
+		case "anime":
+			return fmt.Sprintf("Recovered %d saved /anime processes in their original order. Choose Continue to resume the queue or Clear Queue to discard it.\nUse /cancel to cancel the queue.", n)
+		case "change":
+			return fmt.Sprintf("Recovered %d saved /change tasks in order. Continue to resume the saved queue, or clear it.", n)
+		}
+	}
+
 	return fmt.Sprintf("Continue from the saved %s step for task %d, or remove all saved tasks for this command.", strings.ReplaceAll(q.Resume, "_", " "), len(q.Jobs))
 }
 

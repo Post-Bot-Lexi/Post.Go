@@ -429,3 +429,19 @@ func TestCompletedCopyOffersNewEmptyTask(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoRecoveryPanelDetails(t *testing.T) {
+	q := workQueue{Kind: "auto", Step: "resume", Resume: "last", Jobs: []jobInput{{First: 10, Last: 12, Cover: []byte(`{"caption":"Example\nSeason: 01\nEpisodes: 12"}`)}, {First: 20}}}
+	if got := q.resumeBody(); got != "Saved tasks: 2\nCurrent task: #2 · New season\nStage: last\nSource: 20–?\nForward the last video from the same channel or send its link." {
+		t.Fatal(got)
+	}
+	q.Jobs = q.Jobs[:1]
+	q.Resume = "ready"
+	if got := q.resumeBody(); got != "Saved tasks: 1\nSaved queue: #1 Example\nStage: queued\nStart with #1 and run the queue in order.\nSource: 10–12\nContinue from the last saved checkpoint." {
+		t.Fatal(got)
+	}
+	rows := q.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
+	if len(rows) != 2 || rows[0][0]["style"] != "success" || rows[1][0]["style"] != "danger" {
+		t.Fatal(rows)
+	}
+}

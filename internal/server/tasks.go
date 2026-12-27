@@ -186,8 +186,18 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "resume":
 		title += " · Recovery"
 		body = q.resumeBody()
-		add("ᴄᴏɴᴛɪɴᴜᴇ", "resume")
-		add("ʀᴇᴍᴏᴠᴇ ᴀʟʟ ꜱᴀᴠᴇᴅ ᴛᴀꜱᴋꜱ", "discard")
+		add("Continue", "resume")
+		if q.Kind != "change" {
+			rows[0][0]["style"] = "success"
+		}
+		if q.Kind == "anime" || q.Kind == "change" {
+			if q.Resume == "ready" {
+				title = q.Kind
+			}
+			add("Clear Queue", "discard")
+		} else {
+			add("Remove All Saved Tasks", "discard")
+		}
 	case "reuse":
 		body = "Reuse the previous destinations or choose new chats for this task.\nPrevious destinations · " + chatList(j.Final, q.Config.Titles)
 		rows = append(rows, copyChoiceRow(fmt.Sprintf("job:%d:reuse", q.Revision), fmt.Sprintf("job:%d:different", q.Revision)))
@@ -361,12 +371,9 @@ func (q *workQueue) view(uid int64, note string) M {
 		} else {
 			if q.Kind == "auto" {
 				title = fmt.Sprintf("Auto · Task %d", len(q.Jobs))
-				details, _ := caption.Parse(decodePost(j.Cover).Caption)
-				name := []rune(details.Title)
-				if len(name) == 0 {
-					name = []rune("Season")
-				}
-				body = fmt.Sprintf("%s saved. %d queued.\nForward the next FIRST video or tap Start. All tasks finish /change before link generation and delivery.", html.EscapeString(string(name[:min(len(name), 100)])), len(q.Jobs))
+				body = autoSavedBody(j.Cover, len(q.Jobs))
+			} else if q.Kind == "change" {
+				body = fmt.Sprintf("Task %d saved in sequence. Send another caption to add the next task, or tap Start to run the saved queue in order.", len(q.Jobs))
 			}
 			add("Start", "start")
 			add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
