@@ -150,9 +150,6 @@ func (q *workQueue) pickerParent() string {
 	}
 	return ""
 }
-func copyChoiceRow(last, other string) []M {
-	return []M{button("Use Last Destination", last), button("Choose Another", other)}
-}
 func copyLabels(ids []int64, titles map[string]string) string {
 	labels := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -199,8 +196,9 @@ func (q *workQueue) view(uid int64, note string) M {
 			add("Remove All Saved Tasks", "discard")
 		}
 	case "reuse":
-		body = "Reuse the previous destinations or choose new chats for this task.\nPrevious destinations · " + chatList(j.Final, q.Config.Titles)
-		rows = append(rows, copyChoiceRow(fmt.Sprintf("job:%d:reuse", q.Revision), fmt.Sprintf("job:%d:different", q.Revision)))
+		body = "The last destination is already selected. Continue to send the first source message, or choose another destination."
+		add("Continue", "reuse")
+		add("Another Destination", "different")
 		back()
 	case "import":
 		title = "Saved Auto tasks"
