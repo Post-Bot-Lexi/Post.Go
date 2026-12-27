@@ -239,7 +239,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 			return show("Fake buttons settings", setupNotice+"Button layout · Not set", []M{button("Add button layout", "fake_layout")}, []M{button("Back", "settings")})
 		}
 		f = conversation{Step: "batch_collect", Batch: editBatch{Kind: action, Rows: clean}}
-		return show("Fake buttons", "Forward the channel posts where you want to replace the buttons.", back)
+		return show("Fake buttons", "Forward one or more channel posts here. A confirmation appears 1 second after your latest forwarded post.", back)
 	case "replace_media":
 		f = conversation{Step: "batch_media", Batch: editBatch{Kind: action}}
 		return show("Replace media", "Send one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.", back)
@@ -288,8 +288,12 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 			b.Posts = failed
 			return show("Batch results", fmt.Sprintf("Updated %d of %d posts. Check permissions before retrying the %d failed edits.", count-len(failed), count, len(failed)), []M{button("Retry failed", "batch_apply")}, back)
 		}
+		kind := b.Kind
 		f = conversation{}
-		return show("Edits complete", fmt.Sprintf("✨ Updated %d selected channel posts. The batch is complete.", count), back)
+		if kind == "fake_buttons" {
+			return show("Fake buttons", fmt.Sprintf("Done. Added buttons to %d/%d original channel post(s).", count, count), back)
+		}
+		return show("Replace media", "Choose another batch of posts to replace media or return to the menu.", []M{button("New Batch", "replace_media"), button("Back", "root")})
 	}
 	if m == nil {
 		return "", nil, nil
@@ -307,14 +311,18 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		return settings("Saved.\n")
 	case "batch_media":
 		if m.Album != "" {
-			return show("Replace media", "Send one replacement attachment without a media group.", back)
+			return show("Replace media", "Send a single supported media file, outside an album.", back)
 		}
 		b.Media = replacement(m)
 		if b.Media == nil {
-			return show("Replace media", "Send a photo, video, live photo, animation, audio file or document.", back)
+			return show("Replace media", "Send a single supported media file, outside an album.", back)
 		}
 		f.Step = "batch_collect"
-		return show("Replace media", "Forward one or more original channel posts to edit, then confirm.", back)
+		note := "Forward the original posts."
+		if b.Media["type"] == "photo" {
+			note = "Forward videos to change their covers, photos to replace them, or text posts to add the photo."
+		}
+		return show("Replace media", note+" Forward directly from channels with the channel tag visible.", replacementControls())
 	case "batch_collect":
 		// Coalesce a burst without a worker or background database scan. Only
 		// the final forward updates the panel after a second of quiet.
@@ -342,11 +350,35 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		if e := b.add(m); e != nil {
 			note = e.Error() + "\n"
 		}
-		rows := [][]M{back}
-		if len(b.Posts) > 0 {
-			rows = [][]M{{button("ᴄᴏɴғɪʀᴍ", "batch_apply")}, back}
+		count := len(b.Posts)
+		if count == 0 {
+			return show(strings.ReplaceAll(b.Kind, "_", " "), strings.TrimSpace(note), back)
 		}
-		return show(strings.ReplaceAll(b.Kind, "_", " "), note+fmt.Sprintf("Selected posts · %d\nForward another channel post or confirm the selected edits.", len(b.Posts)), rows...)
+		if b.Kind == "fake_buttons" {
+			return show("Fake buttons", note+fmt.Sprintf("%d forwarded message(s) ready. Press Done to add the buttons to the original channel posts.", count), []M{styledButton("Done", "batch_apply", "success"), styledButton("Cancel", "root", "danger")})
+		}
+		channels := map[any]bool{}
+		covers := 0
+		for _, post := range b.Posts {
+			channels[post["chat_id"]] = true
+			if media, ok := post["media"].(M); ok && media["cover"] != nil {
+				covers++
+			}
+		}
+		info := "Replacement type: " + strings.ReplaceAll(fmt.Sprint(b.Media["type"]), "_", " ")
+		if b.Media["type"] == "photo" {
+			info = fmt.Sprintf("Video covers: %d · Photos: %d", covers, count-covers)
+		}
+		noun := "posts"
+		if count == 1 {
+			noun = "post"
+		}
+		body := fmt.Sprintf("%d unique %s in %s.\n%s\nForward more posts or tap Replace to edit the originals.", count, noun, countLabel(len(channels), "channel"), info)
+		return show("Replace media", note+body, []M{styledButton("Replace", "batch_apply", "success")}, replacementControls())
 	}
 	return "", nil, nil
+}
+
+func replacementControls() []M {
+	return []M{button("Back", "replace_media"), styledButton("Cancel", "root", "danger")}
 }
