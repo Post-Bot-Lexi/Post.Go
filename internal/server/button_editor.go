@@ -98,7 +98,7 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		}
 		if value == "" || op == "text" && len([]rune(value)) > 64 || op == "copy" && len([]rune(value)) > 256 || op == "url" && !strings.EqualFold(value, "none") && !validPostLink(value) {
 			heading = map[string]string{"text": "Edit Button", "url": "Button Link", "copy": "Button Copy"}[op]
-			prompt := map[string]string{"text": "Current: " + html.EscapeString(b.Text) + "\n\nSend the replacement text for this button on the published post.", "url": "Send a URL, or None to remove it.", "copy": "Send the exact text to copy (1–256 characters)."}
+			prompt := map[string]string{"text": "Current: " + html.EscapeString(b.Text) + "\n\nSend the replacement text for this button on the published post.", "url": "Send the destination URL for this button, or send None to remove the link.", "copy": "Send the exact text this button should copy, using 1 to 256 characters."}
 			_, p, _ := show(prompt[op], back)
 			p["_flow"] = conversation{Step: "layout_" + action, Link: id}
 			return "editMessageText", p, nil
