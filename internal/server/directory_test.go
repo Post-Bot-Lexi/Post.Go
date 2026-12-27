@@ -125,3 +125,14 @@ func TestChangeSeasonDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestStyledDirectoryIdentity(t *testing.T) {
+	raw := "• Tɪᴛʟᴇ: Night, Sky Hindi\n➥ Sᴇᴀꜱᴏɴ: 02\nEpisode: {count}"
+	name, n := directoryIdentity(raw)
+	if directoryKey(name) != "night sky" || n != 2 {
+		t.Fatal(name, n)
+	}
+	if _, n = directoryIdentity(raw + "\nSeason: 3"); n > 0 {
+		t.Fatal(n)
+	}
+}

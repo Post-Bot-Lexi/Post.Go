@@ -35,9 +35,9 @@ var botLink = regexp.MustCompile(`(?i)https://t\.me/[a-z][a-z0-9_]{2,28}bot\?sta
 var directoryNumber = regexp.MustCompile(`-?[0-9]{6,16}`)
 var seasonPost = regexp.MustCompile(`^(\d{1,4})\s+https://t\.me/c/(\d+)/(\d+)$`)
 
-func cleanChat(raw string) string {
+func directoryPlain(raw string) string {
 	const caps = "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡˣʏᴢ"
-	raw = strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		for i, c := range []rune(caps) {
 			if c == r {
 				return rune('a' + i)
@@ -45,7 +45,9 @@ func cleanChat(raw string) string {
 		}
 		return r
 	}, strings.ToLower(norm.NFKC.String(raw)))
-	words := strings.FieldsFunc(raw, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+}
+func cleanChat(raw string) string {
+	words := strings.FieldsFunc(directoryPlain(raw), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	return strings.Join(slices.DeleteFunc(words, func(w string) bool { return w == "hindi" }), " ")
 }
 func directoryKey(raw string) string {
@@ -314,6 +316,28 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 	}
 	return "editMessageText", out, true, e
 }
+
+var titleLabel = regexp.MustCompile(`^[^\pL\pN]*(?:anime(?:\s+name)?|title|name)\s*[:=–—-]\s*`)
+var seasonLabel = regexp.MustCompile(`\b(?:season\s*(?:(?:number|no\.?)\s*)?[:#=–—\-]?\s*|s)(\d{1,3})(?:\b|e\d)`)
+
+func directoryIdentity(raw string) (string, int) {
+	plain := directoryPlain(raw)
+	first := titleLabel.ReplaceAllString(strings.Split(strings.TrimSpace(plain), "\n")[0], "")
+	parsed, _ := caption.Parse(raw)
+	if parsed.Title != "" && !titleLabel.MatchString(strings.TrimSpace(plain)) {
+		first = parsed.Title
+	}
+	_, n := auto.Parse(plain)
+	for _, m := range seasonLabel.FindAllStringSubmatch(plain, -1) {
+		v, _ := strconv.Atoi(m[1])
+		if n != 0 && n != v {
+			return first, 0
+		}
+		n = v
+	}
+	return first, n
+}
+
 func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) error {
 	if j.RouteNames != "" {
 		return nil
@@ -330,13 +354,9 @@ func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) erro
 		if plain == "" {
 			plain = m.Text
 		}
-		parsed, _ := caption.Parse(plain)
-		title = parsed.Title
-		season = parsed.Season
+		name, number := directoryIdentity(plain)
+		title, season = name, strconv.Itoa(number)
 		source = m
-		if title == "" {
-			title = strings.Split(strings.TrimSpace(plain), "\n")[0]
-		}
 		if directoryKey(title) != "" {
 			break
 		}
@@ -360,7 +380,7 @@ func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) erro
 	}
 	q.Config.Titles[fmt.Sprint(r.ID)] = r.Name
 	j.RouteNames = chatList(j.Final, q.Config.Titles)
-	if n, _ := strconv.Atoi(season); n > 0 && imageCover(&source) && !j.Cached {
+	if n, _ := strconv.Atoi(season); n > 0 && (q.Kind == "auto" || j.Intro > 0) && imageCover(&source) && !j.Cached {
 		if source.OriginID < 0 && source.OriginMessage > 0 {
 			if e = s.saveSeason(ctx, r.ID, fmt.Sprint(n), source.OriginID, source.OriginMessage); e != nil {
 				return e
@@ -386,13 +406,9 @@ func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) erro
 
 // cachedSeason only returns a verified, unexpired post from this exact season.
 func (s *Server) cachedSeason(ctx context.Context, uid int64, raw string) (Message, bool) {
-	_, n := auto.Parse(raw)
+	title, n := directoryIdentity(raw)
 	if n <= 0 {
 		return Message{}, false
-	}
-	title := strings.Split(strings.TrimSpace(raw), "\n")[0]
-	if parsed, _ := caption.Parse(raw); parsed.Title != "" {
-		title = parsed.Title
 	}
 	k := directoryKey(title)
 	if k == "" {

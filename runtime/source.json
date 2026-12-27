@@ -1,5 +1,5 @@
 {
-  "commit": "4e72ceef68cee8e7519da90325ac65c5dcbe5d29",
+  "commit": "a8428bc7395a22fe9ce35979dd21496027050b52",
   "files": {
     "bot.py": "9161ad32c3940406286de4290ae39fec0ddeae5257c2dbf78c5d5becd2bc98a1",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -11,14 +11,14 @@
     "core/telegram_limits.py": "5a98988bd73d6c47b816476e6b7a6e2107bd57c59522174c7757ef47669630e5",
     "features/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "features/allpromo.py": "c562905b014986667eecba9ef6f9ffacad35409af306dab3afba26ab84e4c621",
-    "features/anime.py": "31e6923ea74ec0f9f5b7a29fea1e1f8e58ec55df91fac331e68bd80d071fda2d",
+    "features/anime.py": "d7c1b3641f03d1b1fe0e210c4129b6071dbf75b5af8cc8dfc0d84d02cea47a5a",
     "features/anime_autolinks.py": "046c1d0829c736006ae1d5fc386fa87a821d201aa805de37574057964241d9de",
     "features/auto.py": "a28bd1e84fcefe4ee7ab272e869a6dc0ef30998e9650063aae49114e8600c677",
     "features/auto_config.py": "151de8e1a8bd86a35ecdea2b450c3607db7fc22097d199cb6295918ccfc2304e",
     "features/auto_settings.py": "82cd2844e51dc69518be7c0f474d32c06835c8f27b5f216ed2a0e436868e366c",
     "features/caption_details.py": "b2a85e69b18b2eeeb8ceac128a8f49edb47838a0485d0ea4933ee295abb72231",
     "features/change.py": "0089a56cf0088c9db5e81b315bbb1066e372c5db60dbbb0ff66f01b5fc1bddc4",
-    "features/chats.py": "5de64e099e2f637661f376f5d15799a14383602934aa54381459e2c0bdc77042",
+    "features/chats.py": "947ffdd884203bbf3a61d05571caaaa3bd7324cc08c447edd724b0c19afeba6a",
     "features/copy_queue.py": "0c875acbf8f996cc168bebf0223302599db43844b216f8f8187f6d449543cb32",
     "features/destination_picker.py": "75c1158bd516640d4379ea93ad3ec1efb38f7828d2a665e3ffa7b4a9ab45e9e8",
     "features/fake.py": "323a4c979ac2f1e80dc3eebcdd0fad2a646e41330df4ea2c0b02c34bdfb08df8",
