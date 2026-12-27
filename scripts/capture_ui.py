@@ -43,6 +43,22 @@ dynamic = ("p_name", "p_title_menu", "p_buttons", "p_btn_edit", "p_btn_color",
 for action in dynamic:
     cases["draft_" + action] = ("post", action)
 
+def all_text_italic(value):
+    depth = 0
+    found = False
+    for token in re.findall(r"<[^>]+>|[^<]+", value):
+        lower = token.lower()
+        if lower == "<i>":
+            depth += 1
+        elif lower == "</i>":
+            depth -= 1
+        elif not token.startswith("<") and token.strip():
+            if depth <= 0:
+                return False
+            found = True
+    return found and depth == 0
+
+
 snapshots = {}
 for name, (cmd, action) in cases.items():
     h = Installation()
@@ -81,7 +97,7 @@ for name, (cmd, action) in cases.items():
         snapshots[name] = {
             "text": html.unescape(re.sub("<[^>]+>", "", panel["text"])),
             "rows": [[[b["text"], b.get("style", "")] for b in row] for row in rows],
-            "prompt_italic": not rows and panel["text"].startswith("<i>") and panel["text"].endswith("</i>"),
+            "prompt_italic": not rows and all_text_italic(panel["text"]),
         }
     finally:
         h.doCleanups()
