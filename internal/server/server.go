@@ -337,7 +337,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
-	// Owner inputs are temporary. The inbox removes raw data after completion.
+	// Private inputs are temporary. The inbox removes raw data after completion.
 	if u.Message != nil {
 		allowed := s.canPost(r.Context(), uid)
 		u.Message.OriginID = 0

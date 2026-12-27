@@ -125,7 +125,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 			}
 			item, ok := extraFromMessage(m)
 			if !ok || item.ID == "" || item.Kind == "sticker" || item.Kind == "video_note" || m.Album != "" {
-				return ask("Normal media", "Send one attachment or use Import Message for an album.")
+				return ask("Normal media", "Send one attachment or use Import for an album.")
 			}
 			var d Draft
 			if err := col.FindOne(ctx, key).Decode(&d); err != nil {

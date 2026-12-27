@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Layout controls are owner UI. Published button labels always come from the draft.
+// Layout controls are private editor UI. Published button labels always come from the draft.
 func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, m *Message) (string, M, error) {
 	if mid <= 0 || !s.canPost(ctx, uid) {
 		return "", nil, nil
@@ -41,6 +41,9 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	page := "main"
 	switch action {
 	case "import":
+		if m != nil && len(m.Markup.Rows) == 0 && m.OriginID < 0 && m.OriginMessage > 0 {
+			m.Markup.Rows, _ = s.buttons.lookup(m.OriginID, m.OriginMessage)
+		}
 		if m == nil || len(m.Markup.Rows) == 0 {
 			_, p, _ := show("Import buttons", "Forward a message with the buttons you want to use in this post.", back("main"))
 			p["_flow"] = conversation{Step: "layout_import", Link: id}
@@ -331,7 +334,18 @@ func defaultAlign(a string) string {
 }
 
 func (s *Server) livePreview(ctx context.Context, uid, mid int64, id string) error {
-	_, p, e := s.richPreview(ctx, uid, id)
+	var d Draft
+	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); err != nil {
+		return err
+	}
+	// Inert placeholders exist only in this private preview, never in a publication.
+	for i := range d.Data.ButtonItems {
+		b := &d.Data.ButtonItems[i]
+		if b.Kind == "url" && b.URL == "" {
+			b.Kind, b.Data = "callback", "pending"
+		}
+	}
+	_, p, e := s.renderPost(ctx, uid, d)
 	if e != nil || deliveryMethod(p) == "" {
 		return e
 	}

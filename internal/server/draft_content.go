@@ -283,6 +283,7 @@ func (s *Server) saveCaptured(ctx context.Context, uid, mid int64, id string, it
 	}
 	p := panel(uid, "Telegram post", "✨ The message is saved. Review its content and destinations before publishing.", []M{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)}, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
 	p["message_id"] = mid
+	p["_live"] = id
 	return "editMessageText", p, nil
 }
 

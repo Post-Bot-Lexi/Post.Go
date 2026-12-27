@@ -15,7 +15,11 @@ import (
 // destination list before enabling Publish. A later editor save cannot silently
 // change a pending delivery or redirect a retry.
 func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (string, M, error) {
-	method, p, err := s.richPreview(ctx, uid, pid)
+	var draft Draft
+	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, pid)).Decode(&draft); err != nil {
+		return "", nil, err
+	}
+	method, p, err := s.renderPost(ctx, uid, draft)
 	if err != nil {
 		return "", nil, err
 	}
@@ -26,11 +30,12 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 		return "editMessageText", d, nil
 	}
 	if deliveryMethod(p) == "" {
-		return show("Save a valid post in the Virtual Editor before publishing it.")
-	}
-	var draft Draft
-	if err = s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, pid)).Decode(&draft); err != nil {
-		return "", nil, err
+		for _, b := range draft.Data.ButtonItems {
+			if b.Kind == "url" && b.URL == "" {
+				return show("Set a fresh URL for each imported button before publishing.", []M{button("ʟɪɴᴋꜱ", "postop:links:"+pid)})
+			}
+		}
+		return show("Add valid text or media and check the post layout before publishing.")
 	}
 	var ids []int64
 	for _, t := range draft.Data.Targets {

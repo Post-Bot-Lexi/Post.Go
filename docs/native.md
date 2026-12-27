@@ -26,20 +26,25 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 | TestNativePolicySnapshot | Existing Auto quality settings and UTF-16 template expansion |
 | TestNativeOwnerGrant, TestNativeExpiredPassword | Password challenge, encrypted input, owner restriction and expiry |
 | TestNativePublish, TestNativeEdit | Saved version frozen for publication, delivery to two targets, unconfirmed publication and caption editing |
-| TestLegacyDraftIsolation | Import creates a distinct draft and keeps unknown fields |
+| TestLegacyDraftIsolation | Shared Python drafts remain untouched and outside the Go draft library |
 | TestNativeEnvironment | Existing environment defaults and explicit empty settings |
 
 ## Additional native checks
 
-* TestDraftLibraryPages exercises page changes, fixed return targets and selective copy of a shared legacy draft.
-* TestScheduledVersion checks a frozen rich post across restart, separate owner navigation, cancellation and two destinations. Use Post → Scheduled posts to check or cancel scheduled sends. Times use IST. Scheduling is independent of the interactive /cancel command.
+* TestDraftLibraryPages checks navigation and isolation from shared records.
+* TestPostImport and TestPrivateForwardImport check fresh links, resuming missing links and treating forwarded commands as content.
+* TestScopedPostAccess checks the Font and Post menu, access expiry, restricted commands and destination isolation.
+* TestCombinedEditAndCancel checks captions, links and covers in one edit and cancellation without changing the source.
+* TestBuilderCounterAndPreview checks automatic previews and one count increment for two destinations.
+* TestDraftDestinationRemoval checks that an explicitly empty list never falls back to installation defaults.
+* TestIndividualButtonEdits covers changing a URL button to a styled copy button.
 * TestRepairPendingAuto exercises source repair before any delivery, rejection of the wrong slot, cancellation and restart. A supplied video document stays a document and retains its file ID.
 * TestResolveUnconfirmedGeneration supplies owner-verified links after an ambiguous File Bot response. No second generation request is made.
 * TestNativeFormatEditor covers quality labels and helpers, custom video captions, entities, file IDs, extra media, switches, invalid input and isolated clearing.
 * TestNativeFixedRoot distinguishes a directly opened Post panel from a child of Start.
 
 * TestDirectAlbumCleanup checks two destinations before source cleanup.
-* TestTelegramPublication and TestRichDraftButtons exercise message types, file IDs, captions, formatting and callback data. TestLegacyAlbumPublication covers a photo and video preview and all preview IDs. The native draft album path accepts two to ten photos or videos without inline buttons. It blocks unsupported combinations.
+* TestTelegramPublication and TestRichDraftButtons exercise message types, file IDs, captions, formatting and replacement of external actions with fresh URLs. TestLegacyAlbumPublication covers a photo and video preview and all preview IDs. The native draft album path accepts two to ten photos or videos without inline buttons. It blocks unsupported combinations.
 * TestDraftTargetsIsolation checks that per-draft chat selections leave defaults unchanged.
 * TestHiddenKeyboardRecovery checks channel keyboard updates and removal markers against delayed webhook events. The bounded cache is local to one process. Historical unobserved buttons cannot be recovered from this cache.
 * TestSeparateAccountLookup checks a separate account page. Account requests never appear on destination keyboards.
@@ -67,7 +72,7 @@ The Go command entry tests exercise sample paths. They do not cover the entire P
 
 * Verify large ranges and damaged sources. Auto requests replacements for identifiable missing slots. Conflicting labels require manual review. Compare custom quality aliases, arbitrary resolutions, all advanced repair options and backup round trips against an actual installation. Native media reuse does not convert video documents into streaming video.
 * Anime supports introductions, repeated templates and manual or generated quality links. Compare mixed templates, conflicting links and partial ranges with Python. Change and copy need comparison on quality rounds, missing IDs, hidden keyboards, direct mode and albums.
-* Compare legacy draft types, templates, external buttons, scheduling and the retired reminder records using a disposable copy of the original data. Imported data is not a guarantee that every field renders.
+* Compare draft types, templates, external buttons and previously queued deliveries using a disposable copy of the original data. Imported data is not a guarantee that every field renders.
 * Account lookup, link replacement, access lists, promotion and exports need full permission and edge case verification. Native promotion resolves usernames through the linked account and checks the destination. Use only isolated test accounts. Do not grant real permissions for a smoke test.
 * A database record in review is never proof of success. Reconcile interrupted operations before switching services. Queue state and inbox data must fit MongoDB document limits. Use a single instance.
 * Measure CPU, memory, traffic, cold start and queue drain against Python on the same Render plan. Inspect all 24 rules in Telegram, including Back targets and page cleanup. No production performance claim follows from the offline tests.

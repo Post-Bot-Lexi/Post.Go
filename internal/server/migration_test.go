@@ -150,3 +150,70 @@ func TestIndividualButtonEdits(t *testing.T) {
 		t.Fatal(err, p)
 	}
 }
+
+func TestMemberPostWorkflow(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	h.Owners = map[int64]bool{77: true}
+	if _, err := h.DB.Collection("bot_users").InsertOne(ctx, M{"telegram_id": 7, "active": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.changeDefaults(ctx, []int64{-100555}); err != nil {
+		t.Fatal(err)
+	}
+	h.command("/start")
+	h.harness.tap("post")
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Member draft")
+	h.harness.tap("postop:title:" + id)
+	h.command("Member text")
+	if h.ui().Preview == 0 {
+		t.Fatal(h.calls)
+	}
+	h.harness.tap("targets:" + id)
+	for i := range 10 {
+		h.command(fmt.Sprint(1234567890 + i))
+	}
+	var d Draft
+	if err := h.DB.Collection("drafts").FindOne(ctx, h.scope(7, id)).Decode(&d); err != nil || len(d.Data.Targets) != 10 {
+		t.Fatal(err, d)
+	}
+	h.harness.tap("review:" + id)
+	h.harness.tap("publish:" + id)
+	for range 10 {
+		h.advance()
+	}
+	var count int
+	for _, c := range h.calls {
+		if c.Method == "sendMessage" && c.Body["text"] == "Member text" {
+			count++
+			if c.Body["chat_id"] == float64(-100555) {
+				t.Fatal("sent to owner destination")
+			}
+		}
+	}
+	if count != 10 {
+		t.Fatal(count, h.calls)
+	}
+}
+
+func TestPendingLinksPreviewOnly(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	h.command("/post")
+	h.harness.tap("post_import")
+	h.dispatch(M{"text": "Example", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Open", "url": "https://old.example"}}}}})
+	ui := h.ui()
+	if ui.Preview == 0 || strings.Contains(fmt.Sprint(h.calls), "old.example") {
+		t.Fatal(h.calls)
+	}
+	_, p, err := h.reviewDraft(ctx, 7, ui.Mid, ui.Flow.Link)
+	if err != nil || p["_flow"] != nil || !strings.Contains(fmt.Sprint(p), "fresh URL") {
+		t.Fatal(err, p)
+	}
+	h.command("https://new.example")
+	if h.ui().Preview == ui.Preview || !strings.Contains(fmt.Sprint(h.calls), "new.example") {
+		t.Fatal(h.calls)
+	}
+}

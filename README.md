@@ -30,6 +30,15 @@ Back up the existing installation. Finish in-flight Python deliveries before swi
 
 Open /post → Import Posts and forward a post. The bot saves a new draft and asks for a fresh URL for each imported button. Check media and formatting before publishing. To roll back, stop the Go service, reconcile pending sends and restore the original Python service and webhook. Do not drop pending updates or delete the database.
 
+## Post and edit workflows
+
+* Open /post → New Post and send a name of up to 100 characters. Choose Title for the normal input or Virtual Editor. The builder refreshes its preview after content changes.
+* Use Buttons to adjust individual labels, links, copy text, colors and layout. Use Links to update URLs in order. An import never reuses a third-party action.
+* Destination accepts up to ten channels or groups. Select chats and confirm to replace the draft list. Use Remove and the numbered list to remove one saved destination.
+* **Publish sends immediately.** Choose Review for a separate confirmation screen. Both paths freeze the content and destinations before delivery. Check Telegram before retrying any delivery reported as uncertain.
+* Open /edit and forward a post or send its Telegram link. Stage caption, media, button, URL or video cover changes. Save Edit applies them together. Cancel Edit leaves the source unchanged.
+* Members with active access can open Font and Post from /start. Their drafts are separate from owner drafts and do not inherit owner destinations. Only owners can use administrative commands.
+
 ## Compatibility checks
 
 `Dockerfile.compat` retains the earlier Go and Python integration for reference testing. It builds against the exact Python commit listed in `runtime/source.json`. The optional `serve-features` command needs this compatibility image. Its tests run separately from Go tests. They do not establish native behavior. Historical reports in docs describe earlier revisions.

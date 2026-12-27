@@ -34,6 +34,10 @@ func (s *Server) richPreview(ctx context.Context, uid int64, id string) (string,
 	if e := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); e != nil {
 		return "", nil, e
 	}
+	return s.renderPost(ctx, uid, d)
+}
+
+func (s *Server) renderPost(ctx context.Context, uid int64, d Draft) (string, M, error) {
 	rows, blocks, ok := d.buttons()
 	if !ok {
 		return invalidDraft(uid)

@@ -133,6 +133,7 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 		body := fmt.Sprintf("%sLink for button %d/%d · %s\nSend its URL.", notice, f.LinkIndex+1, len(items), html.EscapeString(items[f.LinkIndex].Text))
 		p := panel(uid, "Import Post", body, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+f.Link)})
 		p["_flow"] = f
+		p["_live"] = f.Link
 		return show(p)
 	}
 	p, err := s.builder(ctx, uid, f.Link, "post", "✨ Post imported. ")
