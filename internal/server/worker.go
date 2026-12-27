@@ -166,7 +166,11 @@ func panel(uid int64, title, body string, rows ...[]M) M {
 	if len(rows) > 0 && utf8.RuneCountInString(strings.TrimSpace(html.UnescapeString(panelTags.ReplaceAllString(body, "")))) < 48 {
 		body = strings.TrimSpace(body) + "\n\n" + shortPanelHint(title, rows)
 	}
-	return M{"chat_id": uid, "text": "<b><u>" + panelHeading(title) + "</u></b>\n\n<i>" + strings.TrimSpace(body) + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
+	heading := "<b><u>" + panelHeading(title) + "</u></b>"
+	if len(rows) == 0 {
+		heading = "<i>" + heading + "</i>"
+	}
+	return M{"chat_id": uid, "text": heading + "\n\n<i>" + strings.TrimSpace(body) + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
 }
 func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
 	if !s.Owners[v.User] {
