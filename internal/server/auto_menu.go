@@ -719,26 +719,3 @@ func settingsPanel(uid int64, title, body string, rows ...[]M) M {
 }
 
 func settingsHeading(h string) string { return strings.NewReplacer("ꜱ", "s", "ˣ", "x").Replace(h) }
-func matchSettingsHeading(p M, u Update) {
-	text, _ := p["text"].(string)
-	head, body, ok := strings.Cut(text, "\n\n")
-	if !ok || !strings.HasPrefix(head, "<b><u>") {
-		return
-	}
-	action := ""
-	if u.Callback != nil {
-		_, action, _ = strings.Cut(u.Callback.Data, ":")
-	}
-	if u.Message != nil && u.Message.OriginID == 0 {
-		action = strings.TrimPrefix(u.Message.Text, "/")
-	}
-	settings := strings.Contains(head, "ꜱᴇᴛᴛɪɴɢꜱ") || strings.Contains(head, "Sᴇᴛᴛɪɴɢꜱ") || head == "<b><u>Fɪʟᴇ ʙᴏᴛꜱ</u></b>" || head == "<b><u>Mᴛᴘʀᴏᴛᴏ ꜱᴇᴛᴜᴘ</u></b>"
-	for _, prefix := range []string{"as:", "cfg:", "backup:", "mt_", "ong_", "fake_layout"} {
-		if u.Callback != nil && strings.HasPrefix(action, prefix) {
-			settings = true
-		}
-	}
-	if settings {
-		p["text"] = settingsHeading(head) + "\n\n" + body
-	}
-}

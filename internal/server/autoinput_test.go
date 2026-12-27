@@ -47,6 +47,12 @@ func fixture(t *testing.T) *harness {
 		method := path.Base(r.URL.Path)
 		h.calls = append(h.calls, recorded{method, b})
 		result := `{"ok":true,"result":true}`
+		if method == "getChat" {
+			result = fmt.Sprintf(`{"ok":true,"result":{"id":%.0f,"type":"channel"}}`, b["chat_id"])
+		}
+		if method == "getChatMember" {
+			result = `{"ok":true,"result":{"status":"creator"}}`
+		}
 		if method == "sendMessage" || method == "editMessageText" || method == "copyMessage" || method == "sendPhoto" || method == "sendVideo" {
 			h.next++
 			mid := h.next

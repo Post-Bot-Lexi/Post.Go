@@ -188,6 +188,7 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 	case "edit_reset":
 		*j = jobInput{Mid: j.Mid}
 		q.Step = "edit_target"
+		q.Home = true
 		return ""
 	case "edit_back":
 		q.Step = "replacement"
@@ -362,7 +363,7 @@ func builderDescription(name, destination string) string {
 	if name == "" {
 		name = "—"
 	}
-	return "Nᴀᴍᴇ: <code>" + html.EscapeString(name) + "</code>\nDᴇsᴛɪɴᴀᴛɪᴏɴ: <code>" + html.EscapeString(destination) + "</code>\n\n<b>──────────────────────</b>"
+	return "Name: <code>" + html.EscapeString(name) + "</code>\nDestination: <code>" + html.EscapeString(destination) + "</code>\n\nReview the title, media and buttons before publishing this post."
 }
 
 func (s *Server) editorURL() string {

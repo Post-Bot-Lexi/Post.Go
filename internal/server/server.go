@@ -282,12 +282,7 @@ func (s *Server) Routes() http.Handler {
 				return
 			}
 		}
-		public := false
-		if s.DB != nil {
-			doc, _ := s.general(r.Context())
-			public = doc["public_mode"] == true
-		}
-		respond(w, 200, M{"ok": true, "system": "Post", "bot_id": s.Bot, "telegram_configured": s.Token != "", "admin_configured": len(s.Owners) > 0, "database_configured": s.DB != nil, "user_access_system": true, "public_mode": public})
+		respond(w, 200, M{"ok": true, "system": "Post", "bot_id": s.Bot, "telegram_configured": s.Token != "", "admin_configured": len(s.Owners) > 0, "database_configured": s.DB != nil, "owner_only": true})
 	}
 	m.HandleFunc("GET /{$}", health)
 	m.HandleFunc("GET /health", health)
@@ -383,7 +378,14 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Private inputs are temporary. The inbox removes raw data after completion.
 	if u.Message != nil {
-		allowed := s.userAccess(r.Context(), uid, u.Message)
+		allowed := s.Owners[uid]
+		if !allowed {
+			// Avoid retaining visitor content or interpreting it as a command.
+			m := &Message{ID: u.Message.ID}
+			m.Chat = u.Message.Chat
+			m.From.ID = uid
+			u.Message = m
+		}
 		u.Message.OriginID = 0
 		u.Message.OriginMessage = 0
 		if m := u.Message; m.LegacyChat != nil && m.LegacyChat.ID < 0 && len(m.Forward) == 0 {
@@ -438,7 +440,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			switch fields[0] {
 			case "/fake_buttons_settings":
 				u.Message.Text = "/fake_settings"
-			case "/export", "/access_settings", "/nonuser_message_settings", "/replace_links", "/add_admin", "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
+			case "/export", "/nonuser_message_settings", "/replace_links", "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
 				u.Message.Text = fields[0]
 			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]

@@ -11,63 +11,81 @@ import (
 	"time"
 )
 
-func promoIDs(text string) []int64 {
-	seen := map[int64]bool{}
-	var ids []int64
-	for token := range strings.SplitSeq(text, ",") {
-		id, err := strconv.ParseInt(strings.TrimSpace(token), 10, 64)
-		if err != nil || id == 0 {
-			return nil
-		}
-		if !seen[id] {
-			ids = append(ids, id)
-			seen[id] = true
-		}
+const promoChoose = "Select channels or groups, forward a post, or send a chat link or comma-separated IDs."
+
+func promoPrompt(uid int64, p Picker, notice string) M {
+	body := promoChoose
+	if len(p.Selected) > 0 {
+		names := []rune(chatList(p.Selected, p.Titles))
+		body += fmt.Sprintf("\nSelected chats (%d): %s", len(p.Selected), string(names[max(0, len(names)-2800):]))
 	}
-	return ids
+	if notice != "" {
+		body += "\n" + notice
+	}
+	out := autoPrompt(uid, body)
+	if p.Panel > 0 {
+		out["message_id"] = p.Panel
+		out["reply_markup"] = M{"inline_keyboard": [][]M{}}
+	}
+	return out
+}
+
+// Validate the whole input before replacing the saved selection.
+func (s *Server) promoSelect(ctx context.Context, p *Picker, m *Message) string {
+	var refs []any
+	var req int64
+	switch {
+	case m.Shared != nil:
+		req = m.Shared.Request
+		if req == 0 {
+			return "Choose a channel or group using the current picker."
+		}
+		refs = []any{m.Shared.Chat}
+	case m.OriginID < 0:
+		refs = []any{m.OriginID}
+	case strings.Contains(m.Text, ","):
+		for i, t := range strings.Split(m.Text, ",") {
+			id, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+			if err != nil {
+				return fmt.Sprintf("Chat ID #%d is invalid. Send only comma-separated numeric chat IDs.", i+1)
+			}
+			if id == 0 {
+				return "Chat ID cannot be 0."
+			}
+			refs = append(refs, reference(fmt.Sprint(id)))
+		}
+	default:
+		refs = []any{reference(m.Text)}
+	}
+	seen := map[int64]bool{}
+	for _, id := range p.Selected {
+		seen[id] = true
+	}
+	for _, ref := range refs {
+		if id, ok := ref.(int64); ok && seen[id] {
+			continue
+		}
+		if s.selectDestination(ctx, p, p.User, req, ref, len(p.Selected)+1) != nil {
+			return "Select a channel or group."
+		}
+		seen[p.Selected[len(p.Selected)-1]] = true
+	}
+	return ""
 }
 
 // Each recipient consumes one claim. Yield to the dispatcher after saving
 // the receipt so a cancellation can preempt all remaining work.
 func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f conversation) (string, M, error) {
-	show := func(body string, next conversation) (string, M, error) {
-		var rows [][]M
-		if next.Step == "promo_ids" && mid > 0 {
-			rows = [][]M{{button("❮❮ ʙᴀᴄᴋ", "root")}}
-		}
-		if next.Step == "promo_source" {
-			rows = [][]M{{button("Cancel", "promo_cancel")}, {button("❮❮ ʙᴀᴄᴋ", "allpromo")}}
-		}
-		if next.Step == "" {
-			rows = [][]M{{button("ɴᴇᴡ ʙʀᴏᴀᴅᴄᴀꜱᴛ", "allpromo")}, {button("❮❮ ʙᴀᴄᴋ", "root")}}
-		}
-		var p M
-		if len(rows) > 0 {
-			p = panel(v.User, "All Promo", body, rows...)
-		} else {
-			p = autoPrompt(v.User, body)
-		}
-		p["_flow"] = next
+	if f.Step == "" || f.Step == "promo_ids" {
+		p := promoPrompt(v.User, Picker{Panel: mid}, "")
+		p["_details"] = "allpromo"
 		if mid > 0 {
-			p["message_id"] = mid
 			return "editMessageText", p, nil
 		}
 		return "sendMessage", p, nil
 	}
-	if f.Step == "" {
-		return show("Send all destination chat IDs separated by commas. Positive and negative numeric IDs are accepted. There is no configured chat-count limit.", conversation{Step: "promo_ids"})
-	}
-	if m == nil {
+	if m == nil || f.Step != "promo_source" || len(f.Recipients) == 0 {
 		return "", nil, nil
-	}
-	if f.Step == "promo_ids" {
-		ids := promoIDs(m.Text)
-		if len(ids) == 0 {
-			return show("Enter nonzero numeric chat IDs separated by commas.", f)
-		}
-		f.Step = "promo_source"
-		f.Recipients = ids
-		return show(fmt.Sprintf("✨ Destinations saved · %d\nSend one message to copy to the selected chats. Use /cancel to stop delivery.", len(ids)), f)
 	}
 	col := s.inbox()
 	key := M{"_id": v.Key, "state": "sending"}
@@ -84,21 +102,28 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 		return "", nil, errors.New("invalid broadcast position")
 	}
 	if record.Offset == len(f.Recipients) || record.Uncertain {
-		summary := fmt.Sprintf("Delivered %d of %d. Failed destinations · %d.", record.Offset-len(record.Failed), len(f.Recipients), len(record.Failed))
+		summary := fmt.Sprintf("Selected chats: %d\nDelivered: %d\nFailed: %d", len(f.Recipients), record.Offset-len(record.Failed), len(record.Failed))
+		if !record.Uncertain {
+			summary = "Delivery complete.\n" + summary
+		}
 		if record.Uncertain && record.Offset < len(f.Recipients) {
 			summary += fmt.Sprintf(" Check chat %d before resending. Its delivery is unconfirmed. The remaining queue is paused for review.", f.Recipients[record.Offset])
 		}
+		if len(record.Failed) > 0 {
+			summary += "\n\nFailed chat IDs:"
+		}
 		for i, id := range record.Failed {
 			if i == 20 {
+				summary += fmt.Sprintf("\nAdditional failures: %d", len(record.Failed)-20)
 				break
 			}
 			summary += fmt.Sprintf("\n%d", id)
 			if i < len(record.Reasons) {
-				summary += " · " + html.EscapeString(record.Reasons[i])
+				summary += ": " + html.EscapeString(record.Reasons[i])
 			}
 		}
 		if len(record.Failed) == 0 && !record.Uncertain {
-			summary = "✨ " + summary + " All destinations received the message."
+			summary = "✨ " + summary
 		}
 		if record.Uncertain {
 			p := autoPrompt(v.User, summary+" Use /cancel to close this review.")
@@ -107,14 +132,15 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 			p["_keep"], p["_hold"] = true, true
 			return "editMessageText", p, nil
 		}
-		method, p, err := show(summary, conversation{})
+		p := panel(v.User, "All Promo", summary, []M{button("Back", "allpromo")})
+		p["message_id"] = mid
 		if len(record.Failed) > 0 {
 			p["_keep"] = true
 		}
-		return method, p, err
+		return "editMessageText", p, nil
 	}
-	if record.Offset > 0 && record.Offset%10 == 0 && mid > 0 {
-		p := panel(v.User, "All Promo", fmt.Sprintf("Checked %d of %d destinations. Failed deliveries · %d. Cancel to stop the remaining deliveries.", record.Offset, len(f.Recipients), len(record.Failed)), []M{button("Cancel", "promo_cancel")})
+	if record.Offset > 0 && record.Offset%20 == 0 && mid > 0 {
+		p := panel(v.User, "All Promo", fmt.Sprintf("Sending one exact copy to each selected chat.\nProcessed: %d/%d\nDelivered: %d\nFailed: %d.", record.Offset, len(f.Recipients), record.Offset-len(record.Failed), len(record.Failed)), []M{button("Cancel", "promo_cancel")})
 		p["message_id"] = mid
 		var ui struct{ Actions []string }
 		if s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&ui) == nil {

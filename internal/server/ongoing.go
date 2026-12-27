@@ -136,7 +136,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		mid = state.Mid
 	}
 	f := state.Flow
-	if !s.Owners[uid] && !memberFlow(f.Step) {
+	if !s.Owners[uid] {
 		return "", nil, nil
 	}
 	if strings.HasPrefix(f.Step, "as:") && m != nil {
@@ -228,27 +228,25 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		if e != nil {
 			return "", nil, e
 		}
-		var lines []string
+		notice := ""
 		if action == "ong_done" {
-			lines = append(lines, "Destination settings saved.", "")
+			notice = "Destination settings saved."
 		}
-		var rows [][]M
-		for i, d := range c.Destinations {
+		return show(ongDestinations(uid, c, notice), conversation{})
+	case "ong_pick":
+		c, err := s.ongLoad(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		var names []string
+		for _, d := range c.Destinations {
 			name := d.Title
 			if name == "" {
 				name = fmt.Sprint(d.ID)
 			}
-			lines = append(lines, fmt.Sprintf("%d. %s", i+1, html.EscapeString(name)))
-			rows = append(rows, []M{{"text": fmt.Sprintf("ʀᴇᴍᴏᴠᴇ %.28s", name), "style": "danger", "callback_data": fmt.Sprintf("ong_rm_%d", d.ID)}})
+			names = append(names, html.EscapeString(name))
 		}
-		if len(c.Destinations) == 0 {
-			lines = append(lines, "No destinations selected yet.")
-		}
-		lines = append(lines, "Select ADD DESTINATION to choose channels or groups.")
-		rows = append(rows, []M{styledButton("Add Destination", "ong_pick", "success")}, []M{styledButton("Done", "ong_done", "primary")}, back)
-		return show(settingsPanel(uid, "Ongoing destinations", strings.Join(lines, "\n"), rows...), conversation{})
-	case "ong_pick":
-		return show(pickerPrompt(uid, "Select destination", "Choose channels or groups for your ongoing posts, then confirm."), conversation{})
+		return show(ongPicker(uid, ongChoose, names), conversation{})
 	case "ong_format":
 		return show(ongFormatPanel(uid, ""), conversation{Step: "format"})
 	case "ong_button":
@@ -267,7 +265,11 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		if e != nil {
 			return "", nil, e
 		}
-		return home("✨ Destination removed.")
+		c, err := s.ongLoad(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		return show(ongDestinations(uid, c, "Destination removed."), conversation{})
 	}
 	if f.Step == "review" && (action == "ong_retry" || action == "ong_posted") {
 		if action == "ong_posted" && len(f.Config.Destinations) > 0 {
@@ -410,4 +412,38 @@ func (s *Server) copyOngoing(ctx context.Context, v Entry, mid int64, f conversa
 	method, p, e := result("Delivery complete. Send another post and link, or use /cancel to stop.", []M{button("❮❮ ʙᴀᴄᴋ", "root")})
 	p["_source"] = source
 	return method, p, e
+}
+
+const ongChoose = "Choose channels or groups, forward a post, or send a chat link or ID. Tap Confirm when finished."
+
+func ongPicker(uid int64, notice string, names []string) M {
+	if len(names) > 0 {
+		notice += "\n"
+	}
+	for i, name := range names {
+		notice += fmt.Sprintf("\n%d. %s", i+1, name)
+	}
+	return pickerPrompt(uid, "Ongoing destinations", notice)
+}
+func ongDestinations(uid int64, c ongConfig, notice string) M {
+	back := []M{{"text": "❮❮ ʙᴀᴄᴋ", "callback_data": "ong_settings"}}
+	var lines []string
+	if notice != "" {
+		lines = append(lines, notice, "")
+	}
+	var rows [][]M
+	for i, d := range c.Destinations {
+		name := d.Title
+		if name == "" {
+			name = fmt.Sprint(d.ID)
+		}
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, html.EscapeString(name)))
+		rows = append(rows, []M{{"text": fmt.Sprintf("ʀᴇᴍᴏᴠᴇ %.28s", name), "style": "danger", "callback_data": fmt.Sprintf("ong_rm_%d", d.ID)}})
+	}
+	if len(c.Destinations) == 0 {
+		lines = append(lines, "No destinations selected yet.")
+	}
+	lines = append(lines, "Select ADD DESTINATION to choose channels or groups.")
+	rows = append(rows, []M{styledButton("Add Destination", "ong_pick", "success")}, []M{styledButton("Done", "ong_done", "primary")}, back)
+	return settingsPanel(uid, "Ongoing destinations", strings.Join(lines, "\n"), rows...)
 }

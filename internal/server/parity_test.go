@@ -75,7 +75,7 @@ func TestMultipleUsernameMappingsAndOriginal(t *testing.T) {
 	}
 }
 func TestInternalLabelsAndImport(t *testing.T) {
-	if button("✚ New destination", "new")["text"] != smallLabel("New destination") || panelHeading("Settings X") != "Sᴇᴛᴛɪɴɢꜱ ˣ" {
+	if button("✚ New destination", "new")["text"] != smallLabel("New destination") || panelHeading("Settings X") != "Sᴇᴛᴛɪɴɢs x" {
 		t.Fatal("inconsistent alphabet")
 	}
 	for _, v := range []string{"t.me/a", "www.t.me/a", "example.org/q"} {
@@ -208,8 +208,8 @@ func TestAccessAndPickerScopes(t *testing.T) {
 	if e := h.setGeneral(ctx, "public_mode", true); e != nil {
 		t.Fatal(e)
 	}
-	if !h.userAccess(ctx, 72, &Message{}) || h.DB.Collection("bot_users").FindOne(ctx, M{"telegram_id": 72, "added_by": 0}).Err() != nil {
-		t.Fatal("public visitor not recorded")
+	if h.canPost(ctx, 72) || h.DB.Collection("bot_users").FindOne(ctx, M{"telegram_id": 72, "added_by": 0}).Err() == nil {
+		t.Fatal("legacy public mode allowed access or created a user")
 	}
 	p, _ := newPicker(7)
 	p.Field = "links_chat"

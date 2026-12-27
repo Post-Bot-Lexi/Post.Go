@@ -259,9 +259,6 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 		}
 		if value == nil {
 			body := field.Prompt
-			if mode == "input" {
-				body = "That value is invalid. " + body
-			}
 			p := settingsPanel(uid, settingNames[k], body, []M{button("❮❮ ʙᴀᴄᴋ", key)})
 			p["message_id"] = mid
 			if field.Limit > 0 {
@@ -275,7 +272,10 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 		if e := s.saveSetting(ctx, key, k, value); e != nil {
 			return "", nil, e
 		}
-		note = "✨ Settings updated.\n"
+		note = "Saved.\n"
+		if mode == "clr" {
+			note = "Removed.\n"
+		}
 	}
 	p, e := s.configPanel(ctx, uid, key, note)
 	if e != nil {

@@ -32,12 +32,18 @@ func (p Picker) accountDetails(uid int64, a *sharedAccounts) (M, bool) {
 	if a.Request == p.Group {
 		kind = "Bot"
 	}
-	text := "✨ Use the button below to copy this Telegram account ID.\n" + html.EscapeString(strings.TrimSpace(u.First+" "+u.Last))
-	if u.Username != "" {
-		text += "\n@" + html.EscapeString(strings.TrimPrefix(u.Username, "@"))
+	name := strings.TrimSpace(u.First + " " + u.Last)
+	return detailsResult(uid, p.Panel, u.ID, kind, "Name", name, u.Username, "accounts"), true
+}
+
+func detailsResult(uid, mid, id int64, kind, label, name, username, parent string) M {
+	body := fmt.Sprintf("<b>ID:</b> <code>%d</code>", id)
+	if handle := strings.TrimLeft(strings.TrimSpace(username), "@"); handle != "" {
+		body += "\n<b>Username:</b> @" + html.EscapeString(handle)
 	}
-	text += fmt.Sprintf("\n<code>%d</code>", u.ID)
-	result := panel(uid, kind+" details", text, []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(u.ID)}}}, []M{button("❮❮ ʙᴀᴄᴋ", "accounts")})
-	result["message_id"] = p.Panel
-	return result, true
+	body += "\n<b>" + label + ":</b> " + html.EscapeString(strings.TrimSpace(name))
+	body += "\nCopy the Telegram ID below or go back to inspect another account or chat."
+	result := panel(uid, kind, body, []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(id)}}}, []M{button("Back", parent)})
+	result["message_id"] = mid
+	return result
 }

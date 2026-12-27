@@ -1,6 +1,6 @@
 {
   "start": {
-    "text": "Mᴀɴᴀɢᴇ ʙᴏᴛ\n\n✰ ɴᴀᴍᴇ: @DemoBot\n\nStart Using Bot Features Using the Buttons Below.",
+    "text": "Mᴀɴᴀɢᴇ ʙᴏᴛ\n\nName: @DemoBot\n\nChoose a feature to build, edit or publish a Telegram post.",
     "rows": [
       [
         [
@@ -206,11 +206,11 @@
     ]
   },
   "copy_message": {
-    "text": "🎯 Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
+    "text": "Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
     "rows": []
   },
   "copy_messages": {
-    "text": "🎯 Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
+    "text": "Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
     "rows": []
   },
   "caption": {
@@ -281,7 +281,7 @@
     ]
   },
   "allpromo": {
-    "text": "Send all destination chat IDs separated by commas. Positive and negative numeric IDs are accepted. There is no configured chat-count limit.",
+    "text": "Select channels or groups, forward a post, or send a chat link or comma-separated IDs.",
     "rows": []
   },
   "font_changer": {
@@ -564,10 +564,6 @@
       ]
     ]
   },
-  "access_settings": {
-    "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
-    "rows": []
-  },
   "nonuser_message_settings": {
     "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
     "rows": []
@@ -580,16 +576,12 @@
     "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
     "rows": []
   },
-  "add_admin": {
-    "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
-    "rows": []
-  },
   "cancel": {
     "text": "✨ Process cancelled.",
     "rows": []
   },
   "edit_open": {
-    "text": "Pᴏsᴛ ʙᴜɪʟᴅᴇʀ\n\nNᴀᴍᴇ: Edit Post\nDᴇsᴛɪɴᴀᴛɪᴏɴ: -10019\n\n──────────────────────",
+    "text": "Pᴏsᴛ ʙᴜɪʟᴅᴇʀ\n\nName: Edit Post\nDestination: -10019\n\nReview the title, media and buttons before publishing this post.",
     "rows": [
       [
         [
@@ -671,7 +663,7 @@
     ]
   },
   "p_btn_add": {
-    "text": "Bᴜᴛᴛᴏɴ ᴛᴇxᴛ\n\nSend button text; premium emoji is optional.\n\nTap Back to return to the previous page without making further changes.",
+    "text": "Bᴜᴛᴛᴏɴ ᴛᴇxᴛ\n\nSend button text; premium emoji is optional.",
     "rows": [
       [
         [
@@ -738,11 +730,25 @@
   },
   "p_edit_back": {
     "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
-    "rows": []
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
   },
   "p_edit_cancel": {
     "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
-    "rows": []
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
   },
   "p_edit_cover": {
     "text": "Cʜᴀɴɢᴇ ᴠɪᴅᴇᴏ ᴄᴏᴠᴇʀ\n\nSend a photo or image file. Choose Save Edit to change just the cover without editing the caption.",

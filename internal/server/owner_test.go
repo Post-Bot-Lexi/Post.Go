@@ -14,7 +14,7 @@ import (
 func TestNativeOwnerGrant(t *testing.T) {
 	h := newNative(t)
 	h.actionPassword = "test-secret"
-	h.command("/access_settings")
+	h.command("/nonuser_message_settings")
 	if !strings.Contains(fmt.Sprint(h.calls), "password") {
 		t.Fatal(h.calls)
 	}
@@ -32,19 +32,13 @@ func TestNativeOwnerGrant(t *testing.T) {
 		t.Fatal("plaintext password in inbox", e)
 	}
 	h.advance()
-	h.harness.tap("owner:grant")
-	h.command("23456 2D")
-	if e := h.DB.Collection("bot_users").FindOne(t.Context(), M{"telegram_id": 23456, "active": true}).Err(); e != nil {
-		t.Fatal(e, h.calls)
-	}
 	if _, _, e := h.ownerPanel(t.Context(), Entry{User: 23456}, 0, "access_settings", nil, conversation{}); e == nil {
 		t.Fatal("visitor gained admin access")
 	}
 	h.command("/nonuser_message_settings")
 	h.command("test-secret")
-	h.harness.tap("owner:write")
 	h.command("Access is restricted.")
-	if got := h.visitor(t.Context(), 44, false); got["text"] != "Access is restricted." {
+	if got := h.visitor(t.Context(), 44); got["text"] != "Access is restricted." {
 		d, _ := h.general(t.Context())
 		t.Fatalf("%v type=%T calls=%v", d, d["non_user_message"], h.calls)
 	}
@@ -52,7 +46,7 @@ func TestNativeOwnerGrant(t *testing.T) {
 func TestNativeExpiredPassword(t *testing.T) {
 	h := newNative(t)
 	h.actionPassword = "test-only"
-	h.command("/access_settings")
+	h.command("/nonuser_message_settings")
 	_, e := h.DB.Collection("go_panels_v1").UpdateOne(t.Context(), h.taskKey(7), M{"$set": M{"flow.grant.until": time.Now().Add(-time.Minute)}})
 	if e != nil {
 		t.Fatal(e)
@@ -79,7 +73,7 @@ func TestReplaceTelegramLinks(t *testing.T) {
 func TestNativeCommandEntry(t *testing.T) {
 	tags := regexp.MustCompile("<[^>]+>")
 	h := newNative(t)
-	for _, cmd := range strings.Fields("start post edit anime change auto copy_message copy_messages caption fake_buttons replace_media ongoing allpromo font_changer details settings post_settings auto_settings anime_settings change_settings mtproto_settings file_bots_settings ong_settings access_settings nonuser_message_settings export replace_links add_admin cancel") {
+	for _, cmd := range strings.Fields("start post edit anime change auto copy_message copy_messages caption fake_buttons replace_media ongoing allpromo font_changer details settings post_settings auto_settings anime_settings change_settings mtproto_settings file_bots_settings ong_settings nonuser_message_settings export replace_links cancel") {
 		h.command("/" + cmd)
 		var sent bool
 		for _, call := range h.calls {

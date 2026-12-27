@@ -99,7 +99,9 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		if e != nil {
 			return e
 		}
+		p.Titles = map[string]string{}
 		for _, d := range c.Destinations {
+			p.Titles[fmt.Sprint(d.ID)] = d.Title
 			p.Selected = append(p.Selected, d.ID)
 		}
 	}
@@ -156,7 +158,7 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		pickerControls(payload, accountsLabel, selfLabel)
 	} else if strings.HasPrefix(page, "targets:") {
 		pickerControls(payload, "ʀᴇᴍᴏᴠᴇ", pickerBack)
-	} else {
+	} else if page != "allpromo" {
 		pickerControls(payload, pickerBack)
 	}
 	out := s.nested(ctx, "sendMessage", payload)
@@ -251,7 +253,30 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		return "editMessageText", result, true, nil
 	}
 	confirm := action == "done" || m.Text == "ᴄᴏɴғɪʀᴍ" || (m.OriginID == 0 && strings.EqualFold(strings.TrimSpace(m.Text), "Confirm"))
-	notice := "Select up to three chats you manage, then confirm your destinations."
+	if p.Page == "allpromo" {
+		if confirm {
+			if len(p.Selected) == 0 {
+				return "editMessageText", promoPrompt(uid, p, "Select at least one channel or group before confirming."), true, nil
+			}
+			if err := closePicker(); err != nil {
+				return "", nil, true, err
+			}
+			out := panel(uid, "All Promo", fmt.Sprintf("Destinations saved · %d\nSend one message to copy to the selected chats. Use /cancel to stop delivery.", len(p.Selected)), []M{button("Cancel", "promo_cancel")}, []M{button("Back", "allpromo")})
+			out["message_id"] = p.Panel
+			out["_flow"] = conversation{Step: "promo_source", Recipients: p.Selected}
+			return "editMessageText", out, true, nil
+		}
+		original := p
+		if notice := s.promoSelect(ctx, &p, m); notice != "" {
+			return "editMessageText", promoPrompt(uid, original, notice), true, nil
+		}
+		r, err := col.UpdateOne(ctx, key, M{"$set": M{"picker.titles": p.Titles, "picker.selected": p.Selected}})
+		if err != nil || r.MatchedCount == 0 {
+			return "", nil, true, err
+		}
+		return "editMessageText", promoPrompt(uid, p, ""), true, nil
+	}
+	notice := postChoose
 	limit := 3
 	title, parent := "Default channels", "post_settings"
 	pid, draft := strings.CutPrefix(p.Page, "targets:")
@@ -304,7 +329,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if p.Ongoing {
 		limit = 10
 		title, parent = "Ongoing destinations", "ong_targets"
-		notice = "Choose up to ten channels or groups, then confirm your destinations."
+		notice = ongChoose
 	}
 	if p.Field != "" {
 		spec := fields[p.Field]
@@ -361,12 +386,11 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			if e = closePicker(); e != nil {
 				return "", nil, true, e
 			}
-			body := fmt.Sprintf("✨ Verified the selected %s. Use the button below to copy its Telegram ID.\n%s\n<code>%d</code>", html.EscapeString(p.Type), html.EscapeString(p.Title), id)
-			if p.Username != "" {
-				body += "\n@" + html.EscapeString(p.Username)
+			kind := "Group"
+			if p.Type == "channel" {
+				kind = "Channel"
 			}
-			result := panel(uid, "Chat details", body, []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(id)}}}, []M{button("❮❮ ʙᴀᴄᴋ", "details")})
-			result["message_id"] = p.Panel
+			result := detailsResult(uid, p.Panel, id, kind, "Title", p.Title, p.Username, "details")
 			return "editMessageText", result, true, nil
 		}
 		if p.Field != "" && limit > 0 {
@@ -380,7 +404,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			if e = closePicker(); e != nil {
 				return "", nil, true, e
 			}
-			response, e := s.configPanel(ctx, uid, p.Page, "✨ Destinations saved.\n")
+			response, e := s.configPanel(ctx, uid, p.Page, "Saved.\n")
 			if e != nil {
 				return "", nil, true, e
 			}
@@ -417,7 +441,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			if e = closePicker(); e != nil {
 				return "", nil, true, e
 			}
-			result := ongHome(uid, c, "✨ Destinations saved.")
+			result := ongDestinations(uid, c, "Destination selection saved.")
 			result["message_id"] = p.Panel
 			return "editMessageText", result, true, nil
 		}
@@ -450,7 +474,11 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		if e = closePicker(); e != nil {
 			return "", nil, true, e
 		}
-		result := postSettings(uid, fmt.Sprintf("✨ Saved %d default destinations for new drafts. You can replace them here.", len(p.Selected)))
+		targets, err := s.defaults(ctx)
+		if err != nil {
+			return "", nil, true, err
+		}
+		result := postSettings(uid, targets, "Saved.")
 		result["message_id"] = p.Panel
 		return "editMessageText", result, true, nil
 	}
@@ -461,6 +489,14 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	for _, v := range p.Selected {
 		ids = append(ids, chatList([]int64{v}, p.Titles))
 	}
+	if p.Ongoing {
+		if notice == ongChoose && len(ids) > 0 {
+			notice = fmt.Sprintf("Added %s. Select more destinations or tap CONFIRM. (%d/%d)", ids[len(ids)-1], len(ids), limit)
+		}
+		result := ongPicker(uid, notice, ids)
+		result["message_id"] = p.Panel
+		return "editMessageText", result, true, nil
+	}
 	if len(ids) > 0 {
 		notice += "\nSelected · " + strings.Join(ids, ", ")
 	}
@@ -468,10 +504,27 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	result["message_id"] = p.Panel
 	return "editMessageText", result, true, nil
 }
-func postSettings(uid int64, body string) M {
-	row := []M{button("Add default channels", "pick")}
-	if !strings.Contains(body, "Default channels · 0/3") && !strings.HasPrefix(body, "✨ Default destinations removed") {
-		row = []M{button("Replace default channels", "pick"), button("Remove", "remove_targets")}
+
+const postChoose = "Select a channel. Each new draft can override these defaults. Use the picker, forward a post, or send a chat link or ID."
+
+func postSettings(uid int64, targets []M, notice string) M {
+	body := fmt.Sprintf("Applies only to new drafts. Remove or change the destination in each draft.\nDefault channels · %d/3", len(targets))
+	if notice != "" {
+		body = notice + "\n" + body
 	}
-	return panel(uid, "Post settings", body, row, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+	var rows [][]M
+	for i, t := range targets {
+		id := fmt.Sprint(t["id"])
+		name, _ := t["title"].(string)
+		if name == "" {
+			name = id
+		}
+		body += fmt.Sprintf("\n%d. %s", i+1, html.EscapeString(name))
+		rows = append(rows, []M{button(fmt.Sprintf("Replace %d", i+1), "post_replace:"+id), button(fmt.Sprintf("Remove %d", i+1), "post_remove:"+id)})
+	}
+	if len(targets) < 3 {
+		rows = append(rows, []M{button("Add default channels", "pick")})
+	}
+	rows = append(rows, []M{button("Back", "settings")})
+	return settingsPanel(uid, "Post settings", body, rows...)
 }

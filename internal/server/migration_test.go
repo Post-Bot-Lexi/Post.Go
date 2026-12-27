@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestCombinedEditAndCancel(t *testing.T) {
@@ -58,21 +57,17 @@ func TestScopedPostAccess(t *testing.T) {
 	if err := h.changeDefaults(ctx, []int64{-100555}); err != nil {
 		t.Fatal(err)
 	}
-	_, home, err := h.payload(ctx, Entry{User: 44}, Update{Message: &Message{Text: "/start"}})
-	if err != nil || !strings.Contains(fmt.Sprint(home), "font_menu") || !strings.Contains(fmt.Sprint(home), "post") {
-		t.Fatal(home, err)
+	if err := h.setGeneral(ctx, "non_user_message", "Private bot"); err != nil {
+		t.Fatal(err)
 	}
-	if dst, err := h.postDefaults(ctx, 44); err != nil || len(dst) != 0 {
-		t.Fatal("owner defaults leaked", dst, err)
-	}
-	for _, command := range []string{"/settings", "/export", "/auto", "/access_settings"} {
-		method, _, err := h.payload(ctx, Entry{User: 44}, Update{Message: &Message{Text: command}})
-		if method != "" || err != nil {
-			t.Fatal("privileged command", command)
+	for _, input := range []string{"/start", "/post", "hello", "/access_settings", "/add_admin", "/unknown", ""} {
+		method, body, err := h.payload(ctx, Entry{User: 44}, Update{Message: &Message{Text: input}})
+		if err != nil || method != "sendMessage" || body["text"] != "Private bot" || body["reply_markup"] != nil {
+			t.Fatal(input, body, err)
 		}
 	}
-	if _, err := users.UpdateOne(ctx, M{"telegram_id": 44}, M{"$set": M{"expires_at": time.Now().Add(-time.Hour).Format(time.RFC3339Nano)}}); err != nil || h.canPost(ctx, 44) {
-		t.Fatal("expired access", err)
+	if h.canPost(ctx, 44) || ownerAction("access_settings") || ownerAction("add_admin") {
+		t.Fatal("access management remains active")
 	}
 }
 
@@ -150,14 +145,10 @@ func TestIndividualButtonEdits(t *testing.T) {
 	}
 }
 
-func TestMemberPostWorkflow(t *testing.T) {
+func TestOwnerPostWorkflow(t *testing.T) {
 	h := newNative(t)
 	ctx := t.Context()
-	h.Owners = map[int64]bool{77: true}
-	if _, err := h.DB.Collection("bot_users").InsertOne(ctx, M{"telegram_id": 7, "active": true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.changeDefaults(ctx, []int64{-100555}); err != nil {
+	if err := h.changeDefaults(ctx, []int64{}); err != nil {
 		t.Fatal(err)
 	}
 	h.command("/start")

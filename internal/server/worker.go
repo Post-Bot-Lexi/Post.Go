@@ -68,7 +68,7 @@ func (s *Server) api(ctx context.Context, method string, v M) reply {
 	return s.request(ctx, method, "application/json", bytes.NewReader(b))
 }
 func denial(uid int64) M {
-	const msg = "⛔ Aᴄᴄᴇss Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ.\nPʟᴇᴀsᴇ Cᴏɴᴛᴀᴄᴛ Tʜᴇ Dᴇᴠᴇʟᴏᴘᴇʀ.\n~ Lexi"
+	const msg = "Access is unavailable.\nPlease contact the developer.\n~ Lexi"
 	off := len(utf16.Encode([]rune(msg))) - 4
 	return M{"chat_id": uid, "text": msg, "entities": []M{{"type": "italic", "offset": 0, "length": off + 4}, {"type": "bold", "offset": off, "length": 4}, {"type": "text_link", "offset": off, "length": 4, "url": "https://t.me/lexxiowner"}}, "link_preview_options": M{"is_disabled": true}}
 }
@@ -113,6 +113,12 @@ func panelHeading(title string) string {
 		if first {
 			first = false
 			return c
+		}
+		switch c {
+		case 'S':
+			return 's'
+		case 'X':
+			return 'x'
 		}
 		return table[c-'A']
 	}, strings.TrimSpace(title))
@@ -182,15 +188,10 @@ func panel(uid int64, title, body string, rows ...[]M) M {
 }
 func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
 	if !s.Owners[v.User] {
-		if !s.canPost(ctx, v.User) {
-			return "sendMessage", s.visitor(ctx, v.User, false), nil
-		}
-		if m := u.Message; m != nil && m.OriginID == 0 && !m.privateForward() && strings.HasPrefix(m.Text, "/") {
-			if m.Text == "/start" || m.Text == "/cancel" {
-				return "sendMessage", memberHome(v.User, s), nil
-			}
+		if u.Message == nil {
 			return "", nil, nil
 		}
+		return "sendMessage", s.visitor(ctx, v.User), nil
 	}
 	if m := u.Message; m.privateForward() {
 		ui, err := s.readUI(ctx, v.User)
@@ -213,9 +214,6 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, e
 		}
 		_, action, _ = strings.Cut(cb.Data, ":")
-		if !s.Owners[v.User] && !memberAction(action) {
-			return "", nil, nil
-		}
 		if tail, ok := strings.CutPrefix(action, "setlink:"); ok {
 			raw, id, _ := strings.Cut(tail, ":")
 			i, err := strconv.Atoi(raw)
@@ -362,6 +360,46 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			action = "draft:" + id
 		}
 	}
+	if mid > 0 && s.Owners[v.User] {
+		op, raw, _ := strings.Cut(action, ":")
+		if op == "post_remove" || op == "post_replace" {
+			targets, err := s.defaults(ctx)
+			if err != nil {
+				return "", nil, err
+			}
+			var ids []int64
+			found := false
+			for _, t := range targets {
+				if t["id"] == raw {
+					found = true
+					continue
+				}
+				id, err := strconv.ParseInt(fmt.Sprint(t["id"]), 10, 64)
+				if err != nil {
+					return "", nil, err
+				}
+				ids = append(ids, id)
+			}
+			if !found {
+				return "", nil, nil
+			}
+			if op == "post_replace" {
+				p := pickerPrompt(v.User, "Default channels", postChoose)
+				p["message_id"] = mid
+				return "editMessageText", p, nil
+			}
+			if err = s.changeDefaults(ctx, ids); err != nil {
+				return "", nil, err
+			}
+			targets, err = s.defaults(ctx)
+			if err != nil {
+				return "", nil, err
+			}
+			p := postSettings(v.User, targets, "Removed.")
+			p["message_id"] = mid
+			return "editMessageText", p, nil
+		}
+	}
 	draftID, existing := strings.CutPrefix(action, "draft:")
 	if existing && mid > 0 {
 		action = "drafts"
@@ -378,38 +416,18 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			[]M{button("Ongoing", "ong_settings"), button("Caption", "caption_settings")},
 			[]M{button("Fake Buttons", "fake_settings"), button("MTProto", "mtproto_settings")},
 			[]M{button("File Bots", "file_bots_settings")}, back)
-	case "post_settings", "remove_targets":
-		if action == "remove_targets" && mid > 0 {
-			if e := s.changeDefaults(ctx, []int64{}); e != nil {
-				return "", nil, e
-			}
+	case "post_settings":
+		targets, err := s.postDefaults(ctx, v.User)
+		if err != nil {
+			return "", nil, err
 		}
-		targets, e := s.postDefaults(ctx, v.User)
-		if e != nil {
-			return "", nil, e
-		}
-		body := fmt.Sprintf("Applies only to new drafts. Remove or change the destination in each draft.\nDefault channels · %d/3", len(targets))
-		for _, target := range targets {
-			name, _ := target["title"].(string)
-			if name == "" {
-				name = fmt.Sprint(target["id"])
-			}
-			body += "\n" + html.EscapeString(name)
-		}
-		if action == "remove_targets" {
-			body = "✨ Default destinations removed. New drafts will start without a destination."
-		}
-		p = postSettings(v.User, body)
+		p = postSettings(v.User, targets, "")
 	case "pick":
-		p = pickerPrompt(v.User, "Default channels", "Select up to three chats you manage, then confirm your destinations.")
+		p = pickerPrompt(v.User, "Default channels", postChoose)
 	case "cancel":
 		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Process cancelled.</i>"}
 	case "root", "start":
-		if s.Owners[v.User] {
-			p = s.ownerHome(v.User)
-		} else {
-			p = memberHome(v.User, s)
-		}
+		p = s.ownerHome(v.User)
 	case "post":
 		rows := [][]M{{button("New Post", "new"), button("Import Post", "post_import")}, {button("ᴅʀᴀꜰᴛꜱ", "drafts")}}
 		if mid > 0 {
@@ -453,7 +471,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		p = pickerPrompt(v.User, "Chat details", "Choose a channel or group, forward a post, or send a chat link or ID.")
 		p["_details"] = "details"
 	case "accounts":
-		p = pickerPrompt(v.User, "Account details", "Choose a Telegram user or bot to view the account name and ID.")
+		p = pickerPrompt(v.User, "Account details", "Choose a Telegram user or bot to view their account details.")
 		p["_details"] = "accounts"
 	case "my_account":
 		p = panel(v.User, "My account", fmt.Sprintf("Your Telegram account ID is <code>%d</code>. Use the button below to copy it.", v.User), []M{{"text": "ᴄᴏᴘʏ ɪᴅ", "copy_text": M{"text": fmt.Sprint(v.User)}}}, []M{button("❮❮ ʙᴀᴄᴋ", "details")})
@@ -468,8 +486,17 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 }
 func (s *Server) process(ctx context.Context, v Entry) {
 	if s.Features != nil {
-		s.dispatch(ctx, v)
-		return
+		if v.User > 0 && !s.Owners[v.User] {
+			raw, err := s.unpack(v)
+			if err != nil {
+				s.finish(ctx, v, "review", M{})
+				return
+			}
+			v.Raw = raw
+		} else {
+			s.dispatch(ctx, v)
+			return
+		}
 	}
 	if strings.HasPrefix(v.Key, "schedule:") {
 		s.runScheduled(ctx, v)
@@ -531,14 +558,11 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_keep")
 		hold, _ := p["_hold"].(bool)
 		delete(p, "_hold")
-		adminPicker, _ := p["_adminPicker"].(bool)
-		delete(p, "_adminPicker")
 		detailsPicker, _ := p["_details"].(string)
 		delete(p, "_details")
 		root := ""
 		preview := u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:")
 		if !preview && s.NativeQueues && s.canPost(ctx, v.User) {
-			matchSettingsHeading(p, u)
 			root, e = s.rootPage(ctx, v.User, u, p)
 			if e != nil {
 				s.finish(ctx, v, "review", M{})
@@ -585,15 +609,6 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			}
 			if s.canPost(ctx, v.User) {
 				var cleanup []int64
-				if adminPicker {
-					out := s.nested(ctx, "sendMessage", pickerControls(flow.Grant.Selector.keyboard(), pickerBack))
-					var opener Message
-					if !out.OK || json.Unmarshal(out.Result, &opener) != nil || opener.ID <= 0 {
-						state = "review"
-					} else {
-						flow.Grant.Selector.Opening = opener.ID
-					}
-				}
 				key := M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}
 				var old taskUI
 				var input int64
@@ -665,7 +680,16 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"), "", "", &cleanup)
 				} else if e == nil && u.Callback != nil {
 					parts := strings.Split(u.Callback.Data, ":")
-					if len(parts) == 5 && parts[1] == "cfg" && fields[parts[3]].Limit > 1 {
+					if len(parts) == 3 && parts[1] == "post_replace" && s.Owners[v.User] {
+						targets, err := s.defaults(ctx)
+						e = err
+						for i, t := range targets {
+							if t["id"] == parts[2] {
+								e = s.openPicker(ctx, v.User, m.ID, false, "", "", &cleanup, i)
+								break
+							}
+						}
+					} else if len(parts) == 5 && parts[1] == "cfg" && fields[parts[3]].Limit > 1 {
 						if i, err := strconv.Atoi(parts[4]); err == nil {
 							e = s.openPicker(ctx, v.User, m.ID, false, parts[2], parts[3], &cleanup, i)
 						}

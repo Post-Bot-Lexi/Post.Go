@@ -151,7 +151,8 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 				break
 			}
 		}
-		_, p, _ := show("Button text", "Send button text; premium emoji is optional.\n\nTap Back to return to the previous page without making further changes.", back("main"))
+		p := settingsPanel(uid, "Button text", "Send button text; premium emoji is optional.", back("main"))
+		p["message_id"] = mid
 		p["_flow"] = conversation{Step: "layout_add", Link: id}
 		return "editMessageText", p, nil
 	case "undo":

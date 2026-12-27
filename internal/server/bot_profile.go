@@ -105,13 +105,10 @@ func (s *Server) dailyBotProfile(ctx context.Context) {
 	}
 }
 
-const startGuide = "Start Using Bot Features Using the Buttons Below."
+const startGuide = "Choose a feature to build, edit or publish a Telegram post."
 
 func (s *Server) profilePanel(uid int64, title, guide string, rows ...[]M) M {
-	label := "✰ ɴᴀᴍᴇ: "
-	if title == "Settings" {
-		label = "Name: "
-	}
+	label := "Name: "
 	p := panel(uid, title, label+s.botMention()+"</i>\n\n<i>"+guide, rows...)
 	if len(rows) == 0 {
 		delete(p, "reply_markup")

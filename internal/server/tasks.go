@@ -187,7 +187,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		title = "Select destination"
 		body = "Choose up to ten channels or groups, then confirm your selection."
 		if strings.HasPrefix(q.Kind, "copy_") {
-			title = "🎯 Destination selection"
+			title = "Destination selection"
 			body = "Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination."
 		}
 		for _, id := range q.Setup.Selected {
@@ -508,6 +508,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		case q.Kind == "edit" && j.Edit != nil && action == "edit_cancel":
 			*j = jobInput{Mid: j.Mid}
 			q.Step = "edit_target"
+			q.Home = true
 			editNotice = "Edit cancelled. The original post was not changed."
 		case q.Kind == "edit" && j.Edit != nil && j.Edit.Space != "" && (action == "edit_buttons" || strings.HasPrefix(action, "layout:") || (action == "" && q.Step == "edit_layout")):
 			alternate, err = s.editLayout(ctx, uid, q, j, action, m, v.Seq)

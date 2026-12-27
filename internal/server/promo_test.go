@@ -12,6 +12,7 @@ func broadcastFixture(t *testing.T) (*harness, func()) {
 	h := fixture(t)
 	h.command("/allpromo")
 	h.command("-1001, -1002, -1001, 73")
+	h.command("ᴄᴏɴғɪʀᴍ")
 	h.seq++
 	b, _ := json.Marshal(M{"update_id": h.seq, "message": M{"chat": M{"id": 7, "type": "private"}, "from": M{"id": 7}, "message_id": h.seq, "text": "post", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "My Style", "url": "https://example.org"}}}}}})
 	if post(h.Server, "/webhook", string(b), "test").Code != 200 {
@@ -55,11 +56,11 @@ func TestPromoWait(t *testing.T) {
 				t.Fatal(c)
 			}
 		}
-		if c.Method == "editMessageText" && c.Body["message_id"] == float64(501) && strings.Contains(fmt.Sprint(c.Body["text"]), "Delivered 3 of 3") {
+		if c.Method == "editMessageText" && c.Body["message_id"] == float64(501) && strings.Contains(fmt.Sprint(c.Body["text"]), "Selected chats: 3\nDelivered: 3\nFailed: 0") {
 			report = true
 		}
 	}
-	if fmt.Sprint(ids) != "[-1001 -1002 -1002 73]" || !report {
+	if fmt.Sprint(ids) != "[-1001 -1002 -1002 -10073]" || !report {
 		t.Fatal(h.calls)
 	}
 }

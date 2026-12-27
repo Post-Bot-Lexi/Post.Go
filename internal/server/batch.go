@@ -21,7 +21,7 @@ type editBatch struct {
 }
 
 func keyboard(rows [][]M) ([][]M, error) {
-	invalid := errors.New("Send 1–100 URL or copy buttons, with up to eight buttons per row.")
+	invalid := errors.New("Send a post with 1–100 inline buttons and up to eight per row.")
 	if len(rows) == 0 {
 		return nil, invalid
 	}
@@ -40,7 +40,7 @@ func keyboard(rows [][]M) ([][]M, error) {
 			var cp struct{ Text string }
 			json.Unmarshal(raw, &cp)
 			if strings.TrimSpace(text) == "" || (link == "") == (cp.Text == "") {
-				return nil, invalid
+				return nil, errors.New("Only URL and copy buttons can be reused. The prior layout is unchanged.")
 			}
 			item := M{"text": text}
 			if link != "" {
@@ -196,21 +196,25 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		for _, row := range layout {
 			var texts []string
 			for _, b := range row {
-				texts = append(texts, html.EscapeString(fmt.Sprint(b["text"])))
+				texts = append(texts, fmt.Sprint(b["text"]))
 			}
 			lines = append(lines, strings.Join(texts, " | "))
 		}
 		label := "Not set"
 		controls := []M{button("Add Button layout", "fake_layout")}
 		if len(lines) > 0 {
-			label = strings.Join(lines, "\n")
+			rawLabel := []rune(strings.Join(lines, "\n"))
+			label = html.EscapeString(string(rawLabel[:min(1400, len(rawLabel))]))
 			controls = []M{button("Replace Button layout", "fake_layout"), button("Remove", "fake_clear")}
 		}
 		return show("Fake Buttons settings", note+"Button layout · "+label, controls, []M{button("Back", "settings")})
 	}
 	layout := func(note string) (string, M, error) {
 		f = conversation{Step: "batch_layout"}
-		return show("Button layout", note+"Send or forward one message with inline URL or copy buttons. Its rows and labels will be saved.", []M{button("❮❮ ʙᴀᴄᴋ", "fake_settings")})
+		if note == "" {
+			note = "Send or forward one message with inline URL or copy buttons. Its rows and labels will be saved."
+		}
+		return show("Button layout", note, []M{button("❮❮ ʙᴀᴄᴋ", "fake_settings")})
 	}
 	switch action {
 	case "fake_settings":
@@ -221,7 +225,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		if e := s.installationSet(ctx, "fake_rows", [][]M{}); e != nil {
 			return "", nil, e
 		}
-		return settings("✨ Layout removed.\n")
+		return settings("Removed.\n")
 	case "fake_buttons":
 		c, e := s.installation(ctx)
 		if e != nil {
@@ -295,12 +299,12 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 	case "batch_layout":
 		clean, e := keyboard(m.Markup.Rows)
 		if e != nil {
-			return layout(e.Error() + "\n")
+			return layout(e.Error())
 		}
 		if e = s.installationSet(ctx, "fake_rows", clean); e != nil {
 			return "", nil, e
 		}
-		return settings("✨ Button layout saved.\n")
+		return settings("Saved.\n")
 	case "batch_media":
 		if m.Album != "" {
 			return show("Replace media", "Send one replacement attachment without a media group.", back)

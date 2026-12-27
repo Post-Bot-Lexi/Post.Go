@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"html"
 	"mime/multipart"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,11 +23,7 @@ import (
 type ownerGrant struct {
 	Action, Step    string
 	Until           time.Time
-	Subject         int64
 	Selector        Picker
-	Accounts        []adminTarget
-	Unresolved      []string
-	Chats           []adminChat
 	Posts           [][]byte
 	Mappings        []replacementPair
 	Failed, Applied []int
@@ -38,7 +33,7 @@ type ownerGrant struct {
 
 func ownerAction(a string) bool {
 	switch a {
-	case "export", "access_settings", "nonuser_message_settings", "replace_links", "add_admin":
+	case "export", "nonuser_message_settings", "replace_links":
 		return true
 	}
 	return false
@@ -70,17 +65,11 @@ func (s *Server) setGeneral(ctx context.Context, k string, val any) error {
 	return e
 }
 
-func (s *Server) visitor(ctx context.Context, uid int64, start bool) M {
+func (s *Server) visitor(ctx context.Context, uid int64) M {
 	deny := denial(uid)
 	doc, e := s.general(ctx)
 	if e != nil {
 		return deny
-	}
-	if s.canPost(ctx, uid) {
-		if start {
-			return memberHome(uid, s)
-		}
-		return autoPrompt(uid, "Open /start to use Font and Post.")
 	}
 	if raw, ok := doc["non_user_message"].(bson.D); ok {
 		v := M{}
@@ -190,13 +179,9 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 			g.Failed = nil
 			g.Undo = false
 		}
-		g.Subject = 0
 		g.Step = "home"
 	}
-	back := []M{button("❮❮ ʙᴀᴄᴋ", "owner:home")}
 	switch g.Action {
-	case "add_admin":
-		return s.adminFlow(ctx, v, mid, action, m, f)
 	case "replace_links":
 		if g.Step == "home" {
 			if m != nil && m.OriginID < 0 && m.OriginMessage > 0 {
@@ -224,18 +209,9 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		}
 		return s.exportData(ctx, v, mid)
 	case "nonuser_message_settings":
-		if action == "owner:reset" {
-			if e := s.setGeneral(ctx, "non_user_message", nil); e != nil {
-				return "", nil, e
-			}
-			return stop("✨ The default access message has been restored.")
-		}
-		if action == "owner:write" {
-			g.Step = "write"
-		}
 		if g.Step == "write" {
 			if m == nil || strings.TrimSpace(m.Text) == "" {
-				return show("Access message", "Send the message visitors should see when they do not have access.", back)
+				return show("Non-user message", "Message cannot be empty.", []M{button("Back", "root")})
 			}
 			var entities []M
 			if len(m.TextEntities) > 0 && json.Unmarshal(m.TextEntities, &entities) != nil {
@@ -244,7 +220,10 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 			if e := s.setGeneral(ctx, "non_user_message", M{"text": m.Text, "entities": entities}); e != nil {
 				return "", nil, e
 			}
-			return stop("✨ The access message has been saved.")
+			out := s.ownerHome(uid)
+			out["message_id"] = mid
+			out["_flow"] = conversation{}
+			return "editMessageText", out, nil
 		}
 		doc, e := s.general(ctx)
 		if e != nil {
@@ -258,158 +237,8 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		if saved.Text == "" {
 			saved.Text = fmt.Sprint(denial(uid)["text"])
 		}
-		return show("Access message", "Choose the message visitors receive when access is denied.\n\n"+html.EscapeString(saved.Text), []M{button("ᴇᴅɪᴛ", "owner:write"), button("ʀᴇꜱᴇᴛ", "owner:reset")})
-	case "access_settings":
-		doc, e := s.general(ctx)
-		if e != nil {
-			return "", nil, e
-		}
-		public := doc["public_mode"] == true
-		if action == "owner:toggle" {
-			public = !public
-			if e = s.setGeneral(ctx, "public_mode", public); e != nil {
-				return "", nil, e
-			}
-		}
-		users := s.DB.Collection("bot_users")
-		if action == "owner:toggle" {
-			if _, e = users.UpdateMany(ctx, M{"added_by": 0, "blocked": M{"$ne": true}, "is_root_admin": M{"$ne": true}}, M{"$set": M{"active": public}}); e != nil {
-				return "", nil, e
-			}
-		}
-		if strings.HasPrefix(action, "owner:user:") {
-			id, _ := strconv.ParseInt(strings.TrimPrefix(action, "owner:user:"), 10, 64)
-			if id <= 0 || s.Owners[id] {
-				return stop("Choose a member account.")
-			}
-			g.Subject = id
-			g.Step = "member"
-		}
-		if action == "owner:extend" {
-			g.Step = "extend"
-		}
-		if action == "owner:unblock" && g.Subject > 0 && !s.Owners[g.Subject] {
-			_, err := users.UpdateOne(ctx, M{"telegram_id": g.Subject, "is_root_admin": M{"$ne": true}}, M{"$set": M{"active": true, "blocked": false, "added_by": uid, "expires_at": nil}})
-			if err != nil {
-				return "", nil, err
-			}
-			g.Step = "member"
-		}
-		if g.Step == "member" && action != "owner:block" && action != "owner:remove" {
-			return s.memberDetails(ctx, g.Subject, show)
-		}
-		if action == "owner:active" || action == "owner:blocked" {
-			_, err := users.UpdateMany(ctx, M{"active": true, "is_root_admin": M{"$ne": true}, "expires_at": M{"$type": "string", "$gt": "", "$lte": now.Format(time.RFC3339Nano)}}, M{"$set": M{"active": false}})
-			if err != nil {
-				return "", nil, err
-			}
-
-			query := M{"active": action == "owner:active", "is_root_admin": M{"$ne": true}}
-			cur, e := users.Find(ctx, query, options.Find().SetSort(bson.D{{Key: "telegram_id", Value: 1}}).SetLimit(100))
-			if e != nil {
-				return "", nil, e
-			}
-			defer cur.Close(ctx)
-			body := "Choose an account to review its access dates and saved drafts."
-			var rows [][]M
-			for cur.Next(ctx) {
-				var u struct {
-					ID int64 `bson:"telegram_id"`
-				}
-				if e = cur.Decode(&u); e != nil {
-					return "", nil, e
-				}
-				if !s.Owners[u.ID] {
-					rows = append(rows, []M{{"text": fmt.Sprint(u.ID), "callback_data": fmt.Sprintf("owner:user:%d", u.ID)}})
-				}
-			}
-			if cur.Err() != nil {
-				return "", nil, cur.Err()
-			}
-			return show("Accounts", body, append(rows, back)...)
-		}
-		if action == "owner:grant" || action == "owner:block" || action == "owner:remove" {
-			g.Step = strings.TrimPrefix(action, "owner:")
-		}
-		if g.Step != "home" {
-			if g.Step == "extend" {
-				if m == nil {
-					return show("Extend access", "Send the number of additional days, such as 30D. Use 0D for unlimited access.", back)
-				}
-				m.Text = fmt.Sprintf("%d %s", g.Subject, strings.TrimSpace(m.Text))
-			}
-			if (g.Step == "block" || g.Step == "remove") && g.Subject > 0 {
-				m = &Message{Text: fmt.Sprint(g.Subject)}
-			}
-			prompt := "Send the numeric Telegram ID of the account you want to update."
-			if g.Step == "grant" {
-				prompt = "Send a Telegram ID and duration, for example 123456 30D. Use 0D for unlimited access."
-			}
-			if m == nil {
-				return show("Manage access", prompt, back)
-			}
-			parts := strings.Fields(m.Text)
-			if len(parts) == 0 {
-				return show("Manage access", prompt, back)
-			}
-			id, _ := strconv.ParseInt(parts[0], 10, 64)
-			if id <= 0 || s.Owners[id] {
-				return show("Manage access", "Choose a valid Telegram ID that does not belong to an owner.", back)
-			}
-			key := M{"telegram_id": id, "is_root_admin": M{"$ne": true}}
-			if (g.Step == "block" || g.Step == "remove") && action != "owner:confirm" {
-				g.Subject = id
-				return show("Confirm access change", fmt.Sprintf("Confirm that you want to %s account %d. Its saved drafts will remain unchanged.", g.Step, id), []M{button("Confirm", "owner:confirm")}, back)
-			}
-			switch g.Step {
-			case "grant", "extend":
-				if len(parts) != 2 || !strings.HasSuffix(strings.ToUpper(parts[1]), "D") {
-					return show("Manage access", prompt, back)
-				}
-				days, e := strconv.Atoi(parts[1][:len(parts[1])-1])
-				if e != nil || days < 0 || days > 999999 {
-					return show("Manage access", prompt, back)
-				}
-				var expiry any
-				if days > 0 {
-					base := now
-					if g.Step == "extend" {
-						var user struct {
-							Expiry string `bson:"expires_at"`
-						}
-						if err := users.FindOne(ctx, key).Decode(&user); err != nil {
-							return "", nil, err
-						}
-						if end, err := time.Parse(time.RFC3339Nano, user.Expiry); err == nil && end.After(base) {
-							base = end
-						}
-					}
-					expiry = base.AddDate(0, 0, days).Format(time.RFC3339Nano)
-				}
-				_, e = users.UpdateOne(ctx, key, M{"$set": M{"active": true, "blocked": false, "added_by": uid, "expires_at": expiry, "updated_at": now.Format(time.RFC3339Nano), "is_root_admin": false}, "$setOnInsert": M{"added_at": now.Format(time.RFC3339Nano)}}, options.UpdateOne().SetUpsert(true))
-				if e != nil {
-					return "", nil, e
-				}
-			case "block":
-				if _, e = users.UpdateOne(ctx, key, M{"$set": M{"active": false, "blocked": true}}); e != nil {
-					return "", nil, e
-				}
-			case "remove":
-				if _, e = users.DeleteOne(ctx, key); e != nil {
-					return "", nil, e
-				}
-			default:
-				return stop("Start the command again.")
-			}
-			g.Step = "home"
-			g.Subject = 0
-			return show("Manage access", fmt.Sprintf("✨ Access settings have been updated for account %d.", id), back)
-		}
-		mode := "ᴏꜰꜰ"
-		if public {
-			mode = "ᴏɴ"
-		}
-		return show("Access settings", "Manage visitor access without granting administrative permissions.", []M{button("✚ ᴀᴅᴅ ᴜꜱᴇʀ", "owner:grant"), button("ʙʟᴏᴄᴋ", "owner:block"), button("ʀᴇᴍᴏᴠᴇ", "owner:remove")}, []M{button("ᴀᴄᴛɪᴠᴇ", "owner:active"), button("ʙʟᴏᴄᴋᴇᴅ", "owner:blocked")}, []M{button("ᴘᴜʙʟɪᴄ · "+mode, "owner:toggle")})
+		g.Step = "write"
+		return show("Non-user message", "Current Message:\n"+html.EscapeString(saved.Text)+"\n\nEdit the reply shown to people who do not have access.", []M{button("Back", "root")})
 	}
 	return stop("This action requires a verified Telegram account.")
 }
@@ -472,48 +301,4 @@ func (s *Server) exportData(ctx context.Context, v Entry, mid int64) (string, M,
 	p["message_id"] = mid
 	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 	return "editMessageText", p, nil
-}
-
-func (s *Server) memberDetails(ctx context.Context, id int64, show ownerShow) (string, M, error) {
-	var u M
-	if err := s.DB.Collection("bot_users").FindOne(ctx, M{"telegram_id": id, "is_root_admin": M{"$ne": true}}).Decode(&u); err != nil {
-		return "", nil, err
-	}
-	field := func(k, def string) string {
-		if v := u[k]; v != nil && fmt.Sprint(v) != "" {
-			return html.EscapeString(fmt.Sprint(v))
-		}
-		return def
-	}
-	name := field("name", fmt.Sprint(id))
-	handle := strings.TrimPrefix(field("username", ""), "@")
-	if handle != "" {
-		name += " · @" + handle
-	}
-	body := fmt.Sprintf("<a href=\"tg://user?id=%d\">%s</a>\\nAdded · %s\\nSource · %s\\nExpires · %s\\nSaved drafts", id, name, field("added_at", "Unknown"), field("source", "Administrator"), field("expires_at", "Unlimited"))
-	cur, e := s.DB.Collection("drafts").Find(ctx, s.libraryFilter(id), options.Find().SetProjection(M{"data.name": 1}).SetLimit(20))
-	if e != nil {
-		return "", nil, e
-	}
-	defer cur.Close(ctx)
-	n := 0
-	for cur.Next(ctx) {
-		var row Draft
-		if err := cur.Decode(&row); err != nil {
-			return "", nil, err
-		}
-		n++
-		body += "\\n" + html.EscapeString(row.Data.Name)
-	}
-	if err := cur.Err(); err != nil {
-		return "", nil, err
-	}
-	if n == 0 {
-		body += " · None"
-	}
-	control := button("Block", "owner:block")
-	if u["active"] != true {
-		control = button("Unblock", "owner:unblock")
-	}
-	return show("Account details", body, []M{control, button("Extend", "owner:extend"), button("Remove", "owner:remove")}, []M{button("Back", "owner:home")})
 }

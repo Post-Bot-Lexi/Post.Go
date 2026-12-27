@@ -22,7 +22,7 @@ func TestPythonUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases map[string]snapshot
-	if err = json.Unmarshal(data, &cases); err != nil || len(cases) < 40 {
+	if err = json.Unmarshal(data, &cases); err != nil || len(cases) < 38 {
 		t.Fatal(len(cases), err)
 	}
 	tags := regexp.MustCompile("<[^>]+>")
@@ -90,10 +90,6 @@ func TestPythonUI(t *testing.T) {
 					for _, b := range row {
 						got.Rows[i] = append(got.Rows[i], [2]string{b.Text, b.Style})
 					}
-				}
-				// The approved Go alphabet replaces Python's ASCII s and x in headings.
-				if head, rest, ok := strings.Cut(want.Text, "\n\n"); ok && !strings.Contains(head, "sᴇᴛᴛɪɴɢs") && head != "Sᴇᴛᴛɪɴɢs" && head != "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ" && head != "Fɪʟᴇ ʙᴏᴛs" && strings.Contains(p.Text, "<b><u>") {
-					want.Text = strings.NewReplacer("s", "ꜱ", "x", "ˣ", "ꜰ", "ғ").Replace(head) + "\n\n" + rest
 				}
 				if got.Text != want.Text {
 					t.Errorf("text: %q want %q", got.Text, want.Text)
