@@ -259,7 +259,8 @@ func (q *workQueue) view(uid int64, note string) M {
 		body = "Send the poster with the season details and episode count in its caption."
 		back()
 	case "optional_cover":
-		body = "Send a photo or image document as the video cover, or type None to keep the original."
+		title = "Cover Image"
+		body = "Send a new cover image as Photo or File/Document (JPG, PNG, WEBP), or send None to keep the original cover. Covers apply to video messages only. Change at least one field."
 		back()
 	case "quality_mode":
 		body = "Choose Batch to group episodes by resolution or Multiple to cycle resolutions for each episode."
@@ -268,6 +269,9 @@ func (q *workQueue) view(uid int64, note string) M {
 		back()
 	case "cover":
 		body = "Send a cover photo or a new caption. Type None to retain the original caption."
+		if q.Kind == "change" {
+			body = "Send a new caption or type None to keep the original. Use {count} for numbering, {quality} for resolution or {qualityd} for a label such as 480p [SD]."
+		}
 	case "starters":
 		body = fmt.Sprintf("Starter messages for this AnimeT process. Send any message type. Save up to 20. Use /cancel to cancel.\n\nSaved: %d/20", len(j.Posts))
 		if len(j.Posts) > 0 {
@@ -282,12 +286,14 @@ func (q *workQueue) view(uid int64, note string) M {
 			n := len(j.Posts) - j.Intro
 			body = "Send up to 5 Anime posts. Tap Save Process after the last post."
 			if n > 0 {
-				body = countLabel(n, "post") + " saved. Send another post or tap Save Process."
+				body = fmt.Sprintf("%d posts saved. Add another post or tap Save Process to continue.", n)
 			}
 			if n >= 5 {
 				body = "5 posts saved. Tap Save Process."
 			}
-			add("Save Process", "done")
+			if n > 0 {
+				add("Save Process", "done")
+			}
 		} else {
 			if strings.HasPrefix(q.Kind, "copy_") {
 				body = countLabel(len(j.Posts), "message") + " selected. Send more or use /done to save this task."
@@ -383,7 +389,11 @@ func (q *workQueue) view(uid int64, note string) M {
 				body = fmt.Sprintf("Task %d saved in sequence. Send another caption to add the next task, or tap Start to run the saved queue in order.", len(q.Jobs))
 			}
 			add("Start", "start")
-			add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
+			if q.Kind == "anime" {
+				add("No Starters", "no_starters")
+			} else if q.Kind != "change" {
+				add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
+			}
 		}
 		back()
 	}
@@ -845,6 +855,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			q.Step = "repeat"
 		case action == "qualities" && (q.Kind == "change" || q.Kind == "anime") && q.Step == "ready":
 			q.Step = "qualities"
+		case action == "no_starters" && q.Step == "ready" && q.Kind == "anime":
+			q.newJob()
+			j = &q.Jobs[len(q.Jobs)-1]
+			j.Intro = 0
+			q.Step = "posts"
 		case (action == "posts" || action == "no_starters") && q.Step == "starters":
 			if action == "no_starters" {
 				j.Posts = nil
