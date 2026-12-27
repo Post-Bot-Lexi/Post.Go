@@ -407,7 +407,12 @@ func TestCompletedCopyShowsSuccessAndDefaultsLastDestination(t *testing.T) {
 	for _, call := range h.calls {
 		if call.Method == "editMessageText" && call.Body["text"] == "<i>✨ Copy completed successfully.</i>" {
 			completed = true
-			if rows, ok := call.Body["reply_markup"].(M)["inline_keyboard"].([][]M); !ok || len(rows) != 0 {
+			markup, ok := call.Body["reply_markup"].(map[string]any)
+			if !ok {
+				t.Fatal(call.Body)
+			}
+			rows, ok := markup["inline_keyboard"].([]any)
+			if !ok || len(rows) != 0 {
 				t.Fatal(call.Body)
 			}
 		}
