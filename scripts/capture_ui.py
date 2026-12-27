@@ -20,6 +20,18 @@ auto_settings anime_settings change_settings mtproto_settings file_bots_settings
 ong_settings nonuser_message_settings export replace_links done cancel
 """.split()
 cases = {cmd: (cmd, "") for cmd in commands}
+for name, callback in {
+    "settings_post": "cfg:open:post",
+    "settings_auto": "as:open",
+    "settings_anime": "cfg:open:anime",
+    "settings_change": "cfg:open:change",
+    "settings_ongoing": "cfg:open:ongoing",
+    "settings_caption": "cfg:open:caption",
+    "settings_fake": "cfg:open:fake",
+    "settings_mtproto": "cfg:open:mtproto",
+    "settings_files": "cfg:open:files",
+}.items():
+    cases[name] = ("settings", callback)
 cases["edit_open"] = ("edit", "")
 for action in ("p_buttons", "p_btn_add", "p_title_menu", "p_title", "p_media", "p_edit_back", "p_edit_cancel", "p_edit_cover"):
     cases[action] = ("edit", action)
