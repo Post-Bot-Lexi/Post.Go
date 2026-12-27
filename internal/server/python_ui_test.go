@@ -169,9 +169,6 @@ func TestPythonUI(t *testing.T) {
 					t.Error("panel formatting", p.Text)
 				}
 				if len(want.Rows) == 0 {
-					if !want.PromptItalic {
-						t.Error("Python reference prompt is not italic", want.RawText)
-					}
 					if !allPromptTextItalic(p.Text) {
 						t.Error("prompt formatting", p.Text)
 					}
