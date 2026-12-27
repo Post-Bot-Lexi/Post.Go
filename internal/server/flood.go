@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // retryRejected is for nested operations without an inbox transition of their
@@ -94,6 +98,24 @@ type deadlineGate struct {
 	scope string
 }
 
+// Python stores Unix seconds (including fractions). Earlier Go writes used BSON dates.
+func rateDeadline(value bson.RawValue) (time.Time, error) {
+	switch value.Type {
+	case 0, bson.TypeNull:
+		return time.Time{}, nil
+	case bson.TypeDateTime:
+		return time.UnixMilli(value.DateTime()), nil
+	case bson.TypeInt32, bson.TypeInt64:
+		return time.Unix(value.AsInt64(), 0), nil
+	case bson.TypeDouble:
+		seconds, fraction := math.Modf(value.Double())
+		if !math.IsInf(seconds, 0) && !math.IsNaN(seconds) {
+			return time.Unix(int64(seconds), int64(math.Round(fraction*1e9))), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid rate deadline type %s", value.Type)
+}
+
 func (s *Server) loadLimits(ctx context.Context) error {
 	if s.DB == nil {
 		return nil
@@ -101,12 +123,20 @@ func (s *Server) loadLimits(ctx context.Context) error {
 	for scope, g := range map[string]*deadlineGate{"bot": &s.botGate, "mtproto": &s.mtGate} {
 		g.scope = scope
 		g.store = s.DB.Collection("telegram_rate_limits")
-		var record struct{ Until time.Time }
+		var record struct{ Until bson.RawValue }
 		err := g.store.FindOne(ctx, M{"_id": scope}).Decode(&record)
 		if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
 			return err
 		}
-		g.due = record.Until
+		due, err := rateDeadline(record.Until)
+		if err != nil {
+			return err
+		}
+		g.mu.Lock()
+		if due.After(g.due) {
+			g.due = due
+		}
+		g.mu.Unlock()
 	}
 	s.Account.Gate = &s.mtGate
 	return nil
@@ -135,7 +165,15 @@ func (g *deadlineGate) Extend(ctx context.Context, due time.Time) {
 	if g.store != nil {
 		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, err := g.store.UpdateOne(save, M{"_id": g.scope}, M{"$max": M{"until": due}}, options.UpdateOne().SetUpsert(true))
+		// Compare in seconds atomically. A BSON date would always outrank a number under plain $max.
+		seconds := float64(due.Unix()) + float64(due.Nanosecond())/1e9
+		previous := M{"$cond": bson.A{
+			M{"$eq": bson.A{M{"$type": "$until"}, "date"}},
+			M{"$divide": bson.A{M{"$toLong": "$until"}, 1000}},
+			"$until",
+		}}
+		update := mongo.Pipeline{{{Key: "$set", Value: M{"until": M{"$max": bson.A{previous, seconds}}}}}}
+		_, err := g.store.UpdateOne(save, M{"_id": g.scope}, update, options.UpdateOne().SetUpsert(true))
 		if err != nil {
 			log.Printf("persist %s flood deadline: %v", g.scope, err)
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -227,13 +228,27 @@ func (s *Server) inbox() *mongo.Collection {
 	}
 	return s.DB.Collection("go_inbox_v1")
 }
-func (s *Server) Init(ctx context.Context) error {
+func (s *Server) Init(ctx context.Context) (initErr error) {
+	stage := "load Telegram rate limits"
+	defer func() {
+		if initErr == nil {
+			return
+		}
+		// Avoid logging server addresses, user data or connection strings.
+		var cmd mongo.CommandError
+		if errors.As(initErr, &cmd) {
+			log.Printf("database startup step=%q MongoDB code=%d", stage, cmd.Code)
+		} else {
+			log.Printf("database startup step=%q error_type=%T timeout=%t network=%t", stage, initErr, mongo.IsTimeout(initErr), mongo.IsNetworkError(initErr))
+		}
+	}()
 	s.buttons.db = s.DB
 	s.buttons.bot = s.Bot
 	if err := s.loadLimits(ctx); err != nil {
 		return err
 	}
 	if s.NativeQueues && s.Features == nil && s.nativeSeal == nil {
+		stage = "prepare inbox encryption"
 		seal, err := s.inboxCipher()
 		if err != nil {
 			return err
@@ -243,6 +258,7 @@ func (s *Server) Init(ctx context.Context) error {
 	if s.Boot == "" {
 		s.Boot = rand.Text()
 	}
+	stage = "create inbox indexes"
 	_, err := s.inbox().Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "state", Value: 1}, {Key: "due", Value: 1}, {Key: "seq", Value: 1}}},
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "user", Value: 1}, {Key: "seq", Value: 1}}},
@@ -250,6 +266,7 @@ func (s *Server) Init(ctx context.Context) error {
 	})
 	if err == nil {
 		// Single Render instance. A crash after a worker handoff is ambiguous.
+		stage = "recover uncertain deliveries"
 		_, err = s.inbox().UpdateMany(ctx, M{"bot": s.Bot, "state": "sending"}, M{"$set": M{"state": "review"}})
 	}
 	return err
