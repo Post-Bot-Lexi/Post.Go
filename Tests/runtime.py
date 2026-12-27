@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory() as folder:
                 copied = [p["message_id"] for method, p in history if method == "copyMessage"]
                 assert copied == [100, 101, 200, 201], copied
                 assert ids == {p["message_id"] for method, p in history
-                               if method == "editMessageText" and "✨ Complete" in p["text"]}
+                               if method == "editMessageText" and "✨ Copy completed successfully." in p["text"]}
                 print("copy reports verified")
             if not cancel_queued and name in ("change", "auto"):
                 start = next(p for m, p in reversed(trace) if m == "editMessageText"
