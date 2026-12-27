@@ -1,5 +1,5 @@
 {
-  "commit": "2202734e835ab8c9c90bce0b5cbd88d8c6ef1ba1",
+  "commit": "a8753b9616c757c3cafc500a1f4469b4287f84ec",
   "files": {
     "bot.py": "9161ad32c3940406286de4290ae39fec0ddeae5257c2dbf78c5d5becd2bc98a1",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -24,7 +24,7 @@
     "features/forward.py": "aa9c77fc992d23b5b0d94e753349d9b45ce68066d7c821b0692705744ea19752",
     "features/ongoing.py": "b6d8e3910a961788e4797ed0b246179ce6d49aa9b809045f4acdb66d2d67a8d7",
     "features/ongoing_format.py": "e9546b97c3efa1e2711cd439bfa042b48f183a68e8d2096d999ecd9eefa55297",
-    "features/owner_settings.py": "c90841cfc5a02c63377741766fda3aa4e3d052c89d873b94e34d8d64a5788892",
+    "features/owner_settings.py": "d9eb643da71b0d53c5f57831b9b1e0253dfa9ccd6ec7425ad1ed51732debca38",
     "features/replace_media.py": "e5a4e03c0b92f11aa9c65ac41a39cb2b43af2669cb509f145cf4ee34263b8e09",
     "features/rich_editor.html": "20805bb89e2a434f3b965b0d8222ef2c4495f31a15dcc1208de9adc841b68816",
     "features/scan.py": "7d31ad9eee1d6b8364a49ebdf847aa38ac5884fd22222e515eb1286a2ffd918f",
