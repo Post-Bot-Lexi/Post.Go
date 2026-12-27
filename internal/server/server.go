@@ -313,10 +313,12 @@ func (s *Server) signal() {
 func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	if s.Required {
 		if s.Secret == "" {
+			log.Print("stage=webhook rejected=missing_secret")
 			w.WriteHeader(503)
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(s.Secret), []byte(r.Header.Get("X-Telegram-Bot-Api-Secret-Token"))) != 1 {
+			log.Print("stage=webhook rejected=secret_mismatch")
 			w.WriteHeader(403)
 			return
 		}
@@ -339,6 +341,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	var u Update
 	if json.Unmarshal(b, &u) != nil || u.ID == nil || *u.ID < 0 || u.Message != nil && u.Callback != nil {
+		log.Print("stage=webhook rejected=invalid_update")
 		w.WriteHeader(400)
 		return
 	}
@@ -487,9 +490,11 @@ func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, v Entry) {
 	defer cancel()
 	_, e := s.inbox().InsertOne(ctx, v)
 	if e != nil && !mongo.IsDuplicateKeyError(e) {
+		log.Printf("update=%d stage=enqueue error_type=%T", v.Seq, e)
 		w.WriteHeader(503)
 		return
 	}
+	log.Printf("update=%d stage=enqueue duplicate=%t", v.Seq, e != nil)
 	if e == nil && s.NativeQueues && s.Features == nil {
 		if stop, ok := s.interrupts.Load(v.User); ok && v.Seq > stop.(*taskStop).seq {
 			if s.nativeRaw(&v) == nil && s.cancellation(v) {

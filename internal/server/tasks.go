@@ -394,8 +394,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		return true
 	}
 	if q != nil && q.Step == "running" && cmd != "" {
-		s.cleanAuto(ctx, uid, ui.Mid, m.ID)
-		finish("done")
+		s.commandNotice(ctx, v, m.ID, "A task is still open. Check its progress message or use /cancel to stop it before starting another command.")
 		return true
 	}
 	if q != nil && q.Step == "running" && m != nil && (q.Kind == "auto" || q.Kind == "anime") {

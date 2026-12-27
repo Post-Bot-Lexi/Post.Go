@@ -484,6 +484,10 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	if u.Callback != nil && v.Attempt == 0 {
 		s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": u.Callback.ID})
 	}
+	if v.State == "review_notice" {
+		s.commandNotice(ctx, v, u.Message.ID, "An earlier operation could not be confirmed. Check the destination before repeating it. Use /cancel to clear pending work, then /start to reopen the menu.")
+		return
+	}
 	if s.Owners[v.User] && !u.Message.privateForward() {
 		if s.NativeQueues && u.Callback == nil && s.queueUpdate(ctx, v, u) {
 			return
@@ -499,6 +503,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	state := "done"
 	set := M{}
 	if e != nil {
+		log.Printf("update=%d stage=payload error_type=%T", v.Seq, e)
 		state = "review"
 	} else if method == "wait" {
 		state = "ready"
@@ -545,6 +550,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 				out = s.api(ctx, method, p)
 			}
 			m, extra, confirmed = deliveryReceipt(out, p)
+			if !confirmed {
+				log.Printf("update=%d stage=telegram method=%s code=%d retry_after=%d reason=%s", v.Seq, method, out.Code, out.Parameters.Wait, replyReason(out))
+				// Only a definitive rejection of a menu permits a different text-only response.
+				if !out.OK && out.Code == 400 && out.Parameters.Wait == 0 && method == "sendMessage" && u.Message != nil && u.Message.OriginID == 0 && !u.Message.privateForward() && (u.Message.Text == "/start" || u.Message.Text == "/settings" || u.Message.Text == "/post") && p["reply_markup"] != nil {
+					s.commandNotice(ctx, v, u.Message.ID, "Telegram rejected the menu. Try /start again or open another command.")
+					return
+				}
+			}
 		}
 		switch {
 		case confirmed:
@@ -664,6 +677,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	s.finish(ctx, v, state, set)
 }
 func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
+	if state == "review" || state == "held" || (state == "done" && v.Attempt == 0) {
+		log.Printf("update=%d stage=inbox state=%s response_recorded=%t", v.Seq, state, set["mid"] != nil)
+	}
 	set["state"] = state
 	change := M{"$set": set}
 	if state == "done" {
@@ -703,12 +719,14 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 			return Entry{}, d, nil
 		}
 		if s.Features == nil && s.nativeRaw(&v) != nil {
+			log.Printf("update=%d stage=claim error=unreadable_inbox_entry", v.Seq)
 			if _, err := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "ready"}, M{"$set": M{"state": "review"}}); err != nil {
 				return Entry{}, 0, err
 			}
 			continue
 		}
 		cancel := s.cancellation(v)
+		notice := false
 		prior := M{"bot": s.Bot, "scheduled": M{"$ne": true}, "user": v.User, "seq": M{"$lt": v.Seq}, "state": M{"$nin": []string{"done", "held", "awaiting"}}}
 		// Only an explicit cancellation may overtake a confirmed wait or a held review.
 		// Never replay ambiguous entries or race an active send.
@@ -721,7 +739,14 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 		if strings.HasPrefix(v.Key, "schedule:") {
 			e = mongo.ErrNoDocuments
 		} else {
-			e = s.inbox().FindOne(ctx, prior, options.FindOne().SetProjection(M{"_id": 1})).Err()
+			var blocker struct{ State string }
+			e = s.inbox().FindOne(ctx, prior, options.FindOne().SetProjection(M{"state": 1}).SetSort(bson.D{{Key: "seq", Value: 1}})).Decode(&blocker)
+			if e == nil && blocker.State == "review" && s.NativeQueues && s.Features == nil && !cancel && v.Attempt == 0 && directCommand(v) {
+				// A status message is the only operation permitted past a review fence.
+				// Do not run the requested command or change the interrupted delivery.
+				e = s.inbox().FindOne(ctx, M{"bot": s.Bot, "user": v.User, "state": "sending", "scheduled": M{"$ne": true}}, options.FindOne().SetProjection(M{"_id": 1})).Err()
+				notice = errors.Is(e, mongo.ErrNoDocuments)
+			}
 		}
 		if e == nil {
 			continue
@@ -735,6 +760,10 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 			return Entry{}, 0, e
 		}
 		if res.ModifiedCount == 1 {
+			if notice {
+				v.State = "review_notice"
+				log.Printf("update=%d stage=claim blocked=prior_review", v.Seq)
+			}
 			if cancel {
 				prior["state"] = M{"$in": []string{"ready", "awaiting"}}
 				_, err := s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "done", "cancelled": true, "expires": time.Now().Add(7 * 24 * time.Hour)}, "$unset": M{"raw": "", "progress": "", "videos": ""}})
@@ -801,6 +830,9 @@ func (s *Server) Run(ctx context.Context) {
 		if active < 4 {
 			v, d, e := s.next(ctx)
 			if e != nil {
+				if ctx.Err() == nil {
+					log.Printf("stage=inbox_claim error_type=%T", e)
+				}
 				d = time.Second
 			} else if v.Key != "" {
 				active++

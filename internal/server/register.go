@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
+	"net/url"
 )
 
 // RegisterWebhook is an explicit cutover operation. Never run during review startup.
@@ -37,10 +39,15 @@ func (s *Server) RegisterWebhook(ctx context.Context) error {
 	}
 	var info struct {
 		URL         string
-		Connections int `json:"max_connections"`
+		Pending     int   `json:"pending_update_count"`
+		LastError   int64 `json:"last_error_date"`
+		Connections int   `json:"max_connections"`
 	}
 	if check := call("getWebhookInfo", M{}, &info); check != nil {
 		return check
+	}
+	if target, e := url.Parse(info.URL); e == nil {
+		log.Printf("stage=webhook host=%s standard_path=%t pending=%d last_error_unix=%d", target.Hostname(), target.Path == "/webhook", info.Pending, info.LastError)
 	}
 	if info.URL != s.Hook || info.Connections != 5 {
 		return errors.New("webhook configuration mismatch")
