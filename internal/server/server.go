@@ -206,12 +206,19 @@ type Callback struct {
 	}
 	Message Message
 }
+type widgetQuery struct {
+	ID   string          `json:"id"`
+	Data json.RawMessage `json:"data"`
+	From struct{ ID int64 } `json:"from"`
+}
 type Update struct {
-	Channel  *Message `json:"channel_post,omitempty"`
-	Edited   *Message `json:"edited_channel_post,omitempty"`
-	ID       *int64   `json:"update_id"`
-	Message  *Message
-	Callback *Callback `json:"callback_query"`
+	Channel      *Message     `json:"channel_post,omitempty"`
+	Edited       *Message     `json:"edited_channel_post,omitempty"`
+	ID           *int64       `json:"update_id"`
+	Message      *Message     `json:"message,omitempty"`
+	Callback     *Callback    `json:"callback_query,omitempty"`
+	Widget       *widgetQuery `json:"widget_query,omitempty"`
+	SharedWidget *widgetQuery `json:"shared_widget_query,omitempty"`
 }
 type Entry struct {
 	Key            string `bson:"_id"`
@@ -305,6 +312,20 @@ func (s *Server) signal() {
 	default:
 	}
 }
+func (s *Server) answerWidgetQuery(ctx context.Context, q *widgetQuery) {
+	if q == nil || q.ID == "" || q.From.ID <= 0 || !s.Owners[q.From.ID] { return }
+	data := json.RawMessage(`\"\"`)
+	if len(q.Data) > 0 { data = q.Data }
+	result, err := json.Marshal(M{"ok": true, "data": data})
+	if err != nil { return }
+	s.nested(ctx, "answerWidgetQuery", M{"widget_query_id": q.ID, "data": string(result)})
+}
+
+func firstWidgetQuery(u *Update) *widgetQuery {
+	if u.Widget != nil { return u.Widget }
+	return u.SharedWidget
+}
+
 func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	if s.Required {
 		if s.Secret == "" {
@@ -335,11 +356,14 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var u Update
-	if json.Unmarshal(b, &u) != nil || u.ID == nil || *u.ID < 0 || u.Message != nil && u.Callback != nil {
+	if json.Unmarshal(b, &u) != nil || u.ID == nil || *u.ID < 0 {
 		log.Print("stage=webhook rejected=invalid_update")
 		w.WriteHeader(400)
 		return
 	}
+	events := 0
+	for _, present := range []bool{u.Message != nil, u.Callback != nil, u.Channel != nil, u.Edited != nil, u.Widget != nil, u.SharedWidget != nil} { if present { events++ } }
+	if events > 1 { log.Print("stage=webhook rejected=invalid_update"); w.WriteHeader(400); return }
 	if u.Channel != nil || u.Edited != nil {
 		if u.Message != nil || u.Callback != nil || u.Channel != nil && u.Edited != nil {
 			w.WriteHeader(400)
@@ -353,6 +377,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "OK")
 		return
 	}
+	if q := firstWidgetQuery(&u); q != nil { s.answerWidgetQuery(r.Context(), q); io.WriteString(w, "OK"); return }
 	var uid int64
 	switch {
 	case u.Message != nil:
