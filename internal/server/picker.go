@@ -41,6 +41,7 @@ func reference(raw string) any {
 }
 
 type Picker struct {
+	Pending                       directoryChat
 	ReplaceAt                     int
 	Titles                        map[string]string
 	Title, Username, Type         string

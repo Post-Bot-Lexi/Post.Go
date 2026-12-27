@@ -115,7 +115,11 @@ func animeProcessDetails(j jobInput, number int, status string) string {
 	} else {
 		lines = append(lines, "Episode numbering: detected link IDs")
 	}
-	lines = append(lines, fmt.Sprintf("Destinations: %d", len(j.Final)))
+	if j.RouteNames != "" {
+		lines = append(lines, "Destinations: "+j.RouteNames)
+	} else {
+		lines = append(lines, fmt.Sprintf("Destinations: %d", len(j.Final)))
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -222,6 +226,62 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	q.useSnapshot(row.Progress.Job)
 	x := execution{s, ctx, v, q, row.Progress, q.Jobs[row.Progress.Job]}
 	c := &x.c
+	if len(c.Detected) > 0 {
+		q.Config.Format.Qualities = c.Detected
+	}
+	if q.Kind == "auto" || q.Kind == "anime" {
+		stage := map[string]string{"helpers": "Generating links...", "publish": "Delivering messages...", "ongoing": "Publishing the ongoing post..."}[c.Phase]
+		if c.Phase == "deliver" {
+			stage = "Delivering messages..."
+			if q.Kind == "auto" {
+				stage = "Preparing videos..."
+			}
+		}
+		if stage != "" && c.Stage != stage {
+			if !x.report(stage) {
+				return
+			}
+			c.Stage = stage
+			x.next()
+			return
+		}
+	}
+	if x.j.ArchiveChat != 0 && len(q.Config.Processing) > 0 && c.Phase == "" {
+		dest := q.Config.Processing[0]
+		if c.ArchiveID == 0 {
+			post := decodePost(x.j.ArchivePost)
+			data := M{"chat_id": dest, "caption": post.Caption}
+			if len(post.Entities) > 0 && string(post.Entities) != "null" {
+				data["caption_entities"] = post.Entities
+			}
+			markup(data, post)
+			method := "sendPhoto"
+			if len(post.Photo) > 0 {
+				data["photo"] = post.Photo[len(post.Photo)-1].ID
+			} else if post.Document != nil {
+				method = "sendDocument"
+				data["document"] = post.Document.ID
+			} else {
+				x.hold("Check the season poster.")
+				return
+			}
+			sent, ok := x.call(method, data)
+			if !ok {
+				return
+			}
+			if sent.ID <= 0 {
+				x.hold("Review the archived season message.")
+				return
+			}
+			c.ArchiveID = sent.ID
+			x.next()
+			return
+		}
+		if e := s.saveSeason(ctx, x.j.ArchiveChat, x.j.ArchiveSeason, dest, c.ArchiveID); e != nil {
+			x.hold("Could not save the season message reference.")
+			return
+		}
+	}
 	switch c.Phase {
 	case "":
 		starting := "Processing the saved messages in delivery order."
@@ -284,7 +344,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if _, ok := x.call("deleteMessage", M{"message_id": src.ID, "chat_id": v.User}); !ok {
 			return
 		}
-		if q.Kind == "auto" {
+		if q.Kind == "auto" || q.Kind == "change" && x.j.Detect {
 			if !q.Config.Format.accepts(src) {
 				c.Gap = true
 				c.Index++
@@ -309,7 +369,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 				if every <= 0 {
 					every = 64
 				}
-				if c.Index%every == 0 {
+				if !x.j.Detect && c.Index%every == 0 {
 					c.Phase = "scan_progress"
 				}
 				break
@@ -353,6 +413,30 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		c.Phase = "publish"
 		if q.Kind == "anime" {
 			c.Phase = "deliver"
+		}
+	case "ongoing":
+		route := x.j.Ongoing
+		if route == nil || c.LastPoster <= 0 || c.Target >= len(route.Destinations) {
+			x.hold("Check the saved ongoing post.")
+			return
+		}
+		data := M{"chat_id": route.Destinations[c.Target].ID, "from_chat_id": c.LastChat, "message_id": c.LastPoster, "reply_markup": M{"inline_keyboard": [][]M{{route.Button}}}}
+		if route.Template.Text != "" {
+			rendered, e := route.Template.Render(c.LastCaption, c.LastEntities)
+			if e != nil {
+				x.hold("Check the ongoing caption format.")
+				return
+			}
+			for k, v := range rendered {
+				data[k] = v
+			}
+		}
+		if _, ok := x.call("copyMessage", data); !ok {
+			return
+		}
+		c.Target++
+		if c.Target == len(route.Destinations) {
+			c.Phase = "report"
 		}
 	case "publish":
 		if !x.publish() {
@@ -537,8 +621,12 @@ func (x *execution) deliver() bool {
 		src = decodePost(j.Posts[pos])
 		id = src.ID
 		j.Chat = x.v.User
+		if j.Cached && q.Kind == "anime" && pos == 0 {
+			j.Chat = src.OriginID
+			id = src.OriginMessage
+		}
 	}
-	if q.Kind == "auto" {
+	if q.Kind == "auto" || q.Kind == "change" && j.Detect && j.First > 0 {
 		var err error
 		src, err = x.video()
 		if err != nil {
@@ -599,6 +687,10 @@ func (x *execution) deliver() bool {
 			}
 			if caption != "" && !strings.EqualFold(caption, "none") {
 				position, stage := j.qualityPosition(c.Index + q.StreamCount)
+				if j.Detect && len(c.Detected) > 0 {
+					position = c.Index / len(c.Detected)
+					stage = map[string]int{"480": 0, "720": 1, "1080": 2, "2160": 3}[c.Detected[c.Index%len(c.Detected)].Key]
+				}
 				value, formatted, e := expandPost(caption, entities, position, stage)
 				if e != nil {
 					x.hold("The caption formatting could not be preserved.")
@@ -752,7 +844,7 @@ func (x *execution) deliver() bool {
 		}
 		if j.First > 0 {
 			n = int(j.Last - j.First + 1)
-			if q.Kind == "auto" {
+			if q.Kind == "auto" || q.Kind == "change" && j.Detect {
 				n = len(c.Order)
 			}
 		}
@@ -781,10 +873,10 @@ func (x *execution) deliver() bool {
 			if every <= 0 {
 				every = 5
 			}
-			if c.Index%(every*len(q.Config.Format.Qualities)) == 0 {
+			if !j.Detect && c.Index%(every*len(q.Config.Format.Qualities)) == 0 {
 				c.Phase = "episode_progress"
 			}
-		} else if j.First > 0 {
+		} else if j.First > 0 && !j.Detect {
 			c.Phase = "probe"
 		}
 	}
@@ -981,6 +1073,13 @@ func (x *execution) publish() bool {
 		return false
 	}
 	c.Sent++
+	if c.Part == 3 && x.j.Ongoing != nil && c.Target == len(targets)-1 && (c.Index+1)*n == len(c.Links) {
+		c.LastPoster = sent.ID
+		c.LastChat = dest
+		c.LastCaption, _ = p["caption"].(string)
+		raw, _ := json.Marshal(p["caption_entities"])
+		_ = json.Unmarshal(raw, &c.LastEntities)
+	}
 	if first {
 		c.Pin = sent.ID
 		c.PinChat = dest
@@ -1021,6 +1120,10 @@ func (x *execution) publish() bool {
 			c.Target++
 			if c.Target == len(targets) {
 				c.Phase = "report"
+				if x.j.Ongoing != nil {
+					c.Target = 0
+					c.Phase = "ongoing"
+				}
 			}
 		}
 	}

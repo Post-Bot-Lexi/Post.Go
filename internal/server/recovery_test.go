@@ -204,7 +204,7 @@ func TestProcessingLimits(t *testing.T) {
 	h.rangeTask("auto", 100)
 	h.tap("start")
 	h.drain()
-	if h.videos != 3 || !strings.Contains(fmt.Sprint(h.calls), "Checked 2 of 3") {
+	if h.videos != 3 || strings.Contains(fmt.Sprint(h.calls), "Checked 2 of 3") || !strings.Contains(fmt.Sprint(h.calls), "Preparing videos") {
 		t.Fatal("progress or video count")
 	}
 }

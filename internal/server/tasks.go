@@ -32,6 +32,13 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
+	Cached                                       bool
+	ArchiveChat                                  int64
+	ArchiveSeason                                string
+	ArchivePost                                  []byte
+	RouteNames                                   string
+	Ongoing                                      *ongConfig
+	Detect                                       bool
 	Edit                                         *postEdit
 	CoverOnly                                    bool
 	Batch                                        bool
@@ -70,6 +77,13 @@ type taskUI struct {
 	Queue        *workQueue
 }
 type deliveryCursor struct {
+	ArchiveID                                int64
+	Detected                                 []quality
+	LastPoster                               int64
+	LastChat                                 int64
+	LastCaption                              string
+	LastEntities                             []M
+	Stage                                    string
 	Prepared                                 []deliveryCursor `bson:"prepared,omitempty"`
 	PinFailed, Gap                           bool
 	PhotoID                                  string
@@ -246,7 +260,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			body = "Forward the FIRST and LAST message from the same source chat for automatic Range processing. Direct (non-forwarded) posts automatically process One by One. Use /cancel to stop."
 			add("ᴏɴᴇ ʙʏ ᴏɴᴇ", "stream")
 			add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "destinations")
-			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "quality_setup")
+
 			back()
 		}
 	case "stream":
@@ -365,7 +379,7 @@ func (q *workQueue) view(uid int64, note string) M {
 				body += fmt.Sprintf("\nVideo range · %d–%d", j.LinkFirst, j.LinkLast)
 			}
 		}
-		if q.Kind == "change" || q.Kind == "anime" {
+		if q.Kind == "anime" {
 			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "qualities")
 		}
 		if q.Kind == "anime" || strings.HasPrefix(q.Kind, "copy_") {
@@ -396,6 +410,9 @@ func (q *workQueue) view(uid int64, note string) M {
 			if q.Kind == "auto" {
 				title = fmt.Sprintf("Auto · Task %d", len(q.Jobs))
 				body = autoSavedBody(j.Cover, len(q.Jobs))
+				if j.RouteNames != "" {
+					body = strings.Replace(body, "\n", "\nDestinations: "+j.RouteNames+"\n", 1)
+				}
 			} else if q.Kind == "change" {
 				body = fmt.Sprintf("Task %d saved in sequence. Send another caption to add the next task, or tap Start to run the saved queue in order.", len(q.Jobs))
 			}
@@ -1041,8 +1058,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				q.Step = "first"
 				if input.Text != "" && !none {
 					q.Step = "optional_cover"
-				} else if strings.Contains(strings.ToLower(input.Caption), "{quality") || strings.Contains(strings.ToLower(input.Caption), "{fullquality") {
-					q.Step = "quality_mode"
+				} else if q.Kind == "change" {
+					lower := strings.ToLower(input.Caption)
+					j.Detect = strings.Contains(lower, "count") || strings.Contains(lower, "quality") || strings.Contains(lower, "season")
+
 				}
 			case "edit_target", "edit_content":
 				q.Revision = v.Seq
@@ -1098,6 +1117,15 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					q.Step = "ready"
 					if q.Kind == "auto" {
 						q.Step = "details"
+						hint := m.Caption
+						if hint == "" {
+							hint = decodePost(j.FirstButtons).Caption
+						}
+						if cached, ok := s.cachedSeason(ctx, uid, hint); ok {
+							j.Cover = taskBody(&cached)
+							j.Cached = true
+							q.Step = "ready"
+						}
 					}
 				}
 			case "details":
@@ -1130,6 +1158,23 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 	}
 	j = &q.Jobs[len(q.Jobs)-1]
+	if q.Step == "ready" && (q.Kind == "auto" || q.Kind == "anime") {
+		if q.Kind == "anime" && j.Intro == 0 && len(j.Posts) > 0 && !j.Cached {
+			m := decodePost(j.Posts[0])
+			if cached, ok := s.cachedSeason(ctx, uid, m.Caption+m.Text); ok {
+				j.Posts = append([][]byte{taskBody(&cached)}, j.Posts...)
+				j.Intro = 1
+				j.Cached = true
+			}
+		}
+		if q.Kind == "auto" {
+			j.Detect = true
+		}
+		if err := s.matchRoute(ctx, q, j); err != nil {
+			s.finish(ctx, v, "review", M{})
+			return true
+		}
+	}
 	q.Revision = v.Seq
 	p := alternate
 	if p == nil {

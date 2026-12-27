@@ -86,7 +86,11 @@ func (l Labels) Parse(s string) (Slot, int) {
 		return slot, seasonID
 	}
 	if len(fields) == 1 {
-		s = fields[0][1]
+		s = strings.TrimSpace(fields[0][1])
+		switch s {
+		case "480", "720", "1080", "2160":
+			s += "p"
+		}
 	}
 	matches := resolution.FindAllString(s, -1)
 	if len(l.custom) > 0 {

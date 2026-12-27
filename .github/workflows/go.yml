@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Post-Bot-Lexi/PostBot.py
-          ref: a8753b9616c757c3cafc500a1f4469b4287f84ec
+          ref: 0f75a0bf1b475707775d15d9ad3629ad2ad88c04
           path: reference
           persist-credentials: false
       - uses: actions/setup-go@v6

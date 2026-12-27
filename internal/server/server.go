@@ -265,6 +265,10 @@ func (s *Server) Init(ctx context.Context) (initErr error) {
 	if s.Boot == "" {
 		s.Boot = rand.Text()
 	}
+	stage = "create chat lookup index"
+	if _, err := s.DB.Collection("chats").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "key", Value: 1}}}); err != nil {
+		return err
+	}
 	stage = "create inbox indexes"
 	_, err := s.inbox().Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "state", Value: 1}, {Key: "due", Value: 1}, {Key: "seq", Value: 1}}},

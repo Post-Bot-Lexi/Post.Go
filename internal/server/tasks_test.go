@@ -493,6 +493,12 @@ func TestRepairPendingAuto(t *testing.T) {
 			h.forward(100)
 			h.forward(101)
 			h.dispatch(M{"photo": []M{{"file_id": "poster"}}, "caption": "Example\nSeason: 1\nEpisodes: 1"})
+			// Previously queued jobs keep their explicit quality requirements.
+			q := h.ui().Queue
+			q.Jobs[0].Detect = false
+			if err := h.saveQueue(ctx, 7, q); err != nil {
+				t.Fatal(err)
+			}
 			h.tap("start")
 			for range 4 {
 				h.advance()

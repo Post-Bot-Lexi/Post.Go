@@ -1,0 +1,408 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"html"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"golang.org/x/text/unicode/norm"
+)
+
+const addedChats = "ᴀᴅᴅᴇᴅ ᴄʜᴀᴛs"
+
+type seasonRef struct{ Chat, Message, Expires int64 }
+type directoryChat struct {
+	ID              int64 `bson:"_id"`
+	Name, Key, Link string
+	Seasons         map[string]seasonRef `bson:"seasons,omitempty"`
+}
+
+var rowPrefix = regexp.MustCompile(`^\s*[*•-]*\s*\d+[.)]\s*`)
+var botLink = regexp.MustCompile(`(?i)https://t\.me/[a-z][a-z0-9_]{2,28}bot\?start=[a-z0-9_-]+`)
+var directoryNumber = regexp.MustCompile(`-?[0-9]{6,16}`)
+var seasonPost = regexp.MustCompile(`^(\d{1,4})\s+https://t\.me/c/(\d+)/(\d+)$`)
+
+func cleanChat(raw string) string {
+	const caps = "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡˣʏᴢ"
+	raw = strings.Map(func(r rune) rune {
+		for i, c := range []rune(caps) {
+			if c == r {
+				return rune('a' + i)
+			}
+		}
+		return r
+	}, strings.ToLower(norm.NFKC.String(raw)))
+	words := strings.FieldsFunc(raw, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	return strings.Join(slices.DeleteFunc(words, func(w string) bool { return w == "hindi" }), " ")
+}
+func directoryKey(raw string) string {
+	words := strings.Fields(cleanChat(raw))
+	slices.Sort(words)
+	return strings.Join(words, " ")
+}
+func parseChat(raw string) (directoryChat, error) {
+	line := rowPrefix.ReplaceAllString(strings.ReplaceAll(raw, "&#x20;", " "), "")
+	var r directoryChat
+	bad := errors.New("Send one chat and one valid Link Bot URL per line.")
+	for _, l := range botLink.FindAllString(line, -1) {
+		if r.Link != "" && r.Link != l || len(strings.Split(l, "=")[1]) > 64 {
+			return r, bad
+		}
+		r.Link = l
+	}
+	line = botLink.ReplaceAllString(line, " ")
+	if strings.Contains(line, "://") {
+		return r, bad
+	}
+	ids := directoryNumber.FindAllString(line, -1)
+	if len(ids) > 1 {
+		return r, bad
+	}
+	if len(ids) == 1 {
+		r.ID, _ = reference(ids[0]).(int64)
+	}
+	r.Name = cleanChat(directoryNumber.ReplaceAllString(line, " "))
+	return r, nil
+}
+func (s *Server) directory(ctx context.Context, filter M, limit int64) ([]directoryChat, error) {
+	if len(filter) == 0 {
+		filter = M{"key": M{"$exists": true}}
+	}
+	opts := options.Find().SetSort(M{"_id": 1}).SetLimit(limit)
+	cur, e := s.DB.Collection("chats").Find(ctx, filter, opts)
+	if e != nil {
+		return nil, e
+	}
+	var rows []directoryChat
+	e = cur.All(ctx, &rows)
+	return rows, e
+}
+func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action string) (M, error) {
+	parts := strings.Split(action, ":")
+	op := parts[1]
+	offset, _ := strconv.Atoi(parts[2])
+	var id int64
+	if len(parts) > 3 {
+		id, _ = strconv.ParseInt(parts[3], 10, 64)
+	}
+	var p M
+	switch op {
+	case "add", "edit", "season":
+		body := "Send the chat name, chat ID and Link Bot URL in any order. Use one line per chat."
+		if op == "season" {
+			body = "Send the season number and a Telegram post link for the season details."
+		}
+		p = autoPrompt(uid, body)
+		p["_details"] = action
+	case "view":
+		rows, e := s.directory(ctx, M{"_id": id}, 1)
+		if e != nil || len(rows) == 0 {
+			return nil, errors.New("chat unavailable")
+		}
+		r := rows[0]
+		body := fmt.Sprintf("%s · %d\n%s\nReview this chat or update its saved season message.", r.Name, id, r.Link)
+		for k, v := range r.Seasons {
+			if v.Expires > time.Now().Unix() {
+				body += fmt.Sprintf("\nSeason %s · Message %d", k, v.Message)
+			}
+		}
+		p = panel(uid, "Chat details", html.EscapeString(body), []M{button("Edit chat", fmt.Sprintf("dir:edit:%d:%d", offset, id))}, []M{button("Update season", fmt.Sprintf("dir:season:%d:%d", offset, id))}, []M{button("Back", fmt.Sprintf("dir:list:%d", offset))})
+	default:
+		rows, e := s.directory(ctx, M{}, 0)
+		if e != nil {
+			return nil, e
+		}
+		var kb [][]M
+		for i := offset; i < min(offset+8, len(rows)); i++ {
+			kb = append(kb, []M{button(rows[i].Name, fmt.Sprintf("dir:view:%d:%d", offset, rows[i].ID))})
+		}
+		var nav []M
+		if offset > 0 {
+			nav = append(nav, button("Previous", fmt.Sprintf("dir:list:%d", offset-8)))
+		}
+		if offset+8 < len(rows) {
+			nav = append(nav, button("Next", fmt.Sprintf("dir:list:%d", offset+8)))
+		}
+		if len(nav) > 0 {
+			kb = append(kb, nav)
+		}
+		kb = append(kb, []M{button("✚ Add chat", fmt.Sprintf("dir:add:%d", offset))}, []M{button("Back", "settings")})
+		p = panel(uid, "Chats", fmt.Sprintf("Manage delivery chats, Link Bot URLs and saved season messages.\nSaved chats: %d", len(rows)), kb...)
+	}
+	p["message_id"] = mid
+	return p, nil
+}
+func (s *Server) saveSeason(ctx context.Context, id int64, number string, chat, mid int64) error {
+	now := time.Now().UTC()
+	end := time.Date(now.Year(), now.Month()+7, 0, now.Hour(), now.Minute(), now.Second(), 0, time.UTC)
+	expiry := end.AddDate(0, 0, min(now.Day(), end.Day())-end.Day())
+	_, e := s.DB.Collection("chats").UpdateOne(ctx, M{"_id": id}, M{"$set": M{"seasons." + number: seasonRef{chat, mid, expiry.Unix()}}})
+	return e
+}
+func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, closePicker func() error) (string, M, bool, error) {
+	parts := strings.Split(p.Page, ":")
+	uid := p.User
+	parent := "dir:list:" + parts[2]
+	var id int64
+	if len(parts) > 3 {
+		id, _ = strconv.ParseInt(parts[3], 10, 64)
+		parent = "dir:view:" + parts[2] + ":" + parts[3]
+	}
+	prompt := func(t string) (string, M, bool, error) {
+		out := autoPrompt(uid, t)
+		out["message_id"] = p.Panel
+		return "editMessageText", out, true, nil
+	}
+	notice := "✨ Chat details saved."
+	if m.Text == pickerBack && m.OriginID == 0 {
+		notice = ""
+	} else if parts[1] == "season" {
+		a := seasonPost.FindStringSubmatch(strings.TrimSpace(m.Text))
+		if a == nil || "-100"+a[2] != fmt.Sprint(id) {
+			return prompt("Send a season number and a post link from this chat.")
+		}
+		n, _ := strconv.Atoi(a[1])
+		mid, _ := strconv.ParseInt(a[3], 10, 64)
+		if n == 0 || mid <= 0 {
+			return prompt("Send a valid season number and post link.")
+		}
+		if e := s.saveSeason(ctx, id, fmt.Sprint(n), id, mid); e != nil {
+			return "", nil, true, e
+		}
+	} else {
+		lines := strings.Split(strings.TrimSpace(m.Text), "\n")
+		var request int64
+		if m.Shared != nil {
+			lines = []string{fmt.Sprint(m.Shared.Chat)}
+			request = m.Shared.Request
+		} else if m.OriginID < 0 {
+			lines = []string{fmt.Sprint(m.OriginID)}
+		}
+		if id != 0 && len(lines) > 1 {
+			return prompt("Edit one chat at a time.")
+		}
+		if len(lines) > 1 {
+			var check Message
+			res := s.nested(ctx, "sendMessage", autoPrompt(uid, "Checking..."))
+			if res.OK && json.Unmarshal(res.Result, &check) == nil && check.ID > 0 {
+				defer s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": check.ID})
+			}
+		}
+		var failed []string
+		for i, line := range lines {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			r, e := parseChat(line)
+			var ref any
+			if v, ok := reference(line).(string); ok && !botLink.MatchString(line) {
+				ref = v
+				r.Name = ""
+				e = nil
+			}
+			if e == nil {
+				if id != 0 {
+					rows, err := s.directory(ctx, M{"_id": id}, 1)
+					if err != nil || len(rows) != 1 || r.ID != 0 && r.ID != id {
+						return prompt("Use the saved chat ID.")
+					}
+					r.ID = id
+					if r.Link == "" {
+						r.Link = rows[0].Link
+					}
+				}
+				if len(lines) == 1 {
+					if r.ID == 0 && ref == nil {
+						r.ID = p.Pending.ID
+					}
+					if r.Name == "" {
+						r.Name = p.Pending.Name
+					}
+					if r.Link == "" {
+						r.Link = p.Pending.Link
+					}
+				}
+				if r.ID != 0 {
+					ref = r.ID
+				}
+				if ref != nil {
+					probe := Picker{User: uid, Channel: p.Channel, Group: p.Group}
+					if s.selectDestination(ctx, &probe, uid, request, ref, 1) != nil {
+						e = errors.New("Check the chat ID and administrator permissions.")
+					} else {
+						r.ID = probe.Selected[0]
+						actual := cleanChat(probe.Title)
+						if actual != "" && r.Name != "" && directoryKey(actual) != directoryKey(r.Name) {
+							e = errors.New("The chat name does not match Telegram.")
+						}
+						if actual != "" {
+							r.Name = actual
+						}
+					}
+				}
+				if e == nil {
+					var missing []string
+					if r.ID == 0 {
+						missing = append(missing, "chat ID")
+					} else if r.Name == "" {
+						missing = append(missing, "chat name")
+					}
+					if r.Link == "" {
+						missing = append(missing, "Link Bot URL")
+					}
+					if len(missing) > 0 {
+						if len(lines) == 1 {
+							k := s.pickerKey(uid)
+							k["picker.opening"] = p.Opening
+							if _, err := s.DB.Collection("go_pickers_v1").UpdateOne(ctx, k, M{"$set": M{"picker.pending": r}}); err != nil {
+								return "", nil, true, err
+							}
+						}
+						e = errors.New("Send the " + strings.Join(missing, " and ") + ".")
+					} else {
+						_, err := s.DB.Collection("chats").UpdateOne(ctx, M{"_id": r.ID}, M{"$set": M{"name": r.Name, "key": directoryKey(r.Name), "link": r.Link}}, options.UpdateOne().SetUpsert(true))
+						if err != nil {
+							return "", nil, true, err
+						}
+					}
+				}
+			}
+			if e != nil {
+				if len(lines) == 1 {
+					return prompt(e.Error())
+				}
+				failed = append(failed, fmt.Sprint(i+1))
+			}
+		}
+		if len(failed) > 0 {
+			notice = fmt.Sprintf("Saved %d chats. Check rows %s.", len(lines)-len(failed), strings.Join(failed, ", "))
+		}
+	}
+	if e := closePicker(); e != nil {
+		return "", nil, true, e
+	}
+	out, e := s.directoryPage(ctx, uid, p.Panel, parent)
+	if notice != "" && e == nil {
+		s.nested(ctx, "sendMessage", autoPrompt(uid, notice))
+	}
+	return "editMessageText", out, true, e
+}
+func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) error {
+	if j.RouteNames != "" {
+		return nil
+	}
+	var title, season string
+	var source Message
+	posts := j.Posts
+	if q.Kind == "auto" {
+		posts = [][]byte{j.Cover}
+	}
+	for _, raw := range posts {
+		m := decodePost(raw)
+		plain := m.Caption
+		if plain == "" {
+			plain = m.Text
+		}
+		parsed, _ := caption.Parse(plain)
+		title = parsed.Title
+		season = parsed.Season
+		source = m
+		if title == "" {
+			title = strings.Split(strings.TrimSpace(plain), "\n")[0]
+		}
+		if directoryKey(title) != "" {
+			break
+		}
+	}
+	if directoryKey(title) == "" {
+		return nil
+	}
+	rows, e := s.directory(ctx, M{"key": directoryKey(title)}, 2)
+	if e != nil || len(rows) != 1 {
+		return e
+	}
+	r := rows[0]
+	targets := j.Final
+	if len(targets) == 0 {
+		targets = q.Config.Final
+	}
+	j.Final = append([]int64{r.ID}, targets...)
+	j.Final = append(j.Final[:1], slices.DeleteFunc(j.Final[1:], func(n int64) bool { return n == r.ID })...)
+	if q.Config.Titles == nil {
+		q.Config.Titles = map[string]string{}
+	}
+	q.Config.Titles[fmt.Sprint(r.ID)] = r.Name
+	j.RouteNames = chatList(j.Final, q.Config.Titles)
+	if n, _ := strconv.Atoi(season); n > 0 && imageCover(&source) && !j.Cached {
+		if source.OriginID < 0 && source.OriginMessage > 0 {
+			if e = s.saveSeason(ctx, r.ID, fmt.Sprint(n), source.OriginID, source.OriginMessage); e != nil {
+				return e
+			}
+		} else if len(q.Config.Processing) > 0 {
+			j.ArchiveChat = r.ID
+			j.ArchiveSeason = fmt.Sprint(n)
+			j.ArchivePost = taskBody(&source)
+		}
+	}
+	if q.Kind == "auto" {
+		c, e := s.ongLoad(ctx)
+		if e != nil {
+			return e
+		}
+		if len(c.Destinations) > 0 && len(c.Button) > 0 {
+			c.Button["url"] = r.Link
+			j.Ongoing = &c
+		}
+	}
+	return nil
+}
+
+// cachedSeason only returns a verified, unexpired post from this exact season.
+func (s *Server) cachedSeason(ctx context.Context, uid int64, raw string) (Message, bool) {
+	_, n := auto.Parse(raw)
+	if n <= 0 {
+		return Message{}, false
+	}
+	title := strings.Split(strings.TrimSpace(raw), "\n")[0]
+	if parsed, _ := caption.Parse(raw); parsed.Title != "" {
+		title = parsed.Title
+	}
+	k := directoryKey(title)
+	if k == "" {
+		return Message{}, false
+	}
+	rows, e := s.directory(ctx, M{"key": k}, 2)
+	if e != nil || len(rows) != 1 {
+		return Message{}, false
+	}
+	ref := rows[0].Seasons[strconv.Itoa(n)]
+	if ref.Expires <= time.Now().Unix() || ref.Message <= 0 || ref.Chat >= 0 {
+		return Message{}, false
+	}
+	out := s.nested(ctx, "forwardMessage", M{"chat_id": uid, "from_chat_id": ref.Chat, "message_id": ref.Message, "disable_notification": true})
+	var post Message
+	if !out.OK || json.Unmarshal(out.Result, &post) != nil || post.ID <= 0 {
+		return Message{}, false
+	}
+	s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": post.ID})
+	d, err := caption.Parse(post.Caption)
+	sn, _ := strconv.Atoi(d.Season)
+	if err != nil || directoryKey(d.Title) != k || sn != n || !imageCover(&post) {
+		return Message{}, false
+	}
+	post.ID = ref.Message
+	post.OriginID = ref.Chat
+	post.OriginMessage = ref.Message
+	return post, true
+}

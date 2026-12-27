@@ -150,7 +150,7 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 	if page == "accounts" {
 		payload = p.accountsKeyboard()
 	}
-	if page == "details" || fields[field].Limit == 1 {
+	if strings.HasPrefix(page, "dir:") || page == "details" || fields[field].Limit == 1 {
 		kb := payload["reply_markup"].(M)
 		kb["keyboard"] = kb["keyboard"].([][]M)[:1]
 	}
@@ -158,7 +158,9 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		pickerControls(payload, accountsLabel, selfLabel)
 	} else if strings.HasPrefix(page, "targets:") {
 		pickerControls(payload, "ʀᴇᴍᴏᴠᴇ", pickerBack)
-	} else if page != "allpromo" {
+	} else if page == "allpromo" {
+		pickerControls(payload, addedChats)
+	} else {
 		pickerControls(payload, pickerBack)
 	}
 	out := s.nested(ctx, "sendMessage", payload)
@@ -214,6 +216,9 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if m == nil {
 		return "", nil, true, nil
 	}
+	if strings.HasPrefix(p.Page, "dir:") {
+		return s.directoryInput(ctx, &p, m, closePicker)
+	}
 	if m.OriginID == 0 && m.Shared == nil && m.Accounts == nil {
 		next := ""
 		switch {
@@ -267,7 +272,21 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			return "editMessageText", out, true, nil
 		}
 		original := p
-		if notice := s.promoSelect(ctx, &p, m); notice != "" {
+		if m.Text == addedChats && m.OriginID == 0 {
+			rows, err := s.directory(ctx, M{}, 0)
+			if err != nil {
+				return "", nil, true, err
+			}
+			if len(rows) == 0 {
+				return "editMessageText", promoPrompt(uid, p, "Add chats in Settings first."), true, nil
+			}
+			p.Selected = nil
+			p.Titles = map[string]string{}
+			for _, r := range rows {
+				p.Selected = append(p.Selected, r.ID)
+				p.Titles[fmt.Sprint(r.ID)] = r.Name
+			}
+		} else if notice := s.promoSelect(ctx, &p, m); notice != "" {
 			return "editMessageText", promoPrompt(uid, original, notice), true, nil
 		}
 		r, err := col.UpdateOne(ctx, key, M{"$set": M{"picker.titles": p.Titles, "picker.selected": p.Selected}})

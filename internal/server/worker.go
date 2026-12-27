@@ -285,6 +285,10 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 		return s.ownerPanel(ctx, v, mid, action, nil, ui.Flow)
 	}
+	if mid > 0 && strings.HasPrefix(action, "dir:") {
+		p, e := s.directoryPage(ctx, v.User, mid, action)
+		return "editMessageText", p, e
+	}
 	if action == "allpromo" {
 		return s.promo(ctx, v, mid, u.Message, conversation{})
 	}
@@ -404,7 +408,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			[]M{button("Anime", "anime_settings"), button("Change", "change_settings")},
 			[]M{button("Ongoing", "ong_settings"), button("Caption", "caption_settings")},
 			[]M{button("Fake Buttons", "fake_settings"), button("MTProto", "mtproto_settings")},
-			[]M{button("File Bots", "file_bots_settings")}, back)
+			[]M{button("File Bots", "file_bots_settings"), button("Chats", "dir:list:0")}, back)
 	case "post_settings":
 		targets, err := s.postDefaults(ctx, v.User)
 		if err != nil {

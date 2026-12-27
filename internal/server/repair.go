@@ -46,6 +46,36 @@ func (f episodeFormat) accepts(m Message) bool {
 }
 func (x *execution) validateAuto() bool {
 	c := &x.c
+	if x.j.Detect {
+		seen := map[string]bool{}
+		for _, src := range c.Sources {
+			slot, _ := auto.Parse(src.Caption)
+			if slot.Quality != "" {
+				seen[slot.Quality] = true
+			}
+		}
+		if len(seen) > 0 {
+			c.Detected = nil
+			for _, key := range []string{"480", "720", "1080", "2160"} {
+				if !seen[key] {
+					continue
+				}
+				label := key + "p"
+				if key == "2160" {
+					label = "4K"
+				}
+				row := defaultQuality(key, label)
+				for _, saved := range x.q.Config.Format.Qualities {
+					if saved.Key == key {
+						row = saved
+						break
+					}
+				}
+				c.Detected = append(c.Detected, row)
+			}
+			x.q.Config.Format.Qualities = c.Detected
+		}
+	}
 	keys := x.q.Config.keys()
 	if len(keys) == 0 {
 		x.hold("Missing quality configuration.")
