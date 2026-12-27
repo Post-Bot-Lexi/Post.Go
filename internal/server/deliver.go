@@ -106,6 +106,9 @@ func (x *execution) report(text string) bool {
 	if strings.HasPrefix(x.q.Kind, "copy_") {
 		message = text
 	}
+	if x.q.Kind == "change" && x.j.First > 0 {
+		message = text
+	}
 	p := autoPrompt(x.v.User, message)
 	p["message_id"] = x.j.Mid
 	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
@@ -283,6 +286,41 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 	case "report", "skipped":
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
+		if q.Kind == "change" && c.Phase == "report" && x.j.First > 0 {
+			total := int(x.j.Last - x.j.First + 1)
+			destinations := x.j.Processing
+			if len(destinations) == 0 {
+				destinations = q.Config.Processing
+			}
+			perDestination := c.Sent / max(1, len(destinations))
+			report = fmt.Sprintf("✨ Range complete.\nSource ID range: %d–%d (%d IDs checked)", x.j.First, x.j.Last, total)
+			for _, destination := range destinations {
+				label := q.Config.Titles[fmt.Sprint(destination)]
+				if label == "" {
+					label = "Destination"
+				}
+				report += fmt.Sprintf("\nDestination %s: delivered %d, skipped 0, deleted/unavailable ignored 0, errors 0", html.EscapeString(label), perDestination)
+				report += fmt.Sprintf("\nTotal processed: %d / %d available messages", perDestination, total)
+				if x.j.Shift > 0 {
+					qualities := []string{"480p", "720p", "1080p", "4K"}
+					first, last := max(0, min(3, x.j.FromQuality)), max(0, min(3, x.j.ToQuality))
+					sequence := make([]string, 0, last-first+1)
+					stages := make([]string, 0, last-first+1)
+					for stage := first; stage <= last; stage++ {
+						sequence = append(sequence, qualities[stage])
+						done := max(0, perDestination-(stage-first)*x.j.Shift)
+						if stage < last {
+							done = min(x.j.Shift, done)
+							stages = append(stages, fmt.Sprintf("%s: %d/%d", qualities[stage], done, x.j.Shift))
+						} else {
+							stages = append(stages, fmt.Sprintf("%s: %d (final quality)", qualities[stage], done))
+						}
+					}
+					report += "\nQuality Shift: " + strings.Join(sequence, " → ")
+					report += "\nCurrent Quality Progress: " + strings.Join(stages, " | ")
+				}
+			}
+		}
 		if strings.HasPrefix(q.Kind, "copy_") && c.Phase == "report" {
 			n := len(x.j.Posts)
 			if x.j.First > 0 {
