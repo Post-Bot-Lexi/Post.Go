@@ -21,7 +21,7 @@ import (
 
 const checkChats = "ᴄʜᴇᴄᴋ ᴄʜᴀᴛꜱ"
 const bulkHelp = "Send one chat per line across as many messages as needed. Tap Check Chats when the list is complete."
-const addedChats = "ᴀᴅᴅᴇᴅ ᴄʜᴀᴛs"
+const addedChats = "ᴀᴅᴅᴇᴅ ᴄʜᴀᴛꜱ"
 
 type seasonRef struct{ Chat, Message, Expires int64 }
 type directoryChat struct {

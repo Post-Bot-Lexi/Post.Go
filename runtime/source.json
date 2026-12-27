@@ -1,5 +1,5 @@
 {
-  "commit": "e33ea2262a105b39f43c373c66325bfd30b66387",
+  "commit": "4e72ceef68cee8e7519da90325ac65c5dcbe5d29",
   "files": {
     "bot.py": "9161ad32c3940406286de4290ae39fec0ddeae5257c2dbf78c5d5becd2bc98a1",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -10,7 +10,7 @@
     "core/scheduled_task_queue.py": "daed242378ae46ca883b144b91f009effdfd23d036543f5cd259d96e10d22f8c",
     "core/telegram_limits.py": "5a98988bd73d6c47b816476e6b7a6e2107bd57c59522174c7757ef47669630e5",
     "features/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "features/allpromo.py": "86cae046d1fba4015e731f0243a36cc51f4eb9505e0398e5c2ad076c6f2a7cd3",
+    "features/allpromo.py": "c562905b014986667eecba9ef6f9ffacad35409af306dab3afba26ab84e4c621",
     "features/anime.py": "31e6923ea74ec0f9f5b7a29fea1e1f8e58ec55df91fac331e68bd80d071fda2d",
     "features/anime_autolinks.py": "046c1d0829c736006ae1d5fc386fa87a821d201aa805de37574057964241d9de",
     "features/auto.py": "a28bd1e84fcefe4ee7ab272e869a6dc0ef30998e9650063aae49114e8600c677",
