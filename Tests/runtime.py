@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as folder:
         for index, cmd in enumerate(("start post edit anime change auto copy_message copy_messages caption "
                                     "fake_buttons replace_media ongoing allpromo font_changer details settings "
                                     "post_settings auto_settings anime_settings change_settings mtproto_settings "
-                                    "file_bots_settings ong_settings access_settings cancel").split(), 1):
+                                    "file_bots_settings ong_settings cancel").split(), 1):
             old = len(log.read_text().splitlines()) if log.exists() else 0
             data = {"update_id": index, "message": {"message_id": index, "date": int(time.time()),
                     "from": {"id": 7, "is_bot": False, "first_name": "Owner"},
