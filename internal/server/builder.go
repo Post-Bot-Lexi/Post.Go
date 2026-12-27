@@ -109,7 +109,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 					body = "Remove the attached media to continue editing this post in the Virtual Editor."
 					rows = append([][]M{{button("Remove Media", "postop:clear:"+id)}}, rows...)
 				}
-				p := settingsPanel(uid, title, body, rows...)"
+				p := settingsPanel(uid, title, body, rows...)
 				return show(p, nil)
 			}
 			p := settingsPanel(uid, "Title", description, []M{button("Normal Title", "postop:normal_title:"+id)}, []M{virtual}, back)
