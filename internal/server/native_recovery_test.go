@@ -435,6 +435,11 @@ func TestCompletedCopyShowsSuccessAndDefaultsLastDestination(t *testing.T) {
 			if button["text"] == "Use Last Destination" || button["text"] == "ᴅᴇsᴛɪɴᴀᴛɪᴏɴs" {
 				t.Fatal(rows)
 			}
+			if button["text"] == "ᴀɴᴏᴛʜᴇʀ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ" || button["text"] == "❮❮ ʙᴀᴄᴋ" {
+				if _, styled := button["style"]; styled {
+					t.Fatal("copy panel button style differs from Python", rows)
+				}
+			}
 		}
 	}
 	if !foundAnother {
