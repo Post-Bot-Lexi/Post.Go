@@ -151,7 +151,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 				break
 			}
 		}
-		p := settingsPanel(uid, "Button text", "Send button text; premium emoji is optional.", back("main"))
+		p := settingsPanel(uid, "Button text", "Enter the label exactly as it should appear on the published button.", back("main"))
 		p["message_id"] = mid
 		p["_flow"] = conversation{Step: "layout_add", Link: id}
 		return "editMessageText", p, nil
