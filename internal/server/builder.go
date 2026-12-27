@@ -30,6 +30,12 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 		{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}},
 		{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)},
 	}
+	for _, b := range d.Data.ButtonItems {
+		if b.Kind == "url" && b.URL == "" {
+			rows = append(rows, []M{btn("ʀᴇꜱᴜᴍᴇ ʟɪɴᴋꜱ", "links")})
+			break
+		}
+	}
 	media := d.Data.Single
 	if len(d.Data.Items) == 1 {
 		media = &d.Data.Items[0]
@@ -68,6 +74,8 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 	set := M{"updated_at": time.Now().UTC()}
 	note := "✨ Draft updated. "
 	switch op {
+	case "links":
+		return s.importPost(ctx, v, mid, conversation{Step: "post_link", Link: id}, nil)
 	case "name":
 		if m == nil || strings.TrimSpace(m.Text) == "" || len([]rune(m.Text)) > 60 {
 			return ask("Draft name", "Send a name of up to 60 characters to identify this draft in your library.")

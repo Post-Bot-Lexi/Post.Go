@@ -93,6 +93,13 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if !s.Owners[v.User] {
 		return "sendMessage", s.visitor(ctx, v.User, u.Message != nil && u.Message.Text == "/start"), nil
 	}
+	if m := u.Message; m.privateForward() {
+		ui, err := s.readUI(ctx, v.User)
+		if err != nil || ui.Flow.Step != "post_import" {
+			return "", nil, err
+		}
+		return s.importPost(ctx, v, ui.Mid, ui.Flow, m)
+	}
 	action := ""
 	mid := int64(0)
 	if cb := u.Callback; cb != nil {
@@ -344,7 +351,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	if u.Callback != nil && v.Attempt == 0 {
 		s.nested(ctx, "answerCallbackQuery", M{"callback_query_id": u.Callback.ID})
 	}
-	if s.Owners[v.User] {
+	if s.Owners[v.User] && !u.Message.privateForward() {
 		if s.NativeQueues && u.Callback == nil && s.queueUpdate(ctx, v, u) {
 			return
 		}
@@ -439,7 +446,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					}
 				} else if p["reply_markup"] != nil || method == "editMessageText" && p["message_id"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
 					fields := M{"mid": m.ID, "actions": actions, "flow": flow}
-					if u.Message != nil && u.Message.OriginID == 0 && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
+					if u.Message != nil && u.Message.OriginID == 0 && !u.Message.privateForward() && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root
 					}
 					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "previewextra": "", "queue": "", "closing": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)

@@ -357,10 +357,14 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			} else if origin.Type == "chat" {
 				u.Message.OriginID = origin.Sender.ID
 			}
-			if u.Message.OriginID >= 0 {
+			if u.Message.OriginID < 0 {
+				u.Message.Forward = nil
+			} else if s.Owners[uid] && (origin.Type == "user" || origin.Type == "hidden_user") {
+				// Retain only a marker. A forwarded command must never run.
+				u.Message.Forward = json.RawMessage(`{"type":"private"}`)
+			} else {
 				return
 			}
-			u.Message.Forward = nil
 		}
 		if !s.Owners[uid] {
 			u.Message.Caption = ""
@@ -373,7 +377,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		}
 		fields := strings.Fields(u.Message.Text)
 		u.Message.Text = ""
-		if u.Message.OriginID < 0 && s.Owners[uid] {
+		if (u.Message.OriginID < 0 || len(u.Message.Forward) > 0) && s.Owners[uid] {
 			u.Message.Text = rawText
 		} else if len(fields) > 0 {
 			if strings.HasPrefix(fields[0], "/") {

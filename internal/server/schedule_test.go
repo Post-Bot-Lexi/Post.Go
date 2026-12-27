@@ -22,6 +22,11 @@ func TestPostImport(t *testing.T) {
 		t.Fatal(h.ui())
 	}
 	h.command("https://new.example")
+	h.harness.tap("draft:" + id)
+	h.harness.tap("postop:links:" + id)
+	if h.ui().Flow.LinkIndex != 1 {
+		t.Fatal(h.ui())
+	}
 	h.command("tg://resolve?domain=example")
 	var d Draft
 	if e := h.DB.Collection("drafts").FindOne(t.Context(), h.scope(7, id)).Decode(&d); e != nil {
@@ -30,6 +35,17 @@ func TestPostImport(t *testing.T) {
 	b := d.Data.ButtonItems
 	if h.ui().Mid != mid || d.Data.Title != "Title" || len(d.Data.Entities) != 1 || len(d.Data.Items) != 1 || len(b) != 2 || b[0].URL != "https://new.example" || b[1].Data != "" || b[1].Style != "primary" || b[1].URL != "tg://resolve?domain=example" {
 		t.Fatal(d)
+	}
+}
+
+func TestPrivateForwardImport(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("post_import")
+	h.dispatch(M{"text": "/start example", "forward_origin": M{"type": "hidden_user"}})
+	var d Draft
+	if err := h.DB.Collection("drafts").FindOne(t.Context(), libraryFilter(7, h.Bot)).Decode(&d); err != nil || d.Data.Title != "/start example" || h.ui().Flow.Step != "" {
+		t.Fatal(err, d)
 	}
 }
 

@@ -12,6 +12,10 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+func (m *Message) privateForward() bool {
+	return m != nil && string(m.Forward) == `{"type":"private"}`
+}
+
 func importPrompt(uid int64, notice string) M {
 	p := panel(uid, "Import Existing Post", notice+"Forward the original post to import its text, media, and supported buttons.", []M{button("❮❮ ʙᴀᴄᴋ", "post")})
 	p["_flow"] = conversation{Step: "post_import"}
@@ -84,7 +88,7 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 		if err != nil {
 			return "", nil, err
 		}
-	} else {
+	} else if m != nil {
 		value := strings.TrimSpace(m.Text)
 		u, err := url.Parse(value)
 		if err != nil || len(value) > 2048 || strings.ContainsAny(value, " \t\r\n") || !(webURL(value) || u.Scheme == "tg" && u.Hostname() != "" && u.User == nil) {
@@ -107,7 +111,11 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 	if err := col.FindOne(ctx, s.scope(uid, f.Link)).Decode(&d); err != nil {
 		return "", nil, err
 	}
-	if items := d.Data.ButtonItems; f.LinkIndex < len(items) {
+	items := d.Data.ButtonItems
+	for f.LinkIndex < len(items) && (items[f.LinkIndex].Kind != "url" || items[f.LinkIndex].URL != "") {
+		f.LinkIndex++
+	}
+	if f.LinkIndex < len(items) {
 		body := fmt.Sprintf("%sLink for button %d/%d · %s\nSend its URL.", notice, f.LinkIndex+1, len(items), html.EscapeString(items[f.LinkIndex].Text))
 		p := panel(uid, "Import Post", body, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+f.Link)})
 		p["_flow"] = f
