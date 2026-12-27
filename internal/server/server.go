@@ -207,8 +207,8 @@ type Callback struct {
 	Message Message
 }
 type widgetQuery struct {
-	ID   string          `json:"id"`
-	Data json.RawMessage `json:"data"`
+	ID   string             `json:"id"`
+	Data json.RawMessage    `json:"data"`
 	From struct{ ID int64 } `json:"from"`
 }
 type Update struct {
