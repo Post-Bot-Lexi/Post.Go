@@ -229,7 +229,10 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "first":
 		body = "Forward the first source message or send its Telegram post link."
 		if strings.HasPrefix(q.Kind, "copy_") {
-			body = "Send the first source message. Forward the FIRST and LAST posts for a range, or send messages directly and use /done to save. Tap Start to deliver the queue."
+			body = "Send the first source message. Forward the FIRST and LAST posts for a range, or send messages directly and use /done to save."
+			if len(j.Final) > 0 {
+				add("Another Destination", "another_destination")
+			}
 			back()
 		}
 		if q.Kind == "change" {
@@ -359,8 +362,10 @@ func (q *workQueue) view(uid int64, note string) M {
 		if q.Kind == "change" || q.Kind == "anime" {
 			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "qualities")
 		}
-		if q.Kind == "auto" || q.Kind == "anime" || strings.HasPrefix(q.Kind, "copy_") {
-			add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "final_chats")
+		if q.Kind == "anime" || strings.HasPrefix(q.Kind, "copy_") {
+			if q.Kind == "anime" {
+				add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "final_chats")
+			}
 			if len(j.Final) > 0 {
 				body += "\nDestinations · " + chatList(j.Final, q.Config.Titles)
 			}
@@ -378,8 +383,8 @@ func (q *workQueue) view(uid int64, note string) M {
 			if len(j.Final) == 1 {
 				destinationWord = "destination"
 			}
-			body = fmt.Sprintf("✨ Saved %d %s for %d %s.\nLast: %s\nChoose where to send the next task, or tap Start to deliver the saved queue.", n, messageWord, len(j.Final), destinationWord, copyLabels(j.Final, q.Config.Titles))
-			rows = append(rows, copyChoiceRow(fmt.Sprintf("job:%d:same", q.Revision), fmt.Sprintf("job:%d:other", q.Revision)))
+			body = fmt.Sprintf("Saved %d %s for %d %s.\\nLast destination selected · %s. Send the next source to add another task, or tap Start to deliver the queue.", n, messageWord, len(j.Final), destinationWord, copyLabels(j.Final, q.Config.Titles))
+			add("Another Destination", "other")
 			add("Start", "start")
 		} else {
 			if q.Kind == "auto" {
@@ -516,12 +521,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 		raw, _ := json.Marshal(d)
 		q = &workQueue{Kind: cmd, Home: home}
-		if home && cmd == "copy_messages" && ui.Flow.Step == "copy_complete" {
+		if cmd == "copy_messages" && ui.Flow.Step == "copy_complete" {
 			q.PreviousCopy = slices.Clone(ui.Flow.Recipients)
 			q.Home = false
-			if reuseCopy {
-				q.Setup.Selected = slices.Clone(q.PreviousCopy)
-			}
+			q.Setup.Selected = slices.Clone(q.PreviousCopy)
 		}
 		if json.Unmarshal(raw, &q.Config) != nil {
 			finish("review")
@@ -867,6 +870,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			}
 			j.Intro = len(j.Posts)
 			q.Step = "posts"
+		case action == "another_destination" && q.Step == "first" && strings.HasPrefix(q.Kind, "copy_"):
+			q.Setup.Selected = nil
+			q.Step = "choose"
 		case (action == "same" || action == "other") && q.Step == "ready" && strings.HasPrefix(q.Kind, "copy_"):
 			q.Setup.Selected = slices.Clone(j.Final)
 			if action == "other" {
@@ -877,9 +883,6 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			note = "Start the current queue before adding more than 100 tasks."
 		case action == "add" && q.Step == "ready":
 			q.newJob()
-			if strings.HasPrefix(q.Kind, "copy_") {
-				q.Step = "reuse"
-			}
 		case action == "done" && (q.Step == "posts" || q.Step == "direct"):
 			if len(j.Posts) > 0 {
 				q.Step = "ready"
