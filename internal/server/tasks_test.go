@@ -188,7 +188,7 @@ func TestNativeTaskReports(t *testing.T) {
 				case "sendPhoto":
 					links += strings.Count(fmt.Sprint(call.Body["reply_markup"]), "FileBot?start=")
 				case "editMessageText":
-					if strings.Contains(call.Body["text"].(string), "Delivery complete") {
+					if strings.Contains(call.Body["text"].(string), "Delivery complete") || strings.Contains(call.Body["text"].(string), "✨ Complete") {
 						reports = append(reports, int64(call.Body["message_id"].(float64)))
 					}
 				}
