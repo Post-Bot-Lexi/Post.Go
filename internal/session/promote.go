@@ -17,6 +17,10 @@ func (p *Peers) ResolveAccount(ctx context.Context, name string) (*tg.InputPeerU
 	if peer, ok := r.Peer.(*tg.PeerUser); ok {
 		for _, obj := range r.Users {
 			if user, ok := obj.(*tg.User); ok && !user.Deleted && !user.Self && peer.UserID == user.ID && user.AccessHash != 0 {
+				if p.bots == nil {
+					p.bots = map[int64]bool{}
+				}
+				p.bots[user.ID] = user.Bot
 				return &tg.InputPeerUser{UserID: user.ID, AccessHash: user.AccessHash}, nil
 			}
 		}
@@ -73,6 +77,12 @@ func (p *Peers) Promote(ctx context.Context, chat int64, channel bool, name stri
 	existing, e := get(user)
 	if e != nil && !tgerr.Is(e, "USER_NOT_PARTICIPANT") {
 		return e
+	}
+	if tgerr.Is(e, "USER_NOT_PARTICIPANT") && !p.bots[user.UserID] {
+		_, err := p.API.ChannelsInviteToChannel(ctx, &tg.ChannelsInviteToChannelRequest{Channel: dest, Users: []tg.InputUserClass{&tg.InputUser{UserID: user.UserID, AccessHash: user.AccessHash}}})
+		if err != nil && !tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
+			return err
+		}
 	}
 	rank := ""
 	switch value := existing.(type) {

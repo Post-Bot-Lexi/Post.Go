@@ -26,9 +26,13 @@ func buttonQuality(text string) string {
 
 // Identify slots by the visible episode and resolution. Never derive a
 // quality, episode or helper identity from an opaque start parameter.
-func linkInputs(m *Message, bots []string) ([]episodeLink, error) {
+func linkInputs(m *Message, bots []string, custom ...auto.Labels) ([]episodeLink, error) {
 	text := m.Text + "\n" + m.Caption
-	current, _ := auto.Parse(text)
+	var labels auto.Labels
+	if len(custom) > 0 {
+		labels = custom[0]
+	}
+	current, _ := labels.Parse(text)
 	var result []episodeLink
 	seen := map[string]bool{}
 	add := func(raw string, slot auto.Slot) error {
@@ -55,7 +59,7 @@ func linkInputs(m *Message, bots []string) ([]episodeLink, error) {
 		return nil
 	}
 	for line := range strings.SplitSeq(text, "\n") {
-		slot, _ := auto.Parse(fileLink.ReplaceAllString(line, ""))
+		slot, _ := labels.Parse(fileLink.ReplaceAllString(line, ""))
 		if err := add(line, slot); err != nil {
 			return nil, err
 		}
@@ -157,4 +161,15 @@ func (j *jobInput) applyLinks(src *Message, ordinal int, links []helpers.Link) e
 		}
 	}
 	return nil
+}
+
+func (j jobInput) nextLink() (auto.Slot, bool) {
+	for ep := 1; ep <= max(1, j.Repeat); ep++ {
+		for _, q := range j.Keys {
+			if !slices.ContainsFunc(j.Manual, func(l episodeLink) bool { return l.Episode == ep && l.Quality == q }) {
+				return auto.Slot{Episode: ep, Quality: q}, true
+			}
+		}
+	}
+	return auto.Slot{}, false
 }

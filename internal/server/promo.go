@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 	"time"
@@ -35,10 +36,10 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 			rows = [][]M{{button("❮❮ ʙᴀᴄᴋ", "root")}}
 		}
 		if next.Step == "promo_source" {
-			rows = [][]M{{button("❮❮ ʙᴀᴄᴋ", "allpromo")}}
+			rows = [][]M{{button("Cancel", "promo_cancel")}, {button("❮❮ ʙᴀᴄᴋ", "allpromo")}}
 		}
 		if next.Step == "" {
-			rows = [][]M{{button("✚ ɴᴇᴡ ʙʀᴏᴀᴅᴄᴀꜱᴛ", "allpromo")}, {button("❮❮ ʙᴀᴄᴋ", "root")}}
+			rows = [][]M{{button("ɴᴇᴡ ʙʀᴏᴀᴅᴄᴀꜱᴛ", "allpromo")}, {button("❮❮ ʙᴀᴄᴋ", "root")}}
 		}
 		var p M
 		if len(rows) > 0 {
@@ -71,6 +72,7 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 	col := s.inbox()
 	key := M{"_id": v.Key, "state": "sending"}
 	var record struct {
+		Reasons   []string
 		Offset    int
 		Failed    []int64
 		Uncertain bool
@@ -91,6 +93,9 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 				break
 			}
 			summary += fmt.Sprintf("\n%d", id)
+			if i < len(record.Reasons) {
+				summary += " · " + html.EscapeString(record.Reasons[i])
+			}
 		}
 		if len(record.Failed) == 0 && !record.Uncertain {
 			summary = "✨ " + summary + " All destinations received the message."
@@ -108,14 +113,29 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 		}
 		return method, p, err
 	}
+	if record.Offset > 0 && record.Offset%10 == 0 && mid > 0 {
+		p := panel(v.User, "All Promo", fmt.Sprintf("Checked %d of %d destinations. Failed deliveries · %d. Cancel to stop the remaining deliveries.", record.Offset, len(f.Recipients), len(record.Failed)), []M{button("Cancel", "promo_cancel")})
+		p["message_id"] = mid
+		var ui struct{ Actions []string }
+		if s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&ui) == nil {
+			for _, cb := range ui.Actions {
+				if strings.HasSuffix(cb, ":promo_cancel") {
+					p["reply_markup"].(M)["inline_keyboard"].([][]M)[0][0]["callback_data"] = cb
+					s.nested(ctx, "editMessageText", p)
+					break
+				}
+			}
+		}
+	}
 	dest := f.Recipients[record.Offset]
 	payload := M{"chat_id": dest, "from_chat_id": v.User, "message_id": m.ID}
+	s.restoreButtons(m)
 	if len(m.Markup.Rows) > 0 {
 		payload["reply_markup"] = M{"inline_keyboard": m.Markup.Rows}
 	}
 	out := s.api(ctx, "copyMessage", payload)
 	if !out.OK && out.Parameters.Wait > 0 {
-		return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
+		return "wait", M{"due": out.retryAt()}, nil
 	}
 	var sent Message
 	fields := M{"due": time.Now().UTC(), "offset": record.Offset + 1}
@@ -124,6 +144,7 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 		fields["last_receipt"] = sent.ID
 	case !out.OK && out.Code >= 400 && out.Code < 500 && out.Code != 429:
 		fields["failed"] = append(record.Failed, dest)
+		fields["reasons"] = append(record.Reasons, out.Description)
 	default:
 		fields["offset"] = record.Offset
 		fields["uncertain"] = true

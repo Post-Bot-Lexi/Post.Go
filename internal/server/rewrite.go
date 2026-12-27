@@ -13,19 +13,29 @@ var telegramName = regexp.MustCompile(`(?i)(?:\b(?:https?://)?(?:www\.)?(?:t\.me
 // Only replace complete Telegram username components. Track UTF-16 boundaries
 // while rewriting, including formatting spans which wrap several links.
 func renameUser(text, old, newName string) (string, func(int) int) {
-	type edit struct{ start, end int }
+	return renameMapped(text, []replacementPair{{old, newName}})
+}
+func renameMapped(text string, pairs []replacementPair) (string, func(int) int) {
+	type edit struct{ start, end, size int }
 	var edits []edit
 	var out strings.Builder
 	cursor, units := 0, 0
 	for _, match := range telegramName.FindAllStringSubmatchIndex(text, -1) {
 		a, b := match[2], match[3]
-		if !strings.EqualFold(text[a:b], old) || b < len(text) && !strings.ContainsRune("/?#& \t\r\n.,:!)]>", rune(text[b])) {
+		newName := ""
+		for _, pair := range pairs {
+			if strings.EqualFold(text[a:b], pair.Old) {
+				newName = pair.New
+				break
+			}
+		}
+		if newName == "" || b < len(text) && !strings.ContainsRune("/?#& \t\r\n.,:!)]>", rune(text[b])) {
 			continue
 		}
 		out.WriteString(text[cursor:a])
 		out.WriteString(newName)
 		units += len(utf16.Encode([]rune(text[cursor:a])))
-		edits = append(edits, edit{units, units + b - a})
+		edits = append(edits, edit{units, units + b - a, len(newName)})
 		units += b - a
 		cursor = b
 	}
@@ -37,20 +47,23 @@ func renameUser(text, old, newName string) (string, func(int) int) {
 				break
 			}
 			if pos < e.end {
-				return e.start + delta + min(pos-e.start, len(newName))
+				return e.start + delta + min(pos-e.start, e.size)
 			}
-			delta += len(newName) - (e.end - e.start)
+			delta += e.size - (e.end - e.start)
 		}
 		return pos + delta
 	}
 }
 func rewritePost(m Message, old, newName string) (string, M, error) {
+	return rewriteMapped(m, []replacementPair{{old, newName}})
+}
+func rewriteMapped(m Message, pairs []replacementPair) (string, M, error) {
 	src, raw, key, field, method := m.Text, m.TextEntities, "text", "entities", "editMessageText"
 	if src == "" {
 		src, raw, key, field, method = m.Caption, m.Entities, "caption", "caption_entities", "editMessageCaption"
 	}
 	p := M{"chat_id": m.OriginID, "message_id": m.OriginMessage}
-	value, offset := renameUser(src, old, newName)
+	value, offset := renameMapped(src, pairs)
 	changed := src != value
 	var entities []M
 	if len(raw) > 0 && json.Unmarshal(raw, &entities) != nil {
@@ -68,7 +81,7 @@ func rewritePost(m Message, old, newName string) (string, M, error) {
 		}
 		e["offset"], e["length"] = a, b-a
 		if url, ok := e["url"].(string); ok && e["type"] == "text_link" {
-			link, _ := renameUser(url, old, newName)
+			link, _ := renameMapped(url, pairs)
 			changed = changed || link != url
 			e["url"] = link
 		}
@@ -77,7 +90,7 @@ func rewritePost(m Message, old, newName string) (string, M, error) {
 	for _, row := range m.Markup.Rows {
 		for _, b := range row {
 			if url, ok := b["url"].(string); ok {
-				link, _ := renameUser(url, old, newName)
+				link, _ := renameMapped(url, pairs)
 				buttons = buttons || url != link
 				b["url"] = link
 			}
@@ -85,6 +98,12 @@ func rewritePost(m Message, old, newName string) (string, M, error) {
 	}
 	markup(p, m)
 	if changed {
+		if key == "text" && m.LinkPreview != nil {
+			p["link_preview_options"] = m.LinkPreview
+		}
+		if key == "caption" {
+			p["show_caption_above_media"] = m.Above
+		}
 		p[key] = value
 		if len(entities) > 0 {
 			p[field] = entities

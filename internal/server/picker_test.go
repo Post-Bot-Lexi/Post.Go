@@ -73,7 +73,7 @@ func TestPickerRoundTrip(t *testing.T) {
 		body := `{"ok":true,"result":{"message_id":55}}`
 		switch method {
 		case "getChat":
-			body = `{"ok":true,"result":{"id":-42,"type":"group"}}`
+			body = `{"ok":true,"result":{"id":-42,"type":"channel"}}`
 		case "getChatMember":
 			body = `{"ok":true,"result":{"status":"creator"}}`
 		case "sendMessage":
@@ -106,13 +106,13 @@ func TestPickerRoundTrip(t *testing.T) {
 	if e = s.DB.Collection("go_pickers_v1").FindOne(ctx, s.pickerKey(7)).Decode(&saved); e != nil || saved.Picker.Opening != 66 {
 		t.Fatal("opening", e)
 	}
-	dispatch(fmt.Sprintf(`{"update_id":44,"message":{"from":{"id":7},"chat":{"id":7,"type":"private"},"chat_shared":{"request_id":%d,"chat_id":-42}}}`, saved.Picker.Group))
+	dispatch(fmt.Sprintf(`{"update_id":44,"message":{"from":{"id":7},"chat":{"id":7,"type":"private"},"chat_shared":{"request_id":%d,"chat_id":-42}}}`, saved.Picker.Channel))
 	dispatch(strings.NewReplacer("42", "45", "/start", "/done").Replace(update))
 	if strings.Join(methods, " ") != "sendMessage deleteMessages answerCallbackQuery editMessageText sendMessage getChat getChatMember getChatMember editMessageText sendMessage deleteMessage deleteMessages editMessageText deleteMessages" {
 		t.Fatal(methods)
 	}
 	ids, e = s.defaults(ctx)
-	if e != nil || len(ids) != 1 || ids[0]["id"] != "-42" {
+	if e != nil || len(ids) != 2 || ids[0]["id"] != "-45" || ids[1]["id"] != "-42" {
 		t.Fatal("saved", ids)
 	}
 	if s.changeDefaults(ctx, []int64{}) != nil {

@@ -41,6 +41,8 @@ func reference(raw string) any {
 }
 
 type Picker struct {
+	ReplaceAt                     int
+	Titles                        map[string]string
 	Title, Username, Type         string
 	Page, Field                   string
 	Ongoing, Removing             bool
@@ -65,7 +67,7 @@ const (
 )
 
 func pickerPrompt(uid int64, title, body string) M {
-	return headedPrompt(uid, title, body)
+	return M{"chat_id": uid, "text": "<b><u>" + panelHeading(title) + "</u></b>\n\n<i>" + body + "</i>", "parse_mode": "HTML"}
 }
 
 func pickerControls(payload M, labels ...string) M {
@@ -84,7 +86,7 @@ func (p Picker) keyboard() M {
 		for _, name := range strings.Fields("is_anonymous can_delete_messages can_manage_video_chats can_restrict_members can_promote_members can_change_info can_invite_users can_post_stories can_edit_stories can_delete_stories") {
 			rights[name] = false
 		}
-		return M{"text": text, "request_chat": M{"request_id": id, "chat_is_channel": channel, "bot_is_member": true, "request_title": true, "request_username": true, "user_administrator_rights": rights}}
+		return M{"text": text, "request_chat": M{"request_id": id, "chat_is_channel": channel, "request_title": true, "request_username": true, "user_administrator_rights": rights}}
 	}
 	return M{"chat_id": p.User, "text": "<i>Select a option below.👇</i>", "parse_mode": "HTML", "reply_markup": M{"keyboard": [][]M{{option("Cʜᴀɴɴᴇʟ", p.Channel, true), option("Gʀᴏᴜᴘ", p.Group, false)}, {{"text": "ᴄᴏɴғɪʀᴍ"}}}, "resize_keyboard": true, "is_persistent": true, "one_time_keyboard": false}}
 }
@@ -104,13 +106,16 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 	if n, ok := ref.(int64); ok && n != chat.ID {
 		return invalid
 	}
-	if p.Field == "links_chat" && chat.Type != "channel" {
+	if (p.Field == "links_chat" || p.Field == "post_chat" || p.Page == "post_chat") && chat.Type != "channel" {
 		return invalid
 	}
 	if requestID != 0 && (requestID == p.Channel) != (chat.Type == "channel") {
 		return invalid
 	}
 	for _, id := range []int64{uid, s.Bot} {
+		if p.Field == "links_chat" || p.Page == "promote" && id == s.Bot {
+			continue
+		}
 		var m struct {
 			Status string
 			Manage bool `json:"can_manage_chat"`
@@ -121,9 +126,13 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 			return invalid
 		}
 	}
+	if p.Titles == nil {
+		p.Titles = map[string]string{}
+	}
+	p.Titles[strconv.FormatInt(chat.ID, 10)] = chat.Title
 	p.Title, p.Username, p.Type = chat.Title, chat.Username, chat.Type
 	p.Selected = append(p.Selected, chat.ID)
-	if strings.HasPrefix(p.Page, "targets:") {
+	if p.Ongoing || strings.HasPrefix(p.Page, "targets:") {
 		p.SelectedChats = append(p.SelectedChats, M{"id": strconv.FormatInt(chat.ID, 10), "type": chat.Type, "title": chat.Title})
 	}
 	return nil

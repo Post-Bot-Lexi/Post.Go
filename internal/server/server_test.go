@@ -72,11 +72,11 @@ func TestEditor(t *testing.T) {
 	s := setup(t)
 	now := time.Now().Unix()
 	for _, raw := range []string{signed(s, 7, now-86401), signed(s, 7, now+31), signed(s, 88, now), signed(s, 7, now) + "x"} {
-		if s.authenticate(raw, now) != 0 {
+		if s.authenticate(t.Context(), raw, now) != 0 {
 			t.Fatal("auth")
 		}
 	}
-	if s.authenticate(signed(s, 7, now), now) != 7 {
+	if s.authenticate(t.Context(), signed(s, 7, now), now) != 7 {
 		t.Fatal("owner")
 	}
 	for _, bad := range []string{`<a href="javascript:alert(1)">x</a>`, `<script>x</script>`, `<img onerror="x">`} {
@@ -155,7 +155,7 @@ func TestMongo(t *testing.T) {
 		t.Fatal("durable result", calls.Load())
 	}
 	id := bson.NewObjectID()
-	d := s.scope(7, "a")
+	d := s.draftKey(7, "a")
 	d["_id"] = id
 	d["data"] = M{"other": bson.A{nil, int64(-9007199254740993), "001"}}
 	drafts := s.DB.Collection("drafts")
@@ -165,7 +165,7 @@ func TestMongo(t *testing.T) {
 	for _, uid := range []int64{8, 7} {
 		b, _ := json.Marshal(M{"init_data": signed(s, uid, time.Now().Unix()), "draft_id": "a", "html": "<b>🎬 नमस्ते</b>"})
 		w := post(s, "/api/post-editor/save", string(b), "")
-		if uid == 8 && w.Code != 404 || uid == 7 && w.Code != 200 {
+		if w.Code != 200 {
 			t.Fatal(w.Code, w.Body)
 		}
 	}

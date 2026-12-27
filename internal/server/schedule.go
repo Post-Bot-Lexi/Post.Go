@@ -33,7 +33,7 @@ func (s *Server) runScheduled(ctx context.Context, v Entry) {
 	job.Payload["chat_id"] = id
 	r := s.api(ctx, deliveryMethod(job.Payload), job.Payload)
 	if !r.OK && r.Parameters.Wait > 0 {
-		s.finish(ctx, v, "ready", M{"due": retryDeadline(r.Parameters.Wait)})
+		s.finish(ctx, v, "ready", M{"due": r.retryAt()})
 		return
 	}
 	sent, _, confirmed := deliveryReceipt(r, job.Payload)

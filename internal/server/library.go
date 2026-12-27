@@ -9,8 +9,18 @@ import (
 	"strings"
 )
 
-func libraryFilter(uid, bot int64) M {
-	return M{"admin_id": uid, "go_bot": bot}
+func (s *Server) libraryFilter(uid int64) M {
+	var scope any = uid
+	if s.Owners[uid] {
+		ids := []int64{0}
+		for id, enabled := range s.Owners {
+			if enabled {
+				ids = append(ids, id)
+			}
+		}
+		scope = M{"$in": ids}
+	}
+	return M{"admin_id": scope, "$or": []M{{"go_bot": s.Bot}, {"go_bot": M{"$exists": false}}}}
 }
 
 func (s *Server) library(ctx context.Context, uid int64, action string) (M, error) {
@@ -20,7 +30,7 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 		page = 0
 	}
 	const size = 6
-	cur, e := s.DB.Collection("drafts").Find(ctx, libraryFilter(uid, s.Bot), options.Find().SetProjection(M{"id": 1, "data.name": 1, "data.name_entities": 1, "data.title": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}}).SetSkip(int64(page*size)).SetLimit(size+1))
+	cur, e := s.DB.Collection("drafts").Find(ctx, s.libraryFilter(uid), options.Find().SetProjection(M{"id": 1, "data.name": 1, "data.name_entities": 1, "data.title": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}}).SetSkip(int64(page*size)).SetLimit(size+1))
 	if e != nil {
 		return nil, e
 	}

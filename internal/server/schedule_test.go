@@ -38,7 +38,7 @@ func TestPrivateForwardImport(t *testing.T) {
 	h.harness.tap("post_import")
 	h.dispatch(M{"text": "/start example", "forward_origin": M{"type": "hidden_user"}})
 	var d Draft
-	if err := h.DB.Collection("drafts").FindOne(t.Context(), libraryFilter(7, h.Bot)).Decode(&d); err != nil || d.Data.Title != "/start example" || h.ui().Flow.Step != "" {
+	if err := h.DB.Collection("drafts").FindOne(t.Context(), h.libraryFilter(7)).Decode(&d); err != nil || d.Data.Title != "/start example" || h.ui().Flow.Step != "" {
 		t.Fatal(err, d)
 	}
 }

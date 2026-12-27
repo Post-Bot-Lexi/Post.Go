@@ -15,8 +15,10 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 const maxBackup = 98304 + 512
@@ -165,7 +167,21 @@ func parseBackup(raw []byte) (taskSettings, error) {
 		if t == nil {
 			continue
 		}
-		if t.Text == "" || len([]rune(t.Text)) > 4096 {
+		limit := 4096
+		if t == f.Video || t == f.Poster {
+			limit = 1024
+		}
+		if strings.TrimSpace(t.Text) == "" || len(utf16.Encode([]rune(t.Text))) > limit {
+			return c, bad
+		}
+		episode, quality, season := false, false, false
+		for _, hit := range formatToken.FindAllStringSubmatch(t.Text, -1) {
+			name := strings.ToLower(strings.TrimSpace(hit[1]))
+			episode = episode || name == "episode" || countToken.MatchString(name)
+			quality = quality || name == "quality" || name == "qualityd" || name == "fullquality" || name == "fullqualityd"
+			season = season || name == "season"
+		}
+		if t == f.Heading && !season || t != f.Heading && !episode || t == f.Video && !quality {
 			return c, bad
 		}
 		if len(t.Buttons) > 0 {
@@ -318,6 +334,14 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 		return "", nil, e
 	}
 	var raw []byte
+	index := -1
+	if raw, ok := strings.CutPrefix(action, "backup:version:"); ok {
+		index, e = strconv.Atoi(raw)
+		if e != nil || index < 0 || index >= 10 {
+			return "", nil, errors.New("invalid revision")
+		}
+		action = "backup:previous"
+	}
 	switch action {
 	case "backup:save":
 		raw, e = backupBytes(current)
@@ -336,10 +360,20 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 		}
 	case "backup:previous":
 		var history struct{ Versions []struct{ Data []byte } }
-		if s.DB.Collection("settings").FindOne(ctx, M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}, options.FindOne().SetProjection(M{"versions": M{"$slice": 1}})).Decode(&history) != nil || len(history.Versions) == 0 {
+		if s.DB.Collection("settings").FindOne(ctx, M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}, options.FindOne().SetProjection(M{"versions": M{"$slice": 10}})).Decode(&history) != nil || len(history.Versions) == 0 {
 			return show("There is no earlier import available for this installation.", conversation{})
 		}
-		raw = history.Versions[0].Data
+		if index < 0 && len(history.Versions) > 1 {
+			var rows [][]M
+			for i := range history.Versions {
+				rows = append(rows, []M{button(fmt.Sprintf("Revision %d", i+1), fmt.Sprintf("backup:version:%d", i))})
+			}
+			return show("Choose a saved revision to review. Revision 1 is the most recent backup.", conversation{}, rows...)
+		}
+		if index >= len(history.Versions) {
+			return show("This revision is unavailable. Choose another saved Auto backup.", conversation{})
+		}
+		raw = history.Versions[max(index, 0)].Data
 	case "backup:apply":
 		ui, err := s.readUI(ctx, uid)
 		if err != nil || ui.Mid != mid || ui.Flow.Step != "restore" {
@@ -357,7 +391,7 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 		}
 		return show("✨ Settings restored. New Auto tasks will use this configuration.", conversation{})
 	}
-	return show(fmt.Sprintf("Review the destinations and File Bots before replacing your Auto settings.\nProcessing · %v\nDelivery · %v\nLinks · %d\nFile Bots · %s\nQualities · %s", candidate.Processing, candidate.Final, candidate.Links, html.EscapeString(strings.Join(candidate.Helpers, ", ")), strings.Join(candidate.keys(), ", ")), conversation{Step: "restore", Link: string(raw)}, []M{button("ʀᴇꜱᴛᴏʀᴇ", "backup:apply")})
+	return show(fmt.Sprintf("Review the destinations and File Bots before replacing your Auto settings.\nProcessing · %v\nDelivery · %v\nLinks · %d\nFile Bots · %s\nQualities · %s", chatList(candidate.Processing, current.Titles), chatList(candidate.Final, current.Titles), candidate.Links, html.EscapeString(strings.Join(candidate.Helpers, ", ")), strings.Join(candidate.keys(), ", ")), conversation{Step: "restore", Link: string(raw)}, []M{button("ʀᴇꜱᴛᴏʀᴇ", "backup:apply")})
 }
 
 // Policy fields retained for Python backups without separate editor controls.

@@ -10,7 +10,7 @@ import (
 	"unicode/utf16"
 )
 
-type fontStyle struct{ id, label, emoji, left, right, source, target string }
+type fontStyle struct{ id, label, left, right, source, target string }
 type fontEntity struct {
 	Type   string `json:"type"`
 	Offset int    `json:"offset"`
@@ -85,9 +85,11 @@ func (style fontStyle) convert(text string, raw json.RawMessage) (string, []font
 	return output.String(), out
 }
 
+var smallCaps = []rune("ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡˣʏᴢ")
+
 func smallLabel(label string) string {
-	const letters = "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ"
-	table := []rune(letters)
+	table := smallCaps
+	label = strings.ReplaceAll(label, "ꜰ", "ғ")
 	return strings.Map(func(c rune) rune {
 		if c >= 'a' && c <= 'z' {
 			return table[c-'a']
@@ -121,9 +123,6 @@ func (s *Server) fontFlow(ctx context.Context, v Entry, mid int64, action string
 			b := button(style.label, target)
 			if sample := fontSamples[style.id]; sample != "" {
 				b["text"] = sample
-			}
-			if style.emoji != "" {
-				b["icon_custom_emoji_id"] = style.emoji
 			}
 			rows[i/2] = append(rows[i/2], b)
 		}
@@ -165,7 +164,7 @@ func (s *Server) fontFlow(ctx context.Context, v Entry, mid int64, action string
 			}
 			sent := s.api(ctx, "sendMessage", body)
 			if !sent.OK && sent.Parameters.Wait > 0 {
-				return "wait", M{"due": retryDeadline(sent.Parameters.Wait)}, nil
+				return "wait", M{"due": sent.retryAt()}, nil
 			}
 			var output Message
 			if !sent.OK || json.Unmarshal(sent.Result, &output) != nil || output.ID <= 0 {

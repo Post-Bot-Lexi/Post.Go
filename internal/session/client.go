@@ -22,7 +22,12 @@ import (
 	"github.com/gotd/td/tgerr"
 )
 
+type Gate interface {
+	Wait(context.Context) error
+	Extend(context.Context, time.Time)
+}
 type Credentials struct {
+	Gate                    Gate
 	id                      int
 	hash, encoded, identity string
 }
@@ -50,21 +55,33 @@ var ErrConfig = errors.New("check API_ID, API_HASH and MT_SESSION")
 var ErrAccount = errors.New("a valid Telegram user session is required")
 
 // A confirmed flood error is the only reason to repeat an RPC here.
-func retry(next tg.Invoker) telegram.InvokeFunc {
+func retry(next tg.Invoker) telegram.InvokeFunc { return gatedRetry(next, nil) }
+func gatedRetry(next tg.Invoker, gate Gate) telegram.InvokeFunc {
 	return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
 		for {
 			if e := ctx.Err(); e != nil {
 				return e
 			}
+			if gate != nil {
+				if err := gate.Wait(ctx); err != nil {
+					return err
+				}
+			}
 			e := next.Invoke(ctx, in, out)
 			d, ok := tgerr.AsFloodWait(e)
 			if !ok {
-				if slow, yes := tgerr.AsType(e, "SLOWMODE_WAIT"); yes {
+				if premium, yes := tgerr.AsType(e, "FLOOD_PREMIUM_WAIT"); yes {
+					d = time.Duration(premium.Argument) * time.Second
+				} else if slow, yes := tgerr.AsType(e, "SLOWMODE_WAIT"); yes {
 					d = time.Duration(slow.Argument) * time.Second
 				}
 			}
 			if d <= 0 {
 				return e
+			}
+			if gate != nil {
+				gate.Extend(ctx, time.Now().Add(d))
+				continue
 			}
 			select {
 			case <-ctx.Done():
@@ -80,7 +97,7 @@ func (c Credentials) client(ctx context.Context, login bool) (*telegram.Client, 
 	}
 	storage := new(gotd.StorageMemory)
 	loader := &gotd.Loader{Storage: storage}
-	opts := telegram.Options{SessionStorage: storage, NoUpdates: true, Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(retry)}}
+	opts := telegram.Options{SessionStorage: storage, NoUpdates: true, Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(func(next tg.Invoker) telegram.InvokeFunc { return gatedRetry(next, c.Gate) })}}
 	if !login {
 		data, e := gotd.TelethonSession(c.encoded)
 		if e != nil || data.DC <= 0 || len(data.AuthKey) != 256 || loader.Save(ctx, data) != nil {

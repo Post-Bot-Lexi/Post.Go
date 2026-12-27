@@ -103,6 +103,7 @@ func TestOngoingWait(t *testing.T) {
 	if e != nil || method != "wait" || time.Until(p["due"].(time.Time)) < 59*time.Second {
 		t.Fatal(method, p, e)
 	}
+	h.expireFlood()
 	method, _, e = h.copyOngoing(ctx, v, 11, f, M{})
 	if e != nil || method != "editMessageText" || fmt.Sprint(ids) != "[-1 -2 -2]" {
 		t.Fatal(ids, e)

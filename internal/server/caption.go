@@ -164,7 +164,7 @@ func (s *Server) captionFlow(ctx context.Context, v Entry, mid int64, m *Message
 			out = s.api(ctx, r.Method, r.Body)
 		}
 		if !out.OK && out.Parameters.Wait > 0 {
-			return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
+			return "wait", M{"due": out.retryAt()}, nil
 		}
 		var sent Message
 		if pin {

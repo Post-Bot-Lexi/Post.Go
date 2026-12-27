@@ -35,7 +35,11 @@ func importLabels(rows [][]M) ([]publishedButton, []int) {
 				continue
 			}
 			b := publishedButton{Text: string(r[:min(64, len(r))]), Kind: "url"}
-			if link, ok := raw["url"].(string); ok && validPostLink(link) {
+			if raw["copy_text"] != nil {
+				b.Kind = "copy"
+				b.Copy = raw["copy_text"]
+			} else if link, ok := raw["url"].(string); ok && validPostLink(normalizeLink(link)) {
+				link = normalizeLink(link)
 				b.URL = link
 			}
 			if style, _ := raw["style"].(string); style == "primary" || style == "success" || style == "danger" {
@@ -92,7 +96,7 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 				return "", nil, err
 			}
 			data["id"], data["name"], data["targets"] = f.Link, "Imported Post", targets
-			_, err = col.UpdateOne(ctx, s.scope(uid, f.Link), M{"$setOnInsert": M{"data": data, "created_at": now, "updated_at": now}}, options.UpdateOne().SetUpsert(true))
+			_, err = col.UpdateOne(ctx, s.draftKey(uid, f.Link), M{"$setOnInsert": M{"data": data, "created_at": now, "updated_at": now}}, options.UpdateOne().SetUpsert(true))
 			if err != nil {
 				return "", nil, err
 			}
@@ -180,6 +184,13 @@ func draftLabels(d Draft) ([]publishedButton, []int) {
 	return items, sizes
 }
 
+func normalizeLink(v string) string {
+	v = strings.TrimSpace(v)
+	if !strings.Contains(v, "://") && strings.Contains(strings.Split(v, "/")[0], ".") {
+		return "https://" + v
+	}
+	return v
+}
 func validPostLink(value string) bool {
 	u, err := url.Parse(value)
 	return err == nil && len(value) <= 2048 && !strings.ContainsAny(value, " \t\r\n") && (webURL(value) || u.Scheme == "tg" && u.Hostname() != "" && u.User == nil)
@@ -221,9 +232,13 @@ func (s *Server) linkMenu(ctx context.Context, uid, mid int64, id string, index 
 }
 
 func (s *Server) updateLink(ctx context.Context, uid, mid int64, f conversation, value string) (string, M, error) {
-	value = strings.TrimSpace(value)
+	value = normalizeLink(value)
 	if !validPostLink(value) {
-		return s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex)
+		method, p, e := s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex)
+		if e == nil && p != nil {
+			p["text"] = strings.Replace(fmt.Sprint(p["text"]), "<i>", "<i>Invalid URL. Send a valid web or Telegram link.\n", 1)
+		}
+		return method, p, e
 	}
 	col := s.DB.Collection("drafts")
 	key := s.scope(uid, f.Link)

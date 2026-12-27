@@ -8,6 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"maps"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -64,6 +65,9 @@ func (s *Server) installationSet(ctx context.Context, k string, value any) error
 	}
 	delete(current, "_id")
 	delete(current, k)
+	if parent, _, ok := strings.Cut(k, "."); ok {
+		delete(current, parent)
+	}
 	update := M{"$set": M{k: value}}
 	if len(current) > 0 {
 		update["$setOnInsert"] = current
@@ -177,7 +181,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 	}
 	settings := func(note string) (string, M, error) {
 		f = conversation{}
-		return show("Fake buttons", note+"Save a button layout to apply to original channel posts.", []M{button("✚ ʟᴀʏᴏᴜᴛ", "fake_layout"), button("ʀᴇᴍᴏᴠᴇ", "fake_clear")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+		return show("Fake buttons", note+"Save a button layout to apply to original channel posts.", []M{button("ʟᴀʏᴏᴜᴛ", "fake_layout"), button("ʀᴇᴍᴏᴠᴇ", "fake_clear")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
 	}
 	layout := func(note string) (string, M, error) {
 		f = conversation{Step: "batch_layout"}
@@ -217,7 +221,10 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		if b.Kind == "fake_buttons" {
 			method = "editMessageReplyMarkup"
 		}
-		var cursor struct{ Edited int }
+		var cursor struct {
+			Edited   int
+			Failures []int
+		}
 		if e := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&cursor); e != nil {
 			return "", nil, e
 		}
@@ -225,13 +232,17 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 			post := b.Posts[i]
 			out := s.api(ctx, method, post)
 			if !out.OK && out.Parameters.Wait > 0 {
-				return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
+				return "wait", M{"due": out.retryAt()}, nil
 			}
 			if !out.OK && !strings.Contains(strings.ToLower(out.Description), "message is not modified") {
-				b.Posts = b.Posts[i:]
-				return show("Check edit", fmt.Sprintf("Check post %v in %v. Verify the edit and permissions before retrying.", post["message_id"], post["chat_id"]), []M{button("ʀᴇᴛʀʏ", "batch_apply")}, back)
+				if out.Code == 400 || out.Code == 403 {
+					cursor.Failures = append(cursor.Failures, i)
+				} else {
+					b.Posts = b.Posts[i:]
+					return show("Check edit", fmt.Sprintf("Check post %v in %v. Verify the edit and permissions before retrying.", post["message_id"], post["chat_id"]), []M{button("ʀᴇᴛʀʏ", "batch_apply")}, back)
+				}
 			}
-			res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$set": M{"edited": i + 1}})
+			res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$set": M{"edited": i + 1, "failures": cursor.Failures}})
 			if e != nil {
 				return "", nil, e
 			}
@@ -240,12 +251,21 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 			}
 		}
 		count := len(b.Posts)
+		if len(cursor.Failures) > 0 {
+			failed := []M{}
+			for _, i := range cursor.Failures {
+				failed = append(failed, b.Posts[i])
+			}
+			b.Posts = failed
+			return show("Batch results", fmt.Sprintf("Updated %d of %d posts. Check permissions before retrying the %d failed edits.", count-len(failed), count, len(failed)), []M{button("Retry failed", "batch_apply")}, back)
+		}
 		f = conversation{}
 		return show("Edits complete", fmt.Sprintf("✨ Updated %d selected channel posts. The batch is complete.", count), back)
 	}
 	if m == nil {
 		return "", nil, nil
 	}
+	s.restoreButtons(m)
 	switch f.Step {
 	case "batch_layout":
 		clean, e := keyboard(m.Markup.Rows)
@@ -257,6 +277,9 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		}
 		return settings("✨ Button layout saved.\n")
 	case "batch_media":
+		if m.Album != "" {
+			return show("Replace media", "Send one replacement attachment without a media group.", back)
+		}
 		b.Media = replacement(m)
 		if b.Media == nil {
 			return show("Replace media", "Send a photo, video, live photo, animation, audio file or document.", back)
@@ -264,6 +287,28 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		f.Step = "batch_collect"
 		return show("Replace media", "Forward one or more original channel posts to edit, then confirm.", back)
 	case "batch_collect":
+		// Coalesce a burst without a worker or background database scan. Only
+		// the final forward updates the panel after a second of quiet.
+		if s.NativeQueues && m.OriginID < 0 && m.OriginMessage > 0 {
+			var later Entry
+			err := s.inbox().FindOne(ctx, M{"bot": s.Bot, "user": v.User, "state": "ready", "seq": M{"$gt": v.Seq}, "scheduled": M{"$ne": true}}, options.FindOne().SetSort(M{"seq": 1})).Decode(&later)
+			var next Update
+			if err == nil && s.nativeRaw(&later) == nil && json.Unmarshal(later.Raw, &next) == nil && next.Message != nil && next.Message.OriginID < 0 && next.Message.OriginMessage > 0 {
+				if err := b.add(m); err == nil {
+					key := s.taskKey(v.User)
+					key["mid"] = mid
+					key["flow.step"] = "batch_collect"
+					r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": M{"flow": f}})
+					if e != nil || r.MatchedCount != 1 {
+						return "", nil, errors.New("batch changed")
+					}
+					s.cleanAuto(ctx, v.User, mid, m.ID)
+					return "", nil, nil
+				}
+			} else if v.Attempt == 0 {
+				return "wait", M{"due": time.Now().Add(time.Second)}, nil
+			}
+		}
 		note := ""
 		if e := b.add(m); e != nil {
 			note = e.Error() + "\n"

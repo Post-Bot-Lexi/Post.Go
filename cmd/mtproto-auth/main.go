@@ -7,8 +7,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"golang.org/x/term"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -17,13 +17,6 @@ import (
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/tg"
 )
-
-func terminal(args ...string) (string, error) {
-	c := exec.Command("stty", args...)
-	c.Stdin = os.Stdin
-	out, e := c.Output()
-	return strings.TrimSpace(string(out)), e
-}
 
 type prompts struct {
 	auth.UserAuthenticator
@@ -39,16 +32,46 @@ func (p prompts) ask(label string) (string, error) {
 func (p prompts) Phone(context.Context) (string, error) {
 	return p.ask("Phone number with country code: ")
 }
+func (p prompts) secret(label string) (string, error) {
+	fmt.Fprint(os.Stderr, label)
+	v, e := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Fprintln(os.Stderr)
+	return string(v), e
+}
 func (p prompts) Password(context.Context) (string, error) {
-	return p.ask("Two-step verification password: ")
+	return p.secret("Two-step verification password: ")
 }
 func (p prompts) Code(context.Context, *tg.AuthSentCode) (string, error) {
-	return p.ask("Telegram login code: ")
+	return p.secret("Telegram login code: ")
 }
 func run(ctx context.Context) error {
 	check := flag.Bool("existing", false, "Verify the existing MT_SESSION")
 	flag.Parse()
-	c := session.New(os.Getenv("API_ID"), os.Getenv("API_HASH"), os.Getenv("MT_SESSION"))
+	if !term.IsTerminal(int(os.Stdin.Fd())) && (!*check || os.Getenv("MT_SESSION") == "") {
+		return errors.New("use an interactive terminal")
+	}
+	ui := prompts{auth.CodeOnly("", nil), bufio.NewReader(os.Stdin)}
+	id, hash, encoded := os.Getenv("API_ID"), os.Getenv("API_HASH"), os.Getenv("MT_SESSION")
+	var err error
+	if id == "" {
+		id, err = ui.ask("API_ID: ")
+		if err != nil {
+			return err
+		}
+	}
+	if hash == "" {
+		hash, err = ui.ask("API_HASH: ")
+		if err != nil {
+			return err
+		}
+	}
+	if *check && encoded == "" {
+		encoded, err = ui.ask("MT_SESSION: ")
+		if err != nil {
+			return err
+		}
+	}
+	c := session.New(id, hash, encoded)
 	if *check {
 		_, e := c.Verify(ctx)
 		if e == nil {
@@ -56,17 +79,14 @@ func run(ctx context.Context) error {
 		}
 		return e
 	}
-	mode, e := terminal("-g")
-	if e != nil || mode == "" {
-		return errors.New("use a private interactive terminal with stty")
-	}
-	if _, e = terminal("-echo"); e != nil {
+	fd := int(os.Stdin.Fd())
+	state, e := term.GetState(fd)
+	if e != nil {
 		return e
 	}
-	defer terminal(mode)
-	ui := prompts{auth.CodeOnly("", nil), bufio.NewReader(os.Stdin)}
-	restore := context.AfterFunc(ctx, func() { terminal(mode); os.Stdin.Close() })
-	defer restore()
+	defer term.Restore(fd, state)
+	stop := context.AfterFunc(ctx, func() { term.Restore(fd, state); os.Stdin.Close() })
+	defer stop()
 	value, e := c.Login(ctx, ui)
 	if e != nil {
 		return e

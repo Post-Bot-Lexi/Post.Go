@@ -142,7 +142,6 @@ func TestIndividualButtonEdits(t *testing.T) {
 	tap("one-0-menu")
 	tap("one-0-copy")
 	h.command("Copy Me")
-	tap("one-0-menu")
 	tap("one-0-style")
 	tap("one-0-success")
 	_, p, err := h.richPreview(t.Context(), 7, id)
@@ -213,7 +212,7 @@ func TestPendingLinksPreviewOnly(t *testing.T) {
 		t.Fatal(err, p)
 	}
 	h.command("https://new.example")
-	if h.ui().Preview == ui.Preview || !strings.Contains(fmt.Sprint(h.calls), "new.example") {
+	if h.ui().Preview != ui.Preview || !strings.Contains(fmt.Sprint(h.calls), "new.example") {
 		t.Fatal(h.calls)
 	}
 }

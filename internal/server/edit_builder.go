@@ -113,7 +113,10 @@ func (q *workQueue) editPanel(uid int64, note string) M {
 	back := []M{btn("❮❮ ʙᴀᴄᴋ", "edit_back")}
 	back[0]["style"] = "primary"
 	show := func(title, body string, rows ...[]M) M {
-		return panel(uid, title, strings.TrimSpace(note+"\n"+body), rows...)
+		if note != "" {
+			body = note + "\n" + body
+		}
+		return panel(uid, title, body, rows...)
 	}
 	switch q.Step {
 	case "edit_title":
@@ -249,10 +252,6 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 			buttons.Markup.Rows = rows
 			e.Buttons = taskBody(&buttons)
 		case "video_cover":
-			if j.editVideo() && m.Document != nil && strings.HasPrefix(m.Document.Mime, "image/") && m.Document.ID != "" {
-				e.Cover = m.Document.ID
-				break
-			}
 			if len(m.Photo) == 0 || !j.editVideo() {
 				return "Choose a video and send a cover photo."
 			}

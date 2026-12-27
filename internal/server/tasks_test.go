@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
@@ -187,7 +188,7 @@ func TestNativeTaskReports(t *testing.T) {
 				case "sendPhoto":
 					links += strings.Count(fmt.Sprint(call.Body["reply_markup"]), "FileBot?start=")
 				case "editMessageText":
-					if strings.Contains(call.Body["text"].(string), "✨ Delivery complete") {
+					if strings.Contains(call.Body["text"].(string), "Delivery complete") {
 						reports = append(reports, int64(call.Body["message_id"].(float64)))
 					}
 				}
@@ -216,6 +217,7 @@ func TestNativeTaskRecovery(t *testing.T) {
 			t.Fatal(e)
 		}
 		if cancel {
+			h.expireFlood()
 			h.command("/cancel")
 			if h.ui().Queue != nil {
 				t.Fatal("queue retained")
@@ -225,6 +227,7 @@ func TestNativeTaskRecovery(t *testing.T) {
 			}
 			continue
 		}
+		h.expireFlood()
 		if _, e := h.inbox().UpdateOne(t.Context(), M{"state": "ready"}, M{"$set": M{"due": time.Now().Add(-time.Second)}}); e != nil {
 			t.Fatal(e)
 		}
@@ -338,8 +341,11 @@ func TestLegacyDraftIsolation(t *testing.T) {
 	}
 	h.command("/post")
 	h.harness.tap("drafts")
-	if n, err := d.CountDocuments(ctx, libraryFilter(7, h.Bot)); err != nil || n != 0 {
-		t.Fatal("legacy draft exposed", n, err)
+	if n, err := d.CountDocuments(ctx, h.libraryFilter(7)); err != nil || n != 1 {
+		t.Fatal("owner cannot see legacy draft", n, err)
+	}
+	if n, err := d.CountDocuments(ctx, h.libraryFilter(99)); err != nil || n != 0 {
+		t.Fatal("member saw legacy draft")
 	}
 	if d.FindOne(ctx, M{"admin_id": 0, "id": "legacy", "data.id": "legacy"}).Err() != nil {
 		t.Fatal("data loss")
@@ -402,7 +408,7 @@ func TestNativeAnimeLinks(t *testing.T) {
 						}
 					}
 				}
-				if c.Method == "editMessageText" && int64(c.Body["message_id"].(float64)) == mid && strings.Contains(fmt.Sprint(c.Body["text"]), "✨ Delivery complete") {
+				if c.Method == "editMessageText" && int64(c.Body["message_id"].(float64)) == mid && strings.Contains(fmt.Sprint(c.Body["text"]), "Delivery complete") {
 					report++
 				}
 			}
@@ -507,6 +513,12 @@ func TestRepairPendingAuto(t *testing.T) {
 				}
 				return
 			}
+			if mode == "document" {
+				_, err := h.DB.Collection("converted_media_ids").InsertOne(ctx, M{"_id": fmt.Sprintf("%x", sha256.Sum256([]byte("12/video/fixed"))), "file_id": "fixed-video"})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			h.dispatch(M{mode: M{"file_id": "fixed", "mime_type": "video/mp4"}, "caption": "Episode 01 1080p"})
 			h.drain()
 			var files []string
@@ -522,7 +534,11 @@ func TestRepairPendingAuto(t *testing.T) {
 					reported = true
 				}
 			}
-			if fmt.Sprint(files) != "[file100 file101 fixed]" || !reported {
+			expected := "[file100 file101 fixed]"
+			if mode == "document" {
+				expected = "[file100 file101 fixed-video]"
+			}
+			if fmt.Sprint(files) != expected || !reported {
 				t.Fatal(files, reported)
 			}
 		})
@@ -601,6 +617,9 @@ func TestDirectChangeStream(t *testing.T) {
 	h.command("/change")
 	mid := h.ui().Mid
 	h.command("Episode {0count} {quality}")
+	h.command("None")
+	h.tap("multiple")
+	h.command("480 720")
 	h.tap("destinations")
 	h.command("1234567890")
 	h.command("Confirm")
@@ -749,7 +768,7 @@ func TestPickerUsesOnlyReplyButtons(t *testing.T) {
 	h.harness.tap("pick")
 	verify(pickerBack)
 	h.command(pickerBack)
-	if !strings.Contains(fmt.Sprint(h.calls), "Pᴏsᴛ sᴇᴛᴛɪɴɢs") {
+	if !strings.Contains(fmt.Sprint(h.calls), "Pᴏꜱᴛ ꜱᴇᴛᴛɪɴɢꜱ") {
 		t.Fatal(h.calls)
 	}
 	h.command("/copy_messages")

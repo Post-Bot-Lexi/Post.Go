@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/tg"
@@ -16,6 +18,8 @@ import (
 // Peers only lives inside a WithAccount callback. Never reuse an access hash
 // with another account or retain unrelated chat metadata between jobs.
 type Peers struct {
+	botMu         sync.Mutex
+	bots          map[int64]bool
 	MetadataBatch int
 	API           *tg.Client
 	channels      map[int64]*tg.InputPeerChannel
@@ -31,14 +35,14 @@ func (p *Peers) Channel(ctx context.Context, id int64) (tg.InputPeerClass, error
 	}
 	if p.channels == nil {
 		found := map[int64]*tg.InputPeerChannel{}
-		it := dialogs.NewQueryBuilder(p.API).GetDialogs().BatchSize(100).Iter()
-		for it.Next(ctx) {
-			if ch, ok := it.Value().Peer.(*tg.InputPeerChannel); ok {
+		err := dialogs.NewQueryBuilder(p.API).ForEachFolder(ctx, 100, func(_ context.Context, _ int, e dialogs.Elem) error {
+			if ch, ok := e.Peer.(*tg.InputPeerChannel); ok {
 				found[-1000000000000-ch.ChannelID] = ch
 			}
-		}
-		if e := it.Err(); e != nil {
-			return nil, e
+			return nil
+		}, 0, 1)
+		if err != nil {
+			return nil, err
 		}
 		p.channels = found
 	}
@@ -48,6 +52,8 @@ func (p *Peers) Channel(ctx context.Context, id int64) (tg.InputPeerClass, error
 	return nil, fmt.Errorf("account cannot access chat %d", id)
 }
 func (p *Peers) Bot(ctx context.Context, name string) (*tg.InputPeerUser, error) {
+	p.botMu.Lock()
+	defer p.botMu.Unlock()
 	name = strings.ToLower(strings.TrimPrefix(name, "@"))
 	if u := p.helpers[name]; u != nil {
 		return u, nil
@@ -80,11 +86,26 @@ type Post struct {
 	Video    bool
 }
 
+func VideoDocument(mime, name string) bool {
+	if strings.HasPrefix(strings.ToLower(mime), "video/") {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp4", ".mkv", ".mov", ".webm", ".m4v", ".avi", ".mpeg", ".mpg", ".3gp":
+		return true
+	}
+	return false
+}
 func ReadMessage(m *tg.Message) Post {
 	item := Post{ID: int64(m.ID), Text: m.Message}
 	if media, ok := m.Media.(*tg.MessageMediaDocument); ok {
 		if d, ok := media.Document.(*tg.Document); ok {
-			item.Video = strings.HasPrefix(d.MimeType, "video/")
+			item.Video = VideoDocument(d.MimeType, "")
+			for _, a := range d.Attributes {
+				if f, ok := a.(*tg.DocumentAttributeFilename); ok {
+					item.Video = item.Video || VideoDocument("", f.FileName)
+				}
+			}
 		}
 	}
 	for _, entity := range m.Entities {

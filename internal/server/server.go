@@ -121,21 +121,22 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
-	icons         emojiCache
-	prepared      atomic.Pointer[mediaBatch]
-	profileOnce   sync.Once
-	profileMu     sync.RWMutex
-	profile       botProfile
-	buttons       sourceButtons
-	nativeSeal    cipher.AEAD
-	interrupts    sync.Map
-	NativeQueues  bool
-	collectLinks  func(context.Context, helpers.Config, *deliveryCursor, helpers.Save) error
-	Features      *Features
-	verifyAccount func(context.Context) (int64, error)
-	Boot          string
-	runs          sync.Map
-	StartAuto     func(context.Context, int64, []Season) error
+	botGate, mtGate deadlineGate
+	icons           emojiCache
+	prepared        atomic.Pointer[mediaBatch]
+	profileOnce     sync.Once
+	profileMu       sync.RWMutex
+	profile         botProfile
+	buttons         sourceButtons
+	nativeSeal      cipher.AEAD
+	interrupts      sync.Map
+	NativeQueues    bool
+	collectLinks    func(context.Context, helpers.Config, *deliveryCursor, helpers.Save) error
+	Features        *Features
+	verifyAccount   func(context.Context) (int64, error)
+	Boot            string
+	runs            sync.Map
+	StartAuto       func(context.Context, int64, []Season) error
 	Config
 	DB     *mongo.Database
 	Wake   chan struct{}
@@ -143,16 +144,19 @@ type Server struct {
 }
 type M = bson.M
 type Message struct {
-	Accounts  *sharedAccounts `json:"users_shared,omitempty"`
-	Sticker   *fileInfo       `json:"sticker,omitempty"`
-	Voice     *fileInfo       `json:"voice,omitempty"`
-	VideoNote *fileInfo       `json:"video_note,omitempty"`
-	Video     *fileInfo       `json:"video,omitempty"`
-	Audio     *fileInfo       `json:"audio,omitempty"`
-	Animation *fileInfo       `json:"animation,omitempty"`
-	Album     string          `json:"media_group_id,omitempty"`
-	Rich      json.RawMessage `json:"rich_message,omitempty"`
-	Live      *struct {
+	Pinned        json.RawMessage     `json:"pinned_message,omitempty"`
+	LegacyChat    *struct{ ID int64 } `json:"forward_from_chat,omitempty"`
+	LegacyMessage int64               `json:"forward_from_message_id,omitempty"`
+	Accounts      *sharedAccounts     `json:"users_shared,omitempty"`
+	Sticker       *fileInfo           `json:"sticker,omitempty"`
+	Voice         *fileInfo           `json:"voice,omitempty"`
+	VideoNote     *fileInfo           `json:"video_note,omitempty"`
+	Video         *fileInfo           `json:"video,omitempty"`
+	Audio         *fileInfo           `json:"audio,omitempty"`
+	Animation     *fileInfo           `json:"animation,omitempty"`
+	Album         string              `json:"media_group_id,omitempty"`
+	Rich          json.RawMessage     `json:"rich_message,omitempty"`
+	Live          *struct {
 		ID    string     `json:"file_id"`
 		Photo []fileInfo `json:"photo"`
 	} `json:"live_photo,omitempty"`
@@ -170,14 +174,21 @@ type Message struct {
 	Above         bool            `json:"show_caption_above_media"`
 	Photo         []fileInfo      `json:"photo"`
 	Document      *struct {
-		ID   string `json:"file_id"`
-		Mime string `json:"mime_type"`
+		ID     string `json:"file_id"`
+		Unique string `json:"file_unique_id"`
+		Name   string `json:"file_name"`
+		Mime   string `json:"mime_type"`
 	} `json:"document"`
 	Shared   *Share `json:"chat_shared"`
 	OriginID int64  `json:"origin_id"`
 	ID       int64  `json:"message_id"`
-	From     struct{ ID int64 }
-	Chat     struct {
+	From     struct {
+		ID       int64
+		First    string `json:"first_name,omitempty"`
+		Last     string `json:"last_name,omitempty"`
+		Username string `json:"username,omitempty"`
+	}
+	Chat struct {
 		ID   int64
 		Type string
 	}
@@ -186,17 +197,20 @@ type Message struct {
 }
 type Callback struct {
 	ID, Data string
-	From     struct{ ID int64 }
-	Message  Message
+	From     struct {
+		ID       int64
+		First    string `json:"first_name,omitempty"`
+		Last     string `json:"last_name,omitempty"`
+		Username string `json:"username,omitempty"`
+	}
+	Message Message
 }
 type Update struct {
-	Widget       *widgetQuery `json:"widget_query,omitempty"`
-	SharedWidget *widgetQuery `json:"shared_widget_query,omitempty"`
-	Channel      *Message     `json:"channel_post,omitempty"`
-	Edited       *Message     `json:"edited_channel_post,omitempty"`
-	ID           *int64       `json:"update_id"`
-	Message      *Message
-	Callback     *Callback `json:"callback_query"`
+	Channel  *Message `json:"channel_post,omitempty"`
+	Edited   *Message `json:"edited_channel_post,omitempty"`
+	ID       *int64   `json:"update_id"`
+	Message  *Message
+	Callback *Callback `json:"callback_query"`
 }
 type Entry struct {
 	Key            string `bson:"_id"`
@@ -214,6 +228,11 @@ func (s *Server) inbox() *mongo.Collection {
 	return s.DB.Collection("go_inbox_v1")
 }
 func (s *Server) Init(ctx context.Context) error {
+	s.buttons.db = s.DB
+	s.buttons.bot = s.Bot
+	if err := s.loadLimits(ctx); err != nil {
+		return err
+	}
 	if s.NativeQueues && s.Features == nil && s.nativeSeal == nil {
 		seal, err := s.inboxCipher()
 		if err != nil {
@@ -246,7 +265,12 @@ func (s *Server) Routes() http.Handler {
 				return
 			}
 		}
-		respond(w, 200, M{"ok": true, "system": "Post", "bot_id": s.Bot, "telegram_configured": s.Token != "", "admin_configured": len(s.Owners) > 0, "database_configured": s.DB != nil, "user_access_system": true, "public_mode": false})
+		public := false
+		if s.DB != nil {
+			doc, _ := s.general(r.Context())
+			public = doc["public_mode"] == true
+		}
+		respond(w, 200, M{"ok": true, "system": "Post", "bot_id": s.Bot, "telegram_configured": s.Token != "", "admin_configured": len(s.Owners) > 0, "database_configured": s.DB != nil, "user_access_system": true, "public_mode": public})
 	}
 	m.HandleFunc("GET /{$}", health)
 	m.HandleFunc("GET /health", health)
@@ -301,15 +325,6 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	if query := u.widgetQuery(); query != nil {
-		if u.Widget != nil && u.SharedWidget != nil || u.Channel != nil || u.Edited != nil || u.Message != nil || u.Callback != nil || query.ID == "" || query.From.ID <= 0 {
-			w.WriteHeader(400)
-			return
-		}
-		if !s.Owners[query.From.ID] {
-			return
-		}
-	}
 	if u.Channel != nil || u.Edited != nil {
 		if u.Message != nil || u.Callback != nil || u.Channel != nil && u.Edited != nil {
 			w.WriteHeader(400)
@@ -325,9 +340,11 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	var uid int64
 	switch {
-	case u.widgetQuery() != nil:
-		uid = u.widgetQuery().From.ID
 	case u.Message != nil:
+		if m := u.Message; m.Chat.ID < 0 && m.Chat.Type != "private" && len(m.Pinned) > 0 && string(m.Pinned) != "null" && m.ID > 0 {
+			s.nested(r.Context(), "deleteMessage", M{"chat_id": m.Chat.ID, "message_id": m.ID})
+			return
+		}
 		uid = u.Message.From.ID
 		if u.Message.Chat.Type != "private" || uid != u.Message.Chat.ID {
 			return
@@ -346,9 +363,15 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Private inputs are temporary. The inbox removes raw data after completion.
 	if u.Message != nil {
-		allowed := s.canPost(r.Context(), uid)
+		allowed := s.userAccess(r.Context(), uid, u.Message)
 		u.Message.OriginID = 0
 		u.Message.OriginMessage = 0
+		if m := u.Message; m.LegacyChat != nil && m.LegacyChat.ID < 0 && len(m.Forward) == 0 {
+			m.OriginID = m.LegacyChat.ID
+			m.OriginMessage = m.LegacyMessage
+		}
+		u.Message.LegacyChat = nil
+		u.Message.LegacyMessage = 0
 		if len(u.Message.Forward) > 0 {
 			var origin struct {
 				Message int64 `json:"message_id"`
@@ -364,6 +387,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				u.Message.OriginMessage = origin.Message
 			} else if origin.Type == "chat" {
 				u.Message.OriginID = origin.Sender.ID
+				u.Message.OriginMessage = origin.Message
 			}
 			if u.Message.OriginID < 0 {
 				u.Message.Forward = nil
@@ -407,10 +431,24 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if u.Callback != nil {
-		u.Callback.Message.Text = ""
-		u.Callback.Message.Caption = ""
-		u.Callback.Message.Entities = nil
-		u.Callback.Message.Forward = nil
+		if cb := u.Callback; strings.HasSuffix(cb.Data, ":promo_cancel") && s.Owners[uid] && cb.Message.From.ID == s.Bot {
+			key := s.taskKey(uid)
+			key["mid"] = cb.Message.ID
+			key["actions"] = cb.Data
+			key["flow.step"] = "promo_source"
+			if s.DB.Collection("go_panels_v1").FindOne(r.Context(), key).Err() != nil {
+				return
+			}
+			u.Message = &Message{Text: "/cancel"}
+			u.Message.From.ID = uid
+			u.Message.Chat = cb.Message.Chat
+			u.Callback = nil
+		} else {
+			u.Callback.Message.Text = ""
+			u.Callback.Message.Caption = ""
+			u.Callback.Message.Entities = nil
+			u.Callback.Message.Forward = nil
+		}
 	}
 	b, e = json.Marshal(u)
 	if e != nil {

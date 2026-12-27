@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
@@ -31,6 +32,7 @@ type Config struct {
 	Source, Channel                    int64
 	Bots                               []string
 	Items                              []Input
+	Labels                             auto.Labels
 	Strict                             bool
 	PromptTimeout, CountTimeout, Delay time.Duration
 }
@@ -161,10 +163,10 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 		p.Before = before
 		for _, bot := range c.Bots {
 			list, e := r.Inbox(ctx, bot)
-			if e != nil {
-				return nil, e
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
 			}
-			g := Allocation{Bot: bot, CommandID: session.RandomID()}
+			g := Allocation{Bot: bot, Skipped: e != nil, CommandID: session.RandomID()}
 			for _, m := range list {
 				g.Before = max(m.ID, g.Before)
 			}
@@ -177,28 +179,32 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 	if len(p.Groups) != len(c.Bots) {
 		return nil, errors.New("helper configuration changed")
 	}
-	for i := range p.Groups {
-		g := &p.Groups[i]
+	var wg sync.WaitGroup
+	for i, g := range p.Groups {
 		if g.Bot != c.Bots[i] {
 			return nil, errors.New("helper order changed")
 		}
+	}
+	for i := range p.Groups {
+		g := &p.Groups[i]
 		if g.Skipped || g.Prompt {
 			continue
 		}
-		if e := r.Command(ctx, g.Bot, "/anime", g.CommandID); e != nil {
-			return nil, e
-		}
-		_, e := g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool { return strings.Contains(strings.ToLower(post.Text), "send me the anime") })
-		if errors.Is(e, ErrTimeout) {
-			g.Skipped = true
-		} else if e != nil {
-			return nil, e
-		} else {
-			g.Prompt = true
-		}
-		if e = save(*p); e != nil {
-			return nil, e
-		}
+		wg.Go(func() {
+			err := r.Command(ctx, g.Bot, "/anime", g.CommandID)
+			if err == nil {
+				_, err = g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool { return strings.Contains(strings.ToLower(post.Text), "send me the anime") })
+			}
+			g.Skipped = err != nil
+			g.Prompt = err == nil
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err := save(*p); err != nil {
+		return nil, err
 	}
 	if !p.Assigned {
 		if e := c.assign(p); e != nil {
@@ -347,7 +353,7 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 				return nil, errors.New("invalid saved allocation")
 			}
 			assigned[idx] = true
-			slot, s := auto.Parse(c.Items[idx].Caption)
+			slot, s := c.Labels.Parse(c.Items[idx].Caption)
 			k := key{slot, bot}
 			_, exists := expected[k]
 			if c.Strict && (exists || slot.Episode == 0 || slot.Quality == "") {
@@ -389,7 +395,7 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 		}
 		idx := 0
 		if c.Strict {
-			slot, s := auto.Parse(urlText.ReplaceAllString(p.Text, ""))
+			slot, s := c.Labels.Parse(urlText.ReplaceAllString(p.Text, ""))
 			var ok bool
 			idx, ok = expected[key{slot, name}]
 			if !ok || s != 0 && season[idx] != 0 && season[idx] != s {
@@ -417,6 +423,9 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 		}
 		ids[p.ID] = true
 		seen[link] = idx
+		if !c.Strict && c.Items[idx].Caption != "" {
+			p.Text += "\n" + c.Items[idx].Caption
+		}
 		result[idx] = Link{c.Items[idx].ID, p.ID, link, p.Text}
 	}
 	for i, item := range result {

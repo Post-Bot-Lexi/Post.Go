@@ -140,7 +140,8 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 						sizes[i] = 1
 					}
 				}
-				x.ButtonItems = append(items, publishedButton{Text: label, Kind: "url", URL: raw})
+				label, icon := buttonLabel(m, label)
+				x.ButtonItems = append(items, publishedButton{Text: label, Icon: icon, Kind: "url", URL: raw})
 				x.RowSizes = append(sizes, 1)
 				x.Buttons = nil
 				set["data.button_items"] = x.ButtonItems
@@ -156,6 +157,13 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	case "undo":
 		if len(x.ButtonItems) > 0 {
 			x.ButtonItems = x.ButtonItems[:len(x.ButtonItems)-1]
+			if n := len(x.RowSizes); n > 0 {
+				x.RowSizes[n-1]--
+				if x.RowSizes[n-1] <= 0 {
+					x.RowSizes = x.RowSizes[:n-1]
+				}
+				set["data.button_row_formats"] = x.RowSizes
+			}
 			set["data.button_items"] = x.ButtonItems
 			if len(x.ButtonItems) == 0 {
 				x.Buttons = nil
@@ -393,7 +401,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		if !strings.HasPrefix(id, "edit_") && x.Embed != "" {
 			rows = append(rows, []M{btn("ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "embed")})
 		} else if !hasMedia && !strings.HasPrefix(id, "edit_") {
-			rows = append(rows, []M{btn("✚ ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "url")})
+			rows = append(rows, []M{btn("ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "url")})
 		}
 		rows = append(rows, []M{styledButton("Back", "draft:"+id, "primary")})
 	}
@@ -424,27 +432,49 @@ func (d Draft) previewButtons() Draft {
 	return d
 }
 
-func (s *Server) livePreview(ctx context.Context, uid, mid int64, id string) error {
+func (s *Server) updatePreview(ctx context.Context, uid, mid int64, id string, previous int64) (bool, error) {
 	var d Draft
 	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); err != nil {
-		return err
+		return false, err
 	}
 	// Inert placeholders exist only in this private preview, never in a publication.
 	d = d.previewButtons()
 	_, p, e := s.renderPost(ctx, uid, d)
 	if e != nil || deliveryMethod(p) == "" {
-		return e
+		return false, e
 	}
-	first, more, ok := s.previewSequence(ctx, uid, p)
+	var first Message
+	var more []int64
+	ok := false
+	if previous > 0 && deliveryMethod(p) == "sendMessage" {
+		req := M{}
+		for k, v := range p {
+			req[k] = v
+		}
+		req["message_id"] = previous
+		if req["reply_markup"] == nil {
+			req["reply_markup"] = M{"inline_keyboard": [][]M{}}
+		}
+		out := s.nested(ctx, "editMessageText", req)
+		if out.OK || strings.Contains(out.Description, "message is not modified") {
+			first.ID = previous
+			ok = true
+		} else if out.Code != 400 {
+			return false, errors.New("preview edit unconfirmed")
+		}
+	}
 	if !ok {
-		return errors.New("preview unconfirmed")
+		first, more, ok = s.previewSequence(ctx, uid, p)
+	}
+	if !ok {
+		return false, errors.New("preview unconfirmed")
 	}
 	key := s.taskKey(uid)
 	key["mid"] = mid
 	r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": M{"preview": first.ID, "previewextra": more}})
 	if e != nil || r.MatchedCount != 1 {
 		s.cleanAuto(ctx, uid, mid, append(more, first.ID)...)
-		return errors.New("panel changed during preview")
+		return false, errors.New("panel changed during preview")
 	}
-	return nil
+	return first.ID == previous, nil
 }

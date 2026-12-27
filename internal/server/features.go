@@ -68,13 +68,11 @@ func (s *Server) featureEditor(m *http.ServeMux) {
 }
 
 type envelope struct {
-	Widget       *widgetQuery `json:"widget_query"`
-	SharedWidget *widgetQuery `json:"shared_widget_query"`
-	ID           *int64       `json:"update_id"`
-	Message      *Message
-	Callback     *Callback `json:"callback_query"`
-	Post         *Message  `json:"channel_post"`
-	Edited       *Message  `json:"edited_channel_post"`
+	ID       *int64 `json:"update_id"`
+	Message  *Message
+	Callback *Callback `json:"callback_query"`
+	Post     *Message  `json:"channel_post"`
+	Edited   *Message  `json:"edited_channel_post"`
 }
 
 func (s *Server) admit(raw []byte) (Entry, error) {
@@ -83,7 +81,7 @@ func (s *Server) admit(raw []byte) (Entry, error) {
 		return Entry{}, errors.New("invalid update")
 	}
 	count := 0
-	for _, has := range []bool{u.Message != nil, u.Callback != nil, u.Post != nil, u.Edited != nil, u.Widget != nil, u.SharedWidget != nil} {
+	for _, has := range []bool{u.Message != nil, u.Callback != nil, u.Post != nil, u.Edited != nil} {
 		if has {
 			count++
 		}
@@ -93,15 +91,6 @@ func (s *Server) admit(raw []byte) (Entry, error) {
 	}
 	var uid int64
 	switch {
-	case u.Widget != nil || u.SharedWidget != nil:
-		q := u.Widget
-		if q == nil {
-			q = u.SharedWidget
-		}
-		uid = q.From.ID
-		if q.ID == "" || uid <= 0 || !s.Owners[uid] {
-			return Entry{}, nil
-		}
 	case u.Message != nil:
 		m := u.Message
 		uid = m.From.ID
@@ -172,17 +161,6 @@ func (s *Server) dispatch(ctx context.Context, v Entry) {
 	if err != nil {
 		s.finish(ctx, v, "review", M{})
 		return
-	}
-	// Widget replies do not depend on the optional Python event schema.
-	var widget struct {
-		Widget       *widgetQuery `json:"widget_query"`
-		SharedWidget *widgetQuery `json:"shared_widget_query"`
-	}
-	if bytes.Contains(raw, []byte("widget_query")) && json.Unmarshal(raw, &widget) == nil {
-		if q := (Update{Widget: widget.Widget, SharedWidget: widget.SharedWidget}).widgetQuery(); q != nil {
-			s.answerWidget(ctx, v, q)
-			return
-		}
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", "http://worker/internal/dispatch", bytes.NewReader(raw))
 	if err != nil {

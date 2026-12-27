@@ -12,6 +12,22 @@ type mtIdentity struct {
 	ID                int64
 }
 
+func (m *mtIdentity) UnmarshalJSON(data []byte) error {
+	var v struct {
+		Session, Disabled string
+		ID                json.Number
+	}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	*m = mtIdentity{Session: v.Session, Disabled: v.Disabled}
+	if v.ID == "" {
+		return nil
+	}
+	id, err := v.ID.Int64()
+	m.ID = id
+	return err
+}
 func (s *Server) identity(ctx context.Context) (mtIdentity, error) {
 	var value mtIdentity
 	doc, e := s.installation(ctx)

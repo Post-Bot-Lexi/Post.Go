@@ -98,7 +98,7 @@ func ongLink(m *Message) string {
 			break
 		}
 	}
-	if strings.HasPrefix(text, "t.me/") || strings.HasPrefix(text, "telegram.me/") {
+	if !strings.Contains(text, "://") && strings.Contains(strings.Split(text, "/")[0], ".") {
 		text = "https://" + text
 	}
 	u, e := url.Parse(text)
@@ -113,10 +113,12 @@ func ongLink(m *Message) string {
 }
 func ongFormatPanel(uid int64, notice string) M {
 	body := notice + "Send a formatted caption. Tap a variable to copy it."
+	var rows [][]M
 	for _, v := range ongoing.Variables {
+		rows = append(rows, []M{{"text": smallLabel(v[0]), "copy_text": M{"text": "{ong_" + v[0] + "}"}}})
 		body += "\n</i><code>{ong_" + v[0] + "}</code><i> · " + v[1]
 	}
-	return panel(uid, "Caption format", body, []M{button("❮❮ ʙᴀᴄᴋ", "ong_settings")})
+	return panel(uid, "Caption format", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "ong_settings")})...)
 }
 func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string, mid int64) (string, M, error) {
 	uid := v.User
@@ -225,10 +227,10 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		rows := [][]M{}
 		for _, d := range c.Destinations {
 			body += fmt.Sprintf("\n%s · %d", html.EscapeString(d.Title), d.ID)
-			rows = append(rows, []M{button(fmt.Sprintf("ʀᴇᴍᴏᴠᴇ %d", d.ID), fmt.Sprintf("ong_rm_%d", d.ID))})
+			rows = append(rows, []M{M{"text": "ʀᴇᴍᴏᴠᴇ " + d.Title, "callback_data": fmt.Sprintf("ong_rm_%d", d.ID)}})
 		}
 		if len(c.Destinations) < 10 {
-			rows = append(rows, []M{button("✚ ᴅᴇsᴛɪɴᴀᴛɪᴏɴ", "ong_pick")})
+			rows = append(rows, []M{button("ᴅᴇsᴛɪɴᴀᴛɪᴏɴ", "ong_pick")})
 		}
 		return show(panel(uid, "Destinations", body, append(rows, back)...), conversation{})
 	case "ong_pick":
@@ -271,6 +273,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		json.Unmarshal(m.TextEntities, &ent)
 		return save("template", ongoing.Template{Text: m.Text, Entities: ent})
 	case "button":
+		s.restoreButtons(m)
 		var buttons []M
 		for _, row := range m.Markup.Rows {
 			buttons = append(buttons, row...)
@@ -362,7 +365,7 @@ func (s *Server) copyOngoing(ctx context.Context, v Entry, mid int64, f conversa
 			out = s.api(ctx, "copyMessage", data)
 		}
 		if !out.OK && out.Parameters.Wait > 0 {
-			return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
+			return "wait", M{"due": out.retryAt()}, nil
 		}
 		var sent Message
 		if !out.OK || json.Unmarshal(out.Result, &sent) != nil || sent.ID <= 0 {
@@ -389,8 +392,8 @@ func (s *Server) copyOngoing(ctx context.Context, v Entry, mid int64, f conversa
 		done[d.ID] = true
 	}
 	source := f.Source
-	f = conversation{}
-	method, p, e := result("✨ Delivery complete. All selected destinations received the post.", []M{button("❮❮ ʙᴀᴄᴋ", "root")})
+	f = conversation{Step: "publish", Config: f.Config}
+	method, p, e := result("Delivery complete. Send another post and link, or use /cancel to stop.", []M{button("❮❮ ʙᴀᴄᴋ", "root")})
 	p["_source"] = source
 	return method, p, e
 }

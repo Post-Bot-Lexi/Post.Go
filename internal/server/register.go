@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 )
 
 // RegisterWebhook is an explicit cutover operation. Never run during review startup.
@@ -12,32 +11,22 @@ func (s *Server) RegisterWebhook(ctx context.Context) error {
 	if s.Hook == "" || s.Required && s.Secret == "" {
 		return errors.New("missing webhook configuration")
 	}
+	if err := s.loadLimits(ctx); err != nil {
+		return err
+	}
 	call := func(method string, data M, dst any) error {
-		for {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			out := s.api(ctx, method, data)
-			if !out.OK && out.Parameters.Wait > 0 {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(time.Until(retryDeadline(out.Parameters.Wait))):
-					continue
-				}
-			}
-			if !out.OK || json.Unmarshal(out.Result, dst) != nil {
-				return errors.New(method + " failed or unconfirmed")
-			}
-			return nil
+		out := s.nested(ctx, method, data)
+		if !out.OK || json.Unmarshal(out.Result, dst) != nil {
+			return errors.New(method + " failed or unconfirmed")
 		}
+		return nil
 	}
 	// A valid durable profile identifies the configured bot on restarts.
 	// setWebhook still authenticates the current token with Telegram.
 	if !s.ensureBotProfile(ctx) {
 		return errors.New("unexpected or unavailable Telegram identity")
 	}
-	data := M{"url": s.Hook, "max_connections": 5, "allowed_updates": []string{"message", "channel_post", "edited_channel_post", "callback_query", "widget_query", "shared_widget_query"}, "drop_pending_updates": false}
+	data := M{"url": s.Hook, "max_connections": 5, "allowed_updates": []string{"message", "channel_post", "edited_channel_post", "callback_query"}, "drop_pending_updates": false}
 	if s.Secret != "" {
 		data["secret_token"] = s.Secret
 	}

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,58 +10,14 @@ import (
 	"time"
 )
 
-func TestWidgetOwnerDedupAndFlood(t *testing.T) {
-	h := newNative(t)
-	ctx := t.Context()
-	raw := `{"update_id":41,"widget_query":{"id":"q","from":{"id":7},"data":"/cancel"}}`
-	if post(h.Server, "/webhook", strings.Replace(raw, `"id":7`, `"id":44`, 1), "test").Code != 200 {
-		t.Fatal("non-owner")
-	}
-	if n, e := h.inbox().CountDocuments(ctx, M{}); e != nil || n != 0 {
-		t.Fatal("non-owner accepted", n, e)
-	}
-	if post(h.Server, "/webhook", strings.Replace(raw, `"update_id":41`, `"update_id":41,"message":{}`, 1), "test").Code != 400 {
-		t.Fatal("mixed update")
-	}
-	calls := 0
-	h.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
-		var body struct{ Data string }
-		if !strings.HasSuffix(r.URL.Path, "/answerWidgetQuery") || json.NewDecoder(r.Body).Decode(&body) != nil || !strings.Contains(body.Data, "/cancel") {
-			t.Fatal("widget data was dispatched as a command", body)
+func TestRetiredWidgetIgnored(t *testing.T) {
+	s := setup(t)
+	for _, k := range []string{"widget_query", "shared_widget_query"} {
+		if v, e := s.admit([]byte(fmt.Sprintf(`{"update_id":41,"%s":{"id":"q","from":{"id":7}}}`, k))); e == nil && v.User != 0 {
+			t.Fatal(k)
 		}
-		calls++
-		result := `{"ok":true,"result":true}`
-		if calls == 1 {
-			result = `{"ok":false,"parameters":{"retry_after":6000}}`
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(result))}, nil
-	})}
-	for range 2 {
-		post(h.Server, "/webhook", raw, "test")
-	}
-	h.advance()
-	if d := h.advance(); d < 5990*time.Second || calls != 1 {
-		t.Fatal(d, calls)
-	}
-	if _, e := h.inbox().UpdateOne(ctx, M{"seq": 41}, M{"$set": M{"due": time.Now().Add(-time.Second)}}); e != nil {
-		t.Fatal(e)
-	}
-	h.advance()
-	post(h.Server, "/webhook", raw, "test")
-	if dup, _, err := h.Server.next(ctx); err != nil || dup.Key != "" {
-		t.Fatal("duplicate delivery", err)
-	}
-	if calls != 2 || h.inbox().FindOne(ctx, M{"seq": 41, "state": "done", "raw": M{"$exists": false}}).Err() != nil {
-		t.Fatal("widget receipt", calls)
-	}
-	shared := strings.NewReplacer("widget_query", "shared_widget_query", "41", "42").Replace(raw)
-	post(h.Server, "/webhook", shared, "test")
-	h.advance()
-	if calls != 3 {
-		t.Fatal("missing shared widget")
 	}
 }
-
 func TestCancelledPickerOrdering(t *testing.T) {
 	h := newNative(t)
 	h.command("/copy_messages")
@@ -136,5 +91,15 @@ func TestExternalFormattingAndMediaIsolation(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatal(count)
+	}
+}
+
+// Tests that move an inbox deadline into the past must advance its shared gate too.
+func (h *harness) expireFlood() {
+	h.botGate.mu.Lock()
+	h.botGate.due = time.Time{}
+	h.botGate.mu.Unlock()
+	if _, err := h.DB.Collection("telegram_rate_limits").DeleteOne(h.t.Context(), M{"_id": "bot"}); err != nil {
+		h.t.Fatal(err)
 	}
 }

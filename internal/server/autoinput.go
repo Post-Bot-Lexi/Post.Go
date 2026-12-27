@@ -478,7 +478,7 @@ func (s *Server) recoverOwner(ctx context.Context, uid int64) time.Time {
 	}
 	out := s.api(ctx, "sendMessage", p)
 	if !out.OK && out.Parameters.Wait > 0 {
-		due := retryDeadline(out.Parameters.Wait)
+		due := out.retryAt()
 		filter["boot"] = s.Boot
 		r, e := s.inputStore().UpdateOne(ctx, filter, M{"$set": M{"boot": d.Boot, "recovery_due": due}})
 		if e == nil && r.ModifiedCount == 1 {
@@ -535,7 +535,7 @@ func (s *Server) notifyCheckpoint(ctx context.Context, uid int64, d inputs) time
 	}
 	out := s.api(ctx, "sendMessage", inputPrompt(uid, inputs{Step: "review"}))
 	if !out.OK && out.Parameters.Wait > 0 {
-		due := retryDeadline(out.Parameters.Wait)
+		due := out.retryAt()
 		if _, e := col.UpdateOne(ctx, M{"_id": d.Key, "boot": s.Boot}, M{"$set": M{"boot": "", "due": due}}); e == nil {
 			return due
 		}

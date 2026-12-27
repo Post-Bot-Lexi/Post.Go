@@ -43,6 +43,7 @@ const bullets = " \t>‣▸▶➤•➥➜➝➟◉▪►»●✓◆◇★✦❖
 
 var small = func() map[rune]rune {
 	m := map[rune]rune{'ꜰ': 'f'}
+	m['ˣ'] = 'x'
 	for _, alphabet := range []string{"ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ", "ɑɓɔɗɛɸɡɦɪʝƙʟɱɴɵƥʠɹsʈʉʋʍχʏʐ"} {
 		for i, r := range []rune(alphabet) {
 			m[r] = 'a' + rune(i)
@@ -228,7 +229,7 @@ func Parse(text string) (Details, error) {
 			intro = append(intro, s)
 			continue
 		}
-		if k == "synopsis" && len(d.Fields) > 0 || k == "" && (separated || len(d.Fields) > 0 && !sep.MatchString(s)) {
+		if k == "synopsis" && len(d.Fields) > 0 || k == "" && (separated || len(d.Fields) > 0 && !sep.MatchString(string([]rune(s)[:min(48, len([]rune(s)))]))) {
 			syn = append(syn, raw)
 			continue
 		}

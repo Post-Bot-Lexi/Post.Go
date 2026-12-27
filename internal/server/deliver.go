@@ -36,12 +36,25 @@ func (x *execution) hold(reason string) {
 }
 func (x *execution) call(method string, p M) (Message, bool) {
 	var msg Message
-	out := x.s.api(x.ctx, method, p)
+	var out reply
+	if doc, ok := p["_document"].(Message); ok {
+		delete(p, "_document")
+		out = x.s.convert(x.ctx, x.v.User, doc, "video", p)
+	} else {
+		out = x.s.api(x.ctx, method, p)
+	}
 	if !out.OK && out.Parameters.Wait > 0 {
-		x.s.yieldTask(x.ctx, x.v, &x.c, retryDeadline(out.Parameters.Wait))
+		x.s.yieldTask(x.ctx, x.v, &x.c, out.retryAt())
 		return msg, false
 	}
 	if !out.OK {
+		if method == "pinChatMessage" {
+			x.c.PinFailed = true
+			return msg, true
+		}
+		if x.q.Kind == "auto" && method == "forwardMessage" && out.Code == 400 && missingSource(out.Description) {
+			return msg, true
+		}
 		if strings.HasPrefix(method, "editMessage") && strings.Contains(out.Description, "message is not modified") {
 			return msg, true
 		}
@@ -152,6 +165,14 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if !ok {
 			return
 		}
+		if q.Kind == "auto" && m.ID == 0 {
+			c.Gap = true
+			c.Index++
+			if x.j.First+int64(c.Index) > x.j.Last {
+				c.Phase = "validate"
+			}
+			break
+		}
 		c.Probe = taskBody(&m)
 		c.Phase = "cleanup"
 	case "cleanup":
@@ -161,9 +182,14 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		if q.Kind == "auto" {
 			if !q.Config.Format.accepts(src) {
-				c.Phase = "scan_error"
-				x.pauseForInput("", 0)
-				return
+				c.Gap = true
+				c.Index++
+				c.Probe = nil
+				c.Phase = "probe"
+				if x.j.First+int64(c.Index) > x.j.Last {
+					c.Phase = "validate"
+				}
+				break
 			}
 			id := x.j.First + int64(c.Index)
 			c.Sources = append(c.Sources, auto.Source{Chat: x.j.Chat, ID: id, Caption: src.Caption})
@@ -239,7 +265,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if len(ids) > 0 {
 			r := s.api(ctx, "deleteMessages", M{"chat_id": v.User, "message_ids": ids})
 			if !r.OK && r.Parameters.Wait > 0 {
-				s.yieldTask(ctx, v, c, retryDeadline(r.Parameters.Wait))
+				s.yieldTask(ctx, v, c, r.retryAt())
 				return
 			}
 			if !r.OK {
@@ -261,6 +287,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if q.Stream {
 			report = fmt.Sprintf("✨ Delivered %d posts. Send the next post or use /done to finish.", q.StreamCount+1)
 		}
+		if c.PinFailed {
+			report += "\nWarning: Telegram did not confirm a pin."
+		}
 		if c.CleanupFailed {
 			report += "\nSome source messages could not be removed."
 		}
@@ -271,8 +300,8 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			finished = M{"$unset": M{"data": "", "queue": "", "preview": ""}, "$set": M{"flow": conversation{Step: "edit_again"}, "mid": x.j.Mid}}
 		}
 		if c.Job+1 == len(q.Jobs) && strings.HasPrefix(q.Kind, "copy_") && len(x.j.Final) > 0 && c.Phase == "report" {
-			body := fmt.Sprintf("Task %d of %d\n%s\nLast destinations · %v\nReuse these destinations or choose new ones for your next task.", c.Job+1, len(q.Jobs), report, x.j.Final)
-			p := panel(v.User, "Copy messages", body, []M{button("ᴜꜱᴇ ʟᴀꜱᴛ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_last")}, []M{button("✚ ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_messages")}, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
+			body := fmt.Sprintf("Task %d of %d\n%s\nLast destinations · %s\nReuse these destinations or choose new ones for your next task.", c.Job+1, len(q.Jobs), report, chatList(x.j.Final, q.Config.Titles))
+			p := panel(v.User, "Copy messages", body, []M{button("ᴜꜱᴇ ʟᴀꜱᴛ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_last")}, []M{button("ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_messages")}, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
 			p["message_id"] = x.j.Mid
 			actions := panelActions(p, v.Seq)
 			if _, ok := x.call("editMessageText", p); !ok {
@@ -304,6 +333,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			s.finish(ctx, v, "done", M{})
 			return
 		}
+		if len(c.Prepared) > 0 && (c.Phase != "skipped" || c.Job+1 == len(q.Jobs) || c.Prepared[0].Job > c.Job) {
+			next := c.Prepared[0]
+			next.Prepared = c.Prepared[1:]
+			*c = next
+			break
+		}
 		if c.Job+1 == len(q.Jobs) {
 			r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": s.taskKey(v.User)["_id"], "queue.active": v.Seq}, finished)
 			if e != nil || r.MatchedCount != 1 {
@@ -313,7 +348,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			s.finish(ctx, v, "done", M{})
 			return
 		}
-		*c = deliveryCursor{Job: c.Job + 1}
+		*c = deliveryCursor{Job: c.Job + 1, Prepared: c.Prepared}
 	default:
 		x.hold("Unknown processing checkpoint.")
 		return
@@ -346,6 +381,9 @@ func (x *execution) deliver() bool {
 	dest := targets[c.Target]
 	id := j.First + int64(c.Index)
 	src := decodePost(c.Probe)
+	if q.Kind == "anime" && len(j.Keys) > 0 && len(c.Links) > 0 {
+		j.Repeat = len(c.Links) / len(j.Keys)
+	}
 	ordinal := 0
 	if j.First == 0 {
 		pos := c.Index
@@ -371,9 +409,26 @@ func (x *execution) deliver() bool {
 	method := "copyMessage"
 	cover := decodePost(j.Cover)
 	if q.Kind == "change" || q.Kind == "auto" {
+		if len(cover.Photo) == 0 && imageCover(&cover) {
+			if c.PhotoID == "" {
+				c.PhotoID = x.s.coverID(x.ctx, x.v.User, cover)
+			}
+			if c.PhotoID == "" {
+				x.hold("Telegram could not convert the cover. Send a photo.")
+				return false
+			}
+			cover.Photo = []fileInfo{{ID: c.PhotoID}}
+		}
+		document := src.Video == nil && src.Document != nil && episodeFormat{}.accepts(src) && (len(cover.Photo) > 0 || q.Config.Format.VideoCover != "")
+		if document {
+			src.Video = &fileInfo{}
+		}
 		if src.Video != nil {
 			method = "sendVideo"
 			p = M{"chat_id": dest, "video": src.Video.ID, "caption": src.Caption, "has_spoiler": src.Spoiler, "show_caption_above_media": src.Above}
+			if document {
+				p["_document"] = src
+			}
 			if len(src.Entities) > 0 {
 				p["caption_entities"] = src.Entities
 			}
@@ -390,7 +445,7 @@ func (x *execution) deliver() bool {
 				p["cover"] = q.Config.Format.VideoCover
 			}
 			n := len(q.Config.Format.Qualities)
-			if err := q.Config.applyFormat(p, cover, "video", c.Offset+c.Index/n, c.Index%n); err != nil {
+			if err := q.Config.applyFormat(p, cover, "video", c.Offset+c.Index/n, c.Index%n, c.Offset); err != nil {
 				x.hold("Check the season details and video caption template.")
 				return false
 			}
@@ -407,10 +462,18 @@ func (x *execution) deliver() bool {
 					x.hold("The caption formatting could not be preserved.")
 					return false
 				}
-				p["caption"] = value
-				delete(p, "caption_entities")
-				if len(formatted) > 0 {
-					p["caption_entities"] = formatted
+				if src.Text != "" {
+					method = "sendMessage"
+					p = M{"chat_id": dest, "text": value, "link_preview_options": src.LinkPreview}
+					if len(formatted) > 0 {
+						p["entities"] = formatted
+					}
+				} else {
+					p["caption"] = value
+					delete(p, "caption_entities")
+					if len(formatted) > 0 {
+						p["caption_entities"] = formatted
+					}
 				}
 			}
 		}
@@ -425,7 +488,8 @@ func (x *execution) deliver() bool {
 			text, raw = src.Caption, src.Entities
 		}
 		if formatToken.MatchString(text) {
-			value, ents, e := expandPost(text, raw, ordinal, 0)
+			position, stage := j.qualityPosition(ordinal)
+			value, ents, e := expandPost(text, raw, position, stage)
 			if e != nil {
 				x.hold("The post formatting could not be preserved.")
 				return false
@@ -531,7 +595,7 @@ func (x *execution) deliver() bool {
 	if q.Kind == "auto" && c.Target == 0 {
 		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: fmt.Sprint(p["caption"]), Helper: q.Config.Format.Qualities[c.Index%len(q.Config.Format.Qualities)].Helper})
 	}
-	if q.Kind == "change" && c.Index == 0 && q.StreamCount == 0 || q.Kind == "anime" && c.Index == min(j.Intro, len(j.Posts)-1) {
+	if q.Kind == "change" && c.Index == 0 && q.StreamCount == 0 || q.Kind == "anime" && c.Index == 0 {
 		c.Pin = sent.ID
 		c.PinChat = dest
 	}
@@ -558,6 +622,17 @@ func (x *execution) deliver() bool {
 			}
 			if q.Kind == "auto" {
 				c.Phase = "helpers"
+				if len(q.Jobs) > 1 {
+					pending := c.Prepared
+					c.Prepared = nil
+					pending = append(pending, *c)
+					if c.Job+1 < len(q.Jobs) {
+						*c = deliveryCursor{Job: c.Job + 1, Prepared: pending}
+					} else {
+						*c = pending[0]
+						c.Prepared = pending[1:]
+					}
+				}
 			}
 		} else if q.Kind == "auto" {
 			every := q.Config.Format.EpisodeProgress
@@ -593,14 +668,15 @@ func (x *execution) links() error {
 	if x.q.Kind == "auto" {
 		source = cfg.Processing[0]
 	}
-	input := helpers.Config{Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
+	labels, _ := cfg.Format.labels()
+	input := helpers.Config{Strict: x.q.Kind == "auto", Labels: labels, Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
 	if x.q.Kind == "auto" {
 		input.PromptTimeout = time.Duration(cfg.Format.PromptTimeout) * time.Second
 		input.CountTimeout = time.Duration(cfg.Format.CountTimeout) * time.Second
 		input.Delay = time.Duration(cfg.Format.ForwardDelay) * time.Millisecond
 	}
 	save := func(p helpers.Progress) error {
-		r, e := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": M{"progress.progress": p}})
+		r, e := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": M{"progress.progress": p, "progress.receipts": x.c.Receipts}})
 		if e != nil || r.MatchedCount != 1 {
 			return errors.New("lost helper checkpoint")
 		}
@@ -615,6 +691,22 @@ func (x *execution) links() error {
 	}
 	return x.s.Account.WithAccount(x.ctx, id, func(ctx context.Context, client *telegram.Client, _ int64) error {
 		peers := &session.Peers{API: client.API(), MetadataBatch: cfg.Format.MetadataBatch}
+		if x.q.Kind == "anime" && x.c.Phase == "helpers" && len(x.c.Progress.Groups) == 0 {
+			posts, err := peers.Range(ctx, source, x.j.LinkFirst, x.j.LinkLast)
+			if err != nil {
+				return err
+			}
+			input.Items = nil
+			for _, post := range posts {
+				if post.Video {
+					input.Items = append(input.Items, helpers.Input{ID: post.ID, Caption: post.Text})
+				}
+			}
+			if len(x.j.Keys) == 0 || len(input.Items) == 0 || len(input.Items)%len(x.j.Keys) != 0 {
+				return errors.New("incomplete video range")
+			}
+			x.c.Receipts = input.Items
+		}
 		if x.c.Phase == "recheck" {
 			first, last := x.c.CheckFirst, x.c.CheckLast
 			groups := x.c.Progress.Groups
@@ -631,7 +723,7 @@ func (x *execution) links() error {
 			} else {
 				groups = nil
 			}
-			input.Strict = x.q.Kind == "auto"
+
 			links, err := input.Recheck(ctx, peers, first, last, groups)
 			if err == nil {
 				x.c.Links = links
@@ -650,7 +742,7 @@ func (x *execution) publish() bool {
 	cfg := x.q.Config
 	f := cfg.Format
 	n := len(f.Qualities)
-	if n == 0 || len(c.Links) != len(c.Order) || len(c.Links)%n != 0 {
+	if c.Index < 0 || c.Index >= len(c.Order)/max(1, n) || n == 0 || len(c.Links) != len(c.Order) || len(c.Links)%n != 0 {
 		x.hold("Link count mismatch.")
 		return false
 	}
@@ -664,7 +756,16 @@ func (x *execution) publish() bool {
 		return false
 	}
 	dest := targets[c.Target]
-	p := M{"chat_id": dest, "photo": cover.Photo[len(cover.Photo)-1].ID}
+	first := c.Part == 0 && c.Index == 0
+	p := M{"chat_id": dest}
+	if len(cover.Photo) > 0 {
+		p["photo"] = cover.Photo[len(cover.Photo)-1].ID
+	} else if c.PhotoID != "" {
+		p["photo"] = c.PhotoID
+	} else {
+		x.hold("Check the poster file.")
+		return false
+	}
 	method := "sendPhoto"
 	if c.Part == 0 && c.Offset > 0 {
 		c.Part = 2
@@ -692,14 +793,14 @@ func (x *execution) publish() bool {
 	case 2:
 		method = "sendMessage"
 		p = M{"chat_id": dest}
-		e = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0)
+		e = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0, c.Offset)
 	case 3:
 		var row []M
 		for i, quality := range f.Qualities {
 			label := quality.Button
-			row = append(row, M{"text": label, "url": c.Links[c.Index*n+i].URL})
+			row = append(row, M{"text": label, "style": "danger", "url": c.Links[c.Index*n+i].URL})
 		}
-		e = cfg.applyFormat(p, cover, "poster", c.Offset+c.Index, 0)
+		e = cfg.applyFormat(p, cover, "poster", c.Offset+c.Index, 0, c.Offset)
 		p["show_caption_above_media"] = f.Above
 		if f.PosterPhoto != "" {
 			p["photo"] = f.PosterPhoto
@@ -738,7 +839,7 @@ func (x *execution) publish() bool {
 		return false
 	}
 	c.Sent++
-	if c.Part == 3 && c.Index == 0 {
+	if first {
 		c.Pin = sent.ID
 		c.PinChat = dest
 
@@ -786,4 +887,33 @@ func (x *execution) publish() bool {
 		c.Phase = "pin"
 	}
 	return true
+}
+
+func missingSource(reason string) bool {
+	reason = strings.ToLower(reason)
+	for _, msg := range []string{"message to forward not found", "message_id_invalid", "service message", "message can't be forwarded", "message cannot be forwarded"} {
+		if strings.Contains(reason, msg) {
+			return true
+		}
+	}
+	return false
+}
+func imageCover(m *Message) bool {
+	if len(m.Photo) > 0 {
+		return true
+	}
+	if m.Document == nil || m.Document.ID == "" {
+		return false
+	}
+	name := strings.ToLower(m.Document.Name)
+	for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+		if strings.HasSuffix(name, ext) {
+			return true
+		}
+	}
+	switch strings.ToLower(m.Document.Mime) {
+	case "image/jpeg", "image/png", "image/webp":
+		return true
+	}
+	return false
 }

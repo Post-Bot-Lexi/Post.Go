@@ -29,6 +29,7 @@ func TestAuditBootFlood(t *testing.T) {
 	if len(h.calls) != 1 {
 		t.Fatal("early recovery retry")
 	}
+	h.expireFlood()
 	if _, err := h.inputStore().UpdateOne(t.Context(), M{}, M{"$set": M{"recovery_due": time.Now().Add(-time.Second)}}); err != nil {
 		t.Fatal(err)
 	}

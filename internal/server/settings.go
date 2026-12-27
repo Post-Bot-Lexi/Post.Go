@@ -50,10 +50,11 @@ func (s *Server) defaults(ctx context.Context) ([]M, error) {
 	if !ok {
 		value = s.PostDefault
 	}
+	titles := chatTitles(d)
 	var targets []M
 	add := func(v any) {
 		if v != nil && fmt.Sprint(v) != "" && fmt.Sprint(v) != "0" && len(targets) < 3 {
-			targets = append(targets, M{"type": "channel", "id": fmt.Sprint(v), "title": ""})
+			targets = append(targets, M{"type": "channel", "id": fmt.Sprint(v), "title": titles[fmt.Sprint(v)]})
 		}
 	}
 	switch t := value.(type) {
@@ -84,7 +85,7 @@ func (s *Server) changeDefaults(ctx context.Context, ids []int64) error {
 	return e
 }
 func (s *Server) pickerKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
-func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page, field string, cleanup *[]int64) error {
+func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page, field string, cleanup *[]int64, replace ...int) error {
 	p, e := newPicker(uid)
 	if e != nil {
 		return e
@@ -101,6 +102,47 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		for _, d := range c.Destinations {
 			p.Selected = append(p.Selected, d.ID)
 		}
+	}
+	if !ong && page == "" && field == "" {
+		p.Page = "post_chat"
+		targets, err := s.defaults(ctx)
+		if err != nil {
+			return err
+		}
+		for _, d := range targets {
+			if id, ok := reference(fmt.Sprint(d["id"])).(int64); ok {
+				p.Selected = append(p.Selected, id)
+			}
+		}
+	}
+	if field == "change_chats" || field == "anime_chats" {
+		doc, err := s.installation(ctx)
+		if err != nil {
+			return err
+		}
+		var cfg taskSettings
+		raw, _ := json.Marshal(doc)
+		if err = json.Unmarshal(raw, &cfg); err != nil {
+			return err
+		}
+		if page == "auto_settings" && s.NativeQueues {
+			if err = s.autoSnapshot(ctx, doc, &cfg); err != nil {
+				return err
+			}
+		}
+		p.Titles = cfg.Titles
+		p.Selected = cfg.Processing
+		if field == "anime_chats" {
+			p.Selected = cfg.Final
+		}
+	}
+	if len(replace) > 0 {
+		i := replace[0]
+		if i < 0 || i >= len(p.Selected) {
+			return errors.New("destination changed")
+		}
+		p.ReplaceAt = i + 1
+		p.Selected = append(p.Selected[:i], p.Selected[i+1:]...)
 	}
 	payload := p.keyboard()
 	if page == "accounts" {
@@ -271,6 +313,9 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		parent = p.Page
 		notice = spec.Prompt
 	}
+	if confirm && p.ReplaceAt > 0 {
+		return "", nil, true, nil
+	}
 	if !confirm {
 		var ref any
 		var req int64
@@ -288,13 +333,29 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		if s.selectDestination(ctx, &p, uid, req, ref, limit) != nil {
 			notice = "Choose a different channel or group where you and the bot have permission to post."
 		} else {
-			_, e = col.UpdateOne(ctx, key, M{"$set": M{"picker.selected": p.Selected, "picker.selectedchats": p.SelectedChats}})
+			selected := p.Selected[len(p.Selected)-1]
+			if p.ReplaceAt > 0 {
+				i := p.ReplaceAt - 1
+				last := len(p.Selected) - 1
+				id := p.Selected[last]
+				copy(p.Selected[i+1:], p.Selected[i:last])
+				p.Selected[i] = id
+				confirm = true
+			}
+			if p.Title != "" && (p.Field != "" || p.Page == "post_chat") {
+				if e = s.installationSet(ctx, "chat_titles."+fmt.Sprint(selected), p.Title); e != nil {
+					return "", nil, true, e
+				}
+			}
+			_, e = col.UpdateOne(ctx, key, M{"$set": M{"picker.titles": p.Titles, "picker.selected": p.Selected, "picker.selectedchats": p.SelectedChats}})
 			if e != nil {
 				return "", nil, true, e
 			}
 		}
 	}
-	if len(p.Selected) == limit || confirm && len(p.Selected) > 0 {
+	if p.ReplaceAt > 0 && !confirm {
+		notice = "Select a replacement destination before saving."
+	} else if len(p.Selected) == limit || confirm && len(p.Selected) > 0 {
 		if p.Page == "details" {
 			id := p.Selected[0]
 			if e = closePicker(); e != nil {
@@ -337,7 +398,14 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			}
 			for _, id := range p.Selected {
 				if !seen[id] {
-					c.Destinations = append(c.Destinations, target{id, fmt.Sprint(id)})
+					title := fmt.Sprint(id)
+					for _, ch := range p.SelectedChats {
+						if ch["id"] == title && ch["title"] != "" {
+							title = fmt.Sprint(ch["title"])
+							break
+						}
+					}
+					c.Destinations = append(c.Destinations, target{id, title})
 				}
 			}
 			if len(c.Destinations) > 10 {
@@ -356,7 +424,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		if draft {
 			targets := []M{}
 			for _, id := range p.Selected {
-				item := M{"id": fmt.Sprint(id), "type": "channel", "title": ""}
+				item := M{"id": fmt.Sprint(id), "type": "channel", "title": p.Titles[fmt.Sprint(id)]}
 				for _, chat := range p.SelectedChats {
 					if chat["id"] == item["id"] {
 						item = chat
@@ -391,7 +459,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	}
 	ids := []string{}
 	for _, v := range p.Selected {
-		ids = append(ids, fmt.Sprint(v))
+		ids = append(ids, chatList([]int64{v}, p.Titles))
 	}
 	if len(ids) > 0 {
 		notice += "\nSelected · " + strings.Join(ids, ", ")

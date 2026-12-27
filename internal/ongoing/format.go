@@ -25,6 +25,7 @@ var sep = regexp.MustCompile(`[:：︰﹕]|\s+[-–—]\s+|[-–—][\s0-9]`)
 var labels = map[string]string{"title": "name", "anime": "name", "series": "name", "anime name": "name", "name": "name", "ep": "episode", "episodes": "episode", "episode": "episode", "episode number": "episode", "season": "season", "season number": "season", "audio": "audio", "audio track": "audio", "language": "audio", "quality": "quality", "resolution": "quality", "branding": "branding", "powered by": "branding", "presented by": "branding"}
 var letters = func() map[rune]rune {
 	m := map[rune]rune{'ꜰ': 'f'}
+	m['ˣ'] = 'x'
 	for _, alphabet := range []string{"ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ", "ɑɓɔɗɛɸɡɦɪʝƙʟɱɴɵƥʠɹsʈʉʋʍχʏʐ"} {
 		for i, r := range []rune(alphabet) {
 			m[r] = 'a' + rune(i)

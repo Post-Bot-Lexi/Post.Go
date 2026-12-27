@@ -53,7 +53,7 @@ func TestExactWait(t *testing.T) {
 			case 1:
 				return tgerr.New(420, "FLOOD_WAIT_90000")
 			case 2:
-				return tgerr.New(420, "FLOOD_WAIT_12")
+				return tgerr.New(420, "FLOOD_PREMIUM_WAIT_12")
 			}
 			return ambiguous
 		}))

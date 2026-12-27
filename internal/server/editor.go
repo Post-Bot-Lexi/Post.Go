@@ -27,7 +27,7 @@ func mac(key []byte, data string) []byte {
 	h.Write([]byte(data))
 	return h.Sum(nil)
 }
-func (s *Server) authenticate(raw string, now int64) int64 {
+func (s *Server) authenticate(ctx context.Context, raw string, now int64) int64 {
 	if len(raw) > 8192 || s.Token == "" {
 		return 0
 	}
@@ -56,7 +56,7 @@ func (s *Server) authenticate(raw string, now int64) int64 {
 		return 0
 	}
 	var user struct{ ID int64 }
-	if json.Unmarshal([]byte(f.Get("user")), &user) != nil || !s.canPost(context.Background(), user.ID) {
+	if json.Unmarshal([]byte(f.Get("user")), &user) != nil || !s.canPost(ctx, user.ID) {
 		return 0
 	}
 	return user.ID
@@ -106,8 +106,13 @@ func validMarkup(v string) bool {
 		}
 	}
 }
+func (s *Server) draftKey(uid int64, id string) M {
+	return M{"id": id, "admin_id": uid, "go_bot": s.Bot}
+}
 func (s *Server) scope(uid int64, pid string) M {
-	return M{"id": pid, "admin_id": uid, "go_bot": s.Bot}
+	filter := s.libraryFilter(uid)
+	filter["id"] = pid
+	return filter
 }
 func (s *Server) editorRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /post-editor", func(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +182,7 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Invalid request.")
 		return
 	}
-	uid := s.authenticate(b.Init, time.Now().Unix())
+	uid := s.authenticate(r.Context(), b.Init, time.Now().Unix())
 	if uid == 0 {
 		fail(w, 401, "Telegram session invalid or access denied.")
 		return
@@ -234,7 +239,7 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ui, err := s.readUI(r.Context(), uid); err == nil && ui.Mid > 0 && ui.Flow.Link == b.ID && ui.Flow.Step == "postop:title" {
-		if err := s.livePreview(r.Context(), uid, ui.Mid, b.ID); err == nil {
+		if reused, err := s.updatePreview(r.Context(), uid, ui.Mid, b.ID, ui.Preview); err == nil && !reused {
 			s.cleanAuto(r.Context(), uid, ui.Mid, append(ui.PreviewExtra, ui.Preview)...)
 		}
 	}

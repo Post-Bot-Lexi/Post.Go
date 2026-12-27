@@ -99,7 +99,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
-	uid := s.authenticate(r.PostFormValue("init_data"), time.Now().Unix())
+	uid := s.authenticate(r.Context(), r.PostFormValue("init_data"), time.Now().Unix())
 	if uid == 0 {
 		w.WriteHeader(401)
 		return
@@ -145,7 +145,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	mw.WriteField("chat_id", strconv.FormatInt(uid, 10))
-	part, e := mw.CreateFormFile(field, "media")
+	part, e := mw.CreateFormFile(field, h.Filename)
 	if e != nil {
 		w.WriteHeader(500)
 		return

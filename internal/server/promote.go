@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"github.com/gotd/td/telegram"
@@ -18,8 +17,15 @@ type adminTarget struct {
 type adminChat struct {
 	ID      int64
 	Channel bool
+	Title   string
 }
 
+func (ch adminChat) label() string {
+	if ch.Title != "" {
+		return ch.Title
+	}
+	return fmt.Sprint(ch.ID)
+}
 func (s *Server) withPeers(ctx context.Context, id int64, run func(context.Context, *session.Peers) error) error {
 	if id <= 0 {
 		return errors.New("missing account")
@@ -65,17 +71,22 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 		}
 		g.Selector = Picker{}
 		g.Chats = nil
+		g.Unresolved = nil
 		g.Accounts = nil
 		if m == nil {
-			return show("Send up to ten account usernames separated by spaces or commas.")
+			return show("Send up to 25 account usernames separated by spaces or commas.")
 		}
 		names := strings.Fields(strings.ReplaceAll(m.Text, ",", " "))
-		if len(names) == 0 || len(names) > 10 {
-			return show("Send between one and ten account usernames.")
+		if len(names) == 0 || len(names) > 25 {
+			return show("Send between one and 25 account usernames.")
 		}
-		for _, name := range names {
+		for i, name := range names {
+			if !strings.HasPrefix(name, "@") {
+				name = "@" + name
+				names[i] = name
+			}
 			if !username.MatchString(name) {
-				return show("Start each account username with @.")
+				return show("Check each username and send the accounts again.")
 			}
 		}
 		e = s.withPeers(ctx, id, func(ctx context.Context, p *session.Peers) error {
@@ -83,7 +94,11 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 			for _, name := range names {
 				user, e := p.ResolveAccount(ctx, name)
 				if e != nil {
-					return e
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					g.Unresolved = append(g.Unresolved, name)
+					continue
 				}
 				if !seen[user.UserID] {
 					g.Accounts = append(g.Accounts, adminTarget{name, user.UserID})
@@ -92,7 +107,7 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 			}
 			return nil
 		})
-		if e != nil {
+		if e != nil || len(g.Accounts) == 0 {
 			g.Accounts = nil
 			return show("One or more accounts could not be verified. Check the usernames and try again.")
 		}
@@ -107,6 +122,7 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 		note := "Choose channels or supergroups where the verified account can promote administrators."
 		if g.Selector.Opening == 0 {
 			g.Selector, e = newPicker(uid)
+			g.Selector.Page = "promote"
 			if e != nil {
 				return "", nil, e
 			}
@@ -138,10 +154,10 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 				g.Selector.Selected = g.Selector.Selected[:len(g.Selector.Selected)-1]
 				note = "Basic groups cannot grant these permissions. Choose a supergroup or channel."
 			} else {
-				g.Chats = append(g.Chats, adminChat{g.Selector.Selected[len(g.Selector.Selected)-1], g.Selector.Type == "channel"})
+				g.Chats = append(g.Chats, adminChat{g.Selector.Selected[len(g.Selector.Selected)-1], g.Selector.Type == "channel", g.Selector.Title})
 			}
 			for _, chat := range g.Chats {
-				note += fmt.Sprintf("\n%d", chat.ID)
+				note += "\n" + chat.label()
 			}
 			return show(note)
 		}
@@ -151,29 +167,72 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 		for _, a := range g.Accounts {
 			body += fmt.Sprintf("\n%s · %d", a.Name, a.ID)
 		}
+		if len(g.Unresolved) > 0 {
+			body += "\nSkipped unresolved accounts: " + strings.Join(g.Unresolved, ", ")
+		}
 		body += "\nDestinations"
 		for _, ch := range g.Chats {
-			body += fmt.Sprintf("\n%d", ch.ID)
+			body += "\n" + ch.label()
 		}
 		return show(body, []M{button("ᴘʀᴏᴍᴏᴛᴇ", "owner:promote")}, []M{button("❮❮ ʙᴀᴄᴋ", "owner:chats")})
 	}
-	var state struct{ Position int }
-	if err := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&state); err != nil {
+	var state struct {
+		Position int
+		Results  []string
+	}
+	claim := M{"_id": v.Key, "state": "sending"}
+	if err := s.inbox().FindOne(ctx, claim).Decode(&state); err != nil {
 		return "", nil, err
 	}
-	if state.Position >= len(g.Accounts)*len(g.Chats) {
-		f = conversation{}
-		return show(fmt.Sprintf("✨ Verified %d administrator assignments.", state.Position))
-	}
-	account, chat := g.Accounts[state.Position%len(g.Accounts)], g.Chats[state.Position/len(g.Accounts)]
 	e = s.withPeers(ctx, id, func(ctx context.Context, p *session.Peers) error {
-		return p.Promote(ctx, chat.ID, chat.Channel, account.Name, account.ID)
+		for state.Position < len(g.Accounts)*len(g.Chats) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			a, ch := g.Accounts[state.Position%len(g.Accounts)], g.Chats[state.Position/len(g.Accounts)]
+			result := "verified"
+			if err := p.Promote(ctx, ch.ID, ch.Channel, a.Name, a.ID); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				result = "unconfirmed"
+			}
+			state.Results = append(state.Results, fmt.Sprintf("%s · %s · %s", ch.label(), a.Name, result))
+			state.Position++
+			r, err := s.inbox().UpdateOne(ctx, claim, M{"$set": M{"position": state.Position, "results": state.Results}})
+			if err != nil || r.MatchedCount != 1 {
+				return errors.New("lost promotion checkpoint")
+			}
+		}
+		return nil
 	})
 	if e != nil {
-		f = conversation{}
-		method, p, err := show(fmt.Sprintf("Check the rights of %s in %d. Promotion was not confirmed. Use /cancel after review.", account.Name, chat.ID))
-		p["_hold"] = true
-		return method, p, err
+		return "", nil, e
 	}
-	return "wait", M{"due": time.Now().UTC(), "position": state.Position + 1}, nil
+	body := "✨ Administrator checks complete.\n" + strings.Join(state.Results, "\n")
+	if len(body) > 2800 {
+		body = "✨ Administrator checks complete. Each column follows the account order below. Y means verified and ? means unconfirmed."
+		for i, a := range g.Accounts {
+			body += fmt.Sprintf("\n%d. %s", i+1, a.Name)
+		}
+		for i, ch := range g.Chats {
+			title := []rune(ch.label())
+			if len(title) > 35 {
+				title = title[:35]
+			}
+			body += "\n" + string(title) + " · "
+			for j := range g.Accounts {
+				if strings.HasSuffix(state.Results[i*len(g.Accounts)+j], " · verified") {
+					body += "Y"
+				} else {
+					body += "?"
+				}
+			}
+		}
+	}
+	if len(g.Unresolved) > 0 {
+		body += "\nSkipped unresolved accounts: " + strings.Join(g.Unresolved, ", ")
+	}
+	f = conversation{}
+	return show(body)
 }

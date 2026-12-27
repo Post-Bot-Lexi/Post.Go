@@ -130,6 +130,7 @@ func TestNativeRepeatedWait(t *testing.T) {
 			t.Fatal(d, h.videos)
 		}
 		h.failAt = 2
+		h.expireFlood()
 		if _, e := h.inbox().UpdateOne(t.Context(), M{"state": "ready"}, M{"$set": M{"due": time.Now().Add(-time.Second)}}); e != nil {
 			t.Fatal(e)
 		}

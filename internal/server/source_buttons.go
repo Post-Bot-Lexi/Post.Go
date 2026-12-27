@@ -2,8 +2,13 @@ package server
 
 import (
 	"container/list"
+	"context"
 	"encoding/json"
+	"fmt"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"sync"
+	"time"
 )
 
 type sourceKey struct{ chat, id int64 }
@@ -13,6 +18,8 @@ type sourceRecord struct {
 	raw     []byte
 }
 type sourceButtons struct {
+	db      *mongo.Database
+	bot     int64
 	mu      sync.Mutex
 	entries map[sourceKey]*list.Element
 	order   list.List
@@ -29,6 +36,14 @@ func (b *sourceButtons) remember(m *Message, seq int64, edit bool) {
 		var err error
 		raw, err = json.Marshal(m.Markup.Rows)
 		if err != nil {
+			return
+		}
+	}
+	if b.db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := b.db.Collection("bot_source_keyboards").UpdateOne(ctx, M{"_id": b.key(m.Chat.ID, m.ID), "seq": M{"$lt": seq}}, M{"$set": M{"seq": seq, "rows": raw}}, options.UpdateOne().SetUpsert(true))
+		if mongo.IsDuplicateKeyError(err) {
 			return
 		}
 	}
@@ -60,6 +75,17 @@ func (b *sourceButtons) lookup(chat, id int64) ([][]M, bool) {
 	el := b.entries[sourceKey{chat, id}]
 	if el == nil {
 		b.mu.Unlock()
+		if b.db != nil && chat < 0 && id > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var doc struct{ Rows []byte }
+			if b.db.Collection("bot_source_keyboards").FindOne(ctx, M{"_id": b.key(chat, id)}).Decode(&doc) == nil {
+				var rows [][]M
+				if len(doc.Rows) == 0 || json.Unmarshal(doc.Rows, &rows) == nil {
+					return rows, true
+				}
+			}
+		}
 		return nil, false
 	}
 	raw := el.Value.(sourceRecord).raw
@@ -69,4 +95,11 @@ func (b *sourceButtons) lookup(chat, id int64) ([][]M, bool) {
 		return nil, false
 	}
 	return rows, true
+}
+
+func (b *sourceButtons) key(chat, id int64) string { return fmt.Sprintf("%d:%d:%d", b.bot, chat, id) }
+func (s *Server) restoreButtons(m *Message) {
+	if m != nil && m.OriginID < 0 && m.OriginMessage > 0 && len(m.Markup.Rows) == 0 {
+		m.Markup.Rows, _ = s.buttons.lookup(m.OriginID, m.OriginMessage)
+	}
 }

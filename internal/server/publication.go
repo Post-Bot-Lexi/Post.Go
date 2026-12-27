@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 
 	"errors"
 	"fmt"
@@ -138,7 +139,7 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 		payload["chat_id"] = f.Recipients[i]
 		r := s.api(ctx, deliveryMethod(payload), payload)
 		if !r.OK && r.Parameters.Wait > 0 {
-			return "wait", M{"due": retryDeadline(r.Parameters.Wait)}, nil
+			return "wait", M{"due": r.retryAt()}, nil
 		}
 		sent, _, confirmed := deliveryReceipt(r, payload)
 		if !confirmed {
@@ -151,6 +152,13 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 				return "", nil, errors.New("lost publication claim")
 			}
 			return "editMessageText", p, nil
+		}
+		if payload["reply_markup"] != nil {
+			raw, _ := json.Marshal(payload["reply_markup"])
+			_ = json.Unmarshal(raw, &sent.Markup)
+			sent.Chat.Type = "channel"
+			sent.Chat.ID = f.Recipients[i]
+			s.buttons.remember(&sent, v.Seq, false)
 		}
 		if f.CountPost && len(row.Published)+1 == len(parts) {
 			key := s.scope(v.User, pid)

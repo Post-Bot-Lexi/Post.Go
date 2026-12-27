@@ -24,6 +24,7 @@ import (
 )
 
 type reply struct {
+	due         time.Time
 	Code        int `json:"error_code"`
 	Description string
 	OK          bool
@@ -34,16 +35,30 @@ type reply struct {
 }
 
 func (s *Server) request(ctx context.Context, method, content string, body io.Reader) reply {
+	if s.botGate.Wait(ctx) != nil {
+		return reply{}
+	}
 	req, e := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+s.Token+"/"+method, body)
 	if e != nil {
 		return reply{}
 	}
 	req.Header.Set("Content-Type", content)
-	res, e := s.Client.Do(req)
+	client := s.Client
+	if strings.HasPrefix(content, "multipart/") {
+		copyClient := *client
+		copyClient.Timeout = 300 * time.Second
+		client = &copyClient
+	}
+	res, e := client.Do(req)
 	if e != nil {
 		return reply{}
 	}
-	return readReply(res)
+	out := readReply(res)
+	if !out.OK && out.Parameters.Wait > 0 {
+		out.due = retryDeadline(out.Parameters.Wait)
+		s.botGate.Extend(ctx, out.due)
+	}
+	return out
 }
 func (s *Server) api(ctx context.Context, method string, v M) reply {
 	b, e := json.Marshal(v)
@@ -60,10 +75,8 @@ func denial(uid int64) M {
 
 // This builder is for internal controls only. Published keyboards retain
 // their owner-defined text, styles and custom emoji.
-var labelVariants = strings.NewReplacer("ꜰ", "ғ", "x", "ˣ")
-
 func button(text, data string) M {
-	text = labelVariants.Replace(smallLabel(text))
+	text = smallLabel(strings.TrimPrefix(text, "✚ "))
 	if text == "ᴀᴅᴅ" || strings.HasPrefix(text, "ᴀᴅᴅ ") {
 		text = "✚ " + text
 	}
@@ -79,8 +92,7 @@ func styledButton(label, data, style string) M {
 }
 
 func panelHeading(title string) string {
-	const caps = "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ"
-	table := []rune(caps)
+	table := smallCaps
 	first := true
 	return strings.Map(func(c rune) rune {
 		if c >= 'a' && c <= 'z' {
@@ -100,6 +112,28 @@ func panelHeading(title string) string {
 var panelTags = regexp.MustCompile("<[^>]+>")
 
 func shortPanelHint(title string, rows [][]M) string {
+	switch strings.ToLower(title) {
+	case "button settings":
+		return "Edit the label, link or copy text and choose a button style."
+	case "button style":
+		return "Choose a color for this button or restore Telegram’s default style."
+	case "post builder":
+		return "Review the title, media and destination before publishing this post."
+	case "buttons":
+		return "Select a button to edit its label, link, position or style."
+	case "post media":
+		return "Choose a file attachment or a link to show with this post."
+	case "drafts":
+		return "Choose a saved post to review its text, media and buttons."
+	case "accounts":
+		return "Choose a Telegram account to review access and expiration dates."
+	case "ongoing":
+		return "Send the next post and button link, or use /cancel to stop."
+	case "auto backup":
+		return "Review the saved Auto destinations before restoring a revision."
+	case "replace links":
+		return "Select a Telegram username to change its links in the selected posts."
+	}
 	var labels []string
 	for _, row := range rows {
 		for _, b := range row {
@@ -129,6 +163,9 @@ func shortPanelHint(title string, rows [][]M) string {
 }
 
 func panel(uid int64, title, body string, rows ...[]M) M {
+	if len(rows) > 0 {
+		body = strings.TrimPrefix(strings.ReplaceAll(body, "\n✨ ", "\n"), "✨ ")
+	}
 	if len(rows) > 0 && utf8.RuneCountInString(strings.TrimSpace(html.UnescapeString(panelTags.ReplaceAllString(body, "")))) < 48 {
 		body = strings.TrimSpace(body) + "\n\n" + shortPanelHint(title, rows)
 	}
@@ -341,7 +378,11 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 		body := fmt.Sprintf("Applies only to new drafts. Remove or change the destination in each draft.\nDefault channels · %d/3", len(targets))
 		for _, target := range targets {
-			body += "\n" + html.EscapeString(fmt.Sprint(target["id"]))
+			name, _ := target["title"].(string)
+			if name == "" {
+				name = fmt.Sprint(target["id"])
+			}
+			body += "\n" + html.EscapeString(name)
 		}
 		if action == "remove_targets" {
 			body = "✨ Default destinations removed. New drafts will start without a destination."
@@ -369,7 +410,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 		p = importPrompt(v.User, "")
 	case "new", "drafts":
-		if mid == 0 || s.Hook == "" {
+		if mid == 0 {
 			return "", nil, nil
 		}
 		pid := fmt.Sprintf("go_%d_%d", s.Bot, v.Seq)
@@ -425,10 +466,6 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	var u Update
 	if json.Unmarshal(v.Raw, &u) != nil {
 		s.finish(ctx, v, "review", M{"reason": "invalid stored update"})
-		return
-	}
-	if query := u.widgetQuery(); query != nil {
-		s.answerWidget(ctx, v, query)
 		return
 	}
 	if s.NativeQueues && s.Owners[v.User] && !s.cancellation(v) {
@@ -515,7 +552,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			if hold {
 				state = "review"
 			}
-			if u.Message != nil && u.Message.OriginID == 0 && s.Owners[v.User] && switchesFeature(u.Message.Text) {
+			if !s.NativeQueues && u.Message != nil && u.Message.OriginID == 0 && s.Owners[v.User] && switchesFeature(u.Message.Text) {
 				if err := s.leaveAuto(ctx, v.User, m.ID); err != nil {
 					state = "review"
 				}
@@ -582,7 +619,19 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					}
 				}
 				if e == nil && live != "" {
-					e = s.livePreview(ctx, v.User, m.ID, live)
+					previous := int64(0)
+					if old.Mid == m.ID && len(old.PreviewExtra) == 0 {
+						previous = old.Preview
+					}
+					var reused bool
+					reused, e = s.updatePreview(ctx, v.User, m.ID, live, previous)
+					if reused {
+						for i, id := range cleanup {
+							if id == previous {
+								cleanup[i] = 0
+							}
+						}
+					}
 				}
 				if e == nil && detailsPicker != "" {
 					e = s.openPicker(ctx, v.User, m.ID, false, detailsPicker, "", &cleanup)
@@ -590,7 +639,11 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					e = s.openPicker(ctx, v.User, m.ID, strings.HasSuffix(u.Callback.Data, ":ong_pick"), "", "", &cleanup)
 				} else if e == nil && u.Callback != nil {
 					parts := strings.Split(u.Callback.Data, ":")
-					if len(parts) == 4 && parts[1] == "cfg" && fields[parts[3]].Limit > 0 {
+					if len(parts) == 5 && parts[1] == "cfg" && fields[parts[3]].Limit > 1 {
+						if i, err := strconv.Atoi(parts[4]); err == nil {
+							e = s.openPicker(ctx, v.User, m.ID, false, parts[2], parts[3], &cleanup, i)
+						}
+					} else if len(parts) == 4 && parts[1] == "cfg" && fields[parts[3]].Limit > 0 {
 						e = s.openPicker(ctx, v.User, m.ID, false, parts[2], parts[3], &cleanup)
 					}
 				}
@@ -603,7 +656,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			}
 		case !out.OK && out.Parameters.Wait > 0:
 			state = "ready"
-			set["due"] = retryDeadline(out.Parameters.Wait)
+			set["due"] = out.retryAt()
 		default:
 			state = "review"
 		}
@@ -717,7 +770,12 @@ func (s *Server) Run(ctx context.Context) {
 				return
 			}
 			for {
-				due := s.recoverOwner(ctx, uid)
+				var due time.Time
+				if s.NativeQueues {
+					due = s.legacyNotice(ctx, uid)
+				} else {
+					due = s.recoverOwner(ctx, uid)
+				}
 				if due.IsZero() {
 					return
 				}

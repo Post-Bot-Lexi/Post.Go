@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"mime/multipart"
 	"strconv"
 	"strings"
@@ -21,14 +22,18 @@ import (
 )
 
 type ownerGrant struct {
-	Action, Step string
-	Until        time.Time
-	Subject      int64
-	Selector     Picker
-	Accounts     []adminTarget
-	Chats        []adminChat
-	Posts        [][]byte
-	Old, New     string
+	Action, Step    string
+	Until           time.Time
+	Subject         int64
+	Selector        Picker
+	Accounts        []adminTarget
+	Unresolved      []string
+	Chats           []adminChat
+	Posts           [][]byte
+	Mappings        []replacementPair
+	Failed, Applied []int
+	Undo            bool
+	Old             string
 }
 
 func ownerAction(a string) bool {
@@ -87,11 +92,11 @@ func (s *Server) visitor(ctx context.Context, uid int64, start bool) M {
 	switch x := doc["non_user_message"].(type) {
 	case string:
 		if x != "" {
-			return M{"chat_id": uid, "text": x}
+			return M{"chat_id": uid, "text": x, "link_preview_options": M{"is_disabled": true}}
 		}
 	case M:
 		if t, ok := x["text"].(string); ok && t != "" {
-			return M{"chat_id": uid, "text": t, "entities": x["entities"]}
+			return M{"chat_id": uid, "text": t, "link_preview_options": M{"is_disabled": true}, "entities": x["entities"]}
 		}
 	}
 	return deny
@@ -178,6 +183,14 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		action = ""
 	}
 	if action == "owner:home" {
+		if g.Step == "results" {
+			g.Posts = nil
+			g.Mappings = nil
+			g.Applied = nil
+			g.Failed = nil
+			g.Undo = false
+		}
+		g.Subject = 0
 		g.Step = "home"
 	}
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "owner:home")}
@@ -187,6 +200,7 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 	case "replace_links":
 		if g.Step == "home" {
 			if m != nil && m.OriginID < 0 && m.OriginMessage > 0 {
+				s.restoreButtons(m)
 				for _, raw := range g.Posts {
 					p := decodePost(raw)
 					if p.OriginID == m.OriginID && p.OriginMessage == m.OriginMessage {
@@ -203,43 +217,7 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 			}
 			g.Step = "map"
 		}
-		if g.Step == "map" {
-			if m == nil {
-				return show("Replace links", "Send the old and new Telegram usernames separated by a space.", back)
-			}
-			parts := strings.Fields(m.Text)
-			if len(parts) != 2 || !username.MatchString(parts[0]) || !username.MatchString(parts[1]) || strings.EqualFold(parts[0], parts[1]) {
-				return show("Replace links", "Enter two different usernames in the format @OldName @NewName.", back)
-			}
-			g.Old, g.New = parts[0][1:], parts[1][1:]
-			g.Step = "preview"
-		}
-		if action != "owner:apply" {
-			return show("Confirm link replacement", fmt.Sprintf("Replace links for @%s with @%s in %d selected posts. Review the names before applying.", g.Old, g.New, len(g.Posts)), []M{button("ᴀᴘᴘʟʏ", "owner:apply")}, back)
-		}
-		var row struct{ Position, Changed int }
-		if e := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&row); e != nil {
-			return "", nil, e
-		}
-		if row.Position == len(g.Posts) {
-			return stop(fmt.Sprintf("✨ Updated Telegram links in %d of %d posts.", row.Changed, row.Position))
-		}
-		msg := decodePost(g.Posts[row.Position])
-		method, p, e := rewritePost(msg, g.Old, g.New)
-		if e != nil {
-			return stop("The post formatting could not be preserved. Check the selected posts.")
-		}
-		if method != "" {
-			out := s.api(ctx, method, p)
-			if !out.OK && out.Parameters.Wait > 0 {
-				return "wait", M{"due": retryDeadline(out.Parameters.Wait)}, nil
-			}
-			if !out.OK && !strings.Contains(out.Description, "message is not modified") {
-				return "", nil, errors.New("link edit not confirmed")
-			}
-			row.Changed++
-		}
-		return "wait", M{"position": row.Position + 1, "changed": row.Changed, "due": now}, nil
+		return s.linkWorkflow(ctx, v, action, m, g, show)
 	case "export":
 		if action != "owner:export" {
 			return show("Export", "Create a private JSON export of all saved post drafts.", []M{button("ᴇxᴘᴏʀᴛ", "owner:export")})
@@ -268,7 +246,19 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 			}
 			return stop("✨ The access message has been saved.")
 		}
-		return show("Access message", "Choose the message visitors receive when access is denied.", []M{button("ᴇᴅɪᴛ", "owner:write"), button("ʀᴇꜱᴇᴛ", "owner:reset")})
+		doc, e := s.general(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		var saved struct{ Text string }
+		raw, _ := json.Marshal(doc["non_user_message"])
+		if json.Unmarshal(raw, &saved) != nil {
+			_ = json.Unmarshal(raw, &saved.Text)
+		}
+		if saved.Text == "" {
+			saved.Text = fmt.Sprint(denial(uid)["text"])
+		}
+		return show("Access message", "Choose the message visitors receive when access is denied.\n\n"+html.EscapeString(saved.Text), []M{button("ᴇᴅɪᴛ", "owner:write"), button("ʀᴇꜱᴇᴛ", "owner:reset")})
 	case "access_settings":
 		doc, e := s.general(ctx)
 		if e != nil {
@@ -282,14 +272,46 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 			}
 		}
 		users := s.DB.Collection("bot_users")
+		if action == "owner:toggle" {
+			if _, e = users.UpdateMany(ctx, M{"added_by": 0, "blocked": M{"$ne": true}, "is_root_admin": M{"$ne": true}}, M{"$set": M{"active": public}}); e != nil {
+				return "", nil, e
+			}
+		}
+		if strings.HasPrefix(action, "owner:user:") {
+			id, _ := strconv.ParseInt(strings.TrimPrefix(action, "owner:user:"), 10, 64)
+			if id <= 0 || s.Owners[id] {
+				return stop("Choose a member account.")
+			}
+			g.Subject = id
+			g.Step = "member"
+		}
+		if action == "owner:extend" {
+			g.Step = "extend"
+		}
+		if action == "owner:unblock" && g.Subject > 0 && !s.Owners[g.Subject] {
+			_, err := users.UpdateOne(ctx, M{"telegram_id": g.Subject, "is_root_admin": M{"$ne": true}}, M{"$set": M{"active": true, "blocked": false, "added_by": uid, "expires_at": nil}})
+			if err != nil {
+				return "", nil, err
+			}
+			g.Step = "member"
+		}
+		if g.Step == "member" && action != "owner:block" && action != "owner:remove" {
+			return s.memberDetails(ctx, g.Subject, show)
+		}
 		if action == "owner:active" || action == "owner:blocked" {
+			_, err := users.UpdateMany(ctx, M{"active": true, "is_root_admin": M{"$ne": true}, "expires_at": M{"$type": "string", "$gt": "", "$lte": now.Format(time.RFC3339Nano)}}, M{"$set": M{"active": false}})
+			if err != nil {
+				return "", nil, err
+			}
+
 			query := M{"active": action == "owner:active", "is_root_admin": M{"$ne": true}}
 			cur, e := users.Find(ctx, query, options.Find().SetSort(bson.D{{Key: "telegram_id", Value: 1}}).SetLimit(100))
 			if e != nil {
 				return "", nil, e
 			}
 			defer cur.Close(ctx)
-			body := "Saved Telegram accounts matching this access status."
+			body := "Choose an account to review its access dates and saved drafts."
+			var rows [][]M
 			for cur.Next(ctx) {
 				var u struct {
 					ID int64 `bson:"telegram_id"`
@@ -297,17 +319,28 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 				if e = cur.Decode(&u); e != nil {
 					return "", nil, e
 				}
-				body += fmt.Sprintf("\n%d", u.ID)
+				if !s.Owners[u.ID] {
+					rows = append(rows, []M{{"text": fmt.Sprint(u.ID), "callback_data": fmt.Sprintf("owner:user:%d", u.ID)}})
+				}
 			}
 			if cur.Err() != nil {
 				return "", nil, cur.Err()
 			}
-			return show("Accounts", body, back)
+			return show("Accounts", body, append(rows, back)...)
 		}
 		if action == "owner:grant" || action == "owner:block" || action == "owner:remove" {
 			g.Step = strings.TrimPrefix(action, "owner:")
 		}
 		if g.Step != "home" {
+			if g.Step == "extend" {
+				if m == nil {
+					return show("Extend access", "Send the number of additional days, such as 30D. Use 0D for unlimited access.", back)
+				}
+				m.Text = fmt.Sprintf("%d %s", g.Subject, strings.TrimSpace(m.Text))
+			}
+			if (g.Step == "block" || g.Step == "remove") && g.Subject > 0 {
+				m = &Message{Text: fmt.Sprint(g.Subject)}
+			}
 			prompt := "Send the numeric Telegram ID of the account you want to update."
 			if g.Step == "grant" {
 				prompt = "Send a Telegram ID and duration, for example 123456 30D. Use 0D for unlimited access."
@@ -324,8 +357,12 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 				return show("Manage access", "Choose a valid Telegram ID that does not belong to an owner.", back)
 			}
 			key := M{"telegram_id": id, "is_root_admin": M{"$ne": true}}
+			if (g.Step == "block" || g.Step == "remove") && action != "owner:confirm" {
+				g.Subject = id
+				return show("Confirm access change", fmt.Sprintf("Confirm that you want to %s account %d. Its saved drafts will remain unchanged.", g.Step, id), []M{button("Confirm", "owner:confirm")}, back)
+			}
 			switch g.Step {
-			case "grant":
+			case "grant", "extend":
 				if len(parts) != 2 || !strings.HasSuffix(strings.ToUpper(parts[1]), "D") {
 					return show("Manage access", prompt, back)
 				}
@@ -335,14 +372,26 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 				}
 				var expiry any
 				if days > 0 {
-					expiry = now.AddDate(0, 0, days).Format(time.RFC3339Nano)
+					base := now
+					if g.Step == "extend" {
+						var user struct {
+							Expiry string `bson:"expires_at"`
+						}
+						if err := users.FindOne(ctx, key).Decode(&user); err != nil {
+							return "", nil, err
+						}
+						if end, err := time.Parse(time.RFC3339Nano, user.Expiry); err == nil && end.After(base) {
+							base = end
+						}
+					}
+					expiry = base.AddDate(0, 0, days).Format(time.RFC3339Nano)
 				}
-				_, e = users.UpdateOne(ctx, key, M{"$set": M{"active": true, "added_by": uid, "expires_at": expiry, "updated_at": now.Format(time.RFC3339Nano), "is_root_admin": false}, "$setOnInsert": M{"added_at": now.Format(time.RFC3339Nano)}}, options.UpdateOne().SetUpsert(true))
+				_, e = users.UpdateOne(ctx, key, M{"$set": M{"active": true, "blocked": false, "added_by": uid, "expires_at": expiry, "updated_at": now.Format(time.RFC3339Nano), "is_root_admin": false}, "$setOnInsert": M{"added_at": now.Format(time.RFC3339Nano)}}, options.UpdateOne().SetUpsert(true))
 				if e != nil {
 					return "", nil, e
 				}
 			case "block":
-				if _, e = users.UpdateOne(ctx, key, M{"$set": M{"active": false}}); e != nil {
+				if _, e = users.UpdateOne(ctx, key, M{"$set": M{"active": false, "blocked": true}}); e != nil {
 					return "", nil, e
 				}
 			case "remove":
@@ -352,6 +401,8 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 			default:
 				return stop("Start the command again.")
 			}
+			g.Step = "home"
+			g.Subject = 0
 			return show("Manage access", fmt.Sprintf("✨ Access settings have been updated for account %d.", id), back)
 		}
 		mode := "ᴏꜰꜰ"
@@ -421,4 +472,48 @@ func (s *Server) exportData(ctx context.Context, v Entry, mid int64) (string, M,
 	p["message_id"] = mid
 	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 	return "editMessageText", p, nil
+}
+
+func (s *Server) memberDetails(ctx context.Context, id int64, show ownerShow) (string, M, error) {
+	var u M
+	if err := s.DB.Collection("bot_users").FindOne(ctx, M{"telegram_id": id, "is_root_admin": M{"$ne": true}}).Decode(&u); err != nil {
+		return "", nil, err
+	}
+	field := func(k, def string) string {
+		if v := u[k]; v != nil && fmt.Sprint(v) != "" {
+			return html.EscapeString(fmt.Sprint(v))
+		}
+		return def
+	}
+	name := field("name", fmt.Sprint(id))
+	handle := strings.TrimPrefix(field("username", ""), "@")
+	if handle != "" {
+		name += " · @" + handle
+	}
+	body := fmt.Sprintf("<a href=\"tg://user?id=%d\">%s</a>\\nAdded · %s\\nSource · %s\\nExpires · %s\\nSaved drafts", id, name, field("added_at", "Unknown"), field("source", "Administrator"), field("expires_at", "Unlimited"))
+	cur, e := s.DB.Collection("drafts").Find(ctx, s.libraryFilter(id), options.Find().SetProjection(M{"data.name": 1}).SetLimit(20))
+	if e != nil {
+		return "", nil, e
+	}
+	defer cur.Close(ctx)
+	n := 0
+	for cur.Next(ctx) {
+		var row Draft
+		if err := cur.Decode(&row); err != nil {
+			return "", nil, err
+		}
+		n++
+		body += "\\n" + html.EscapeString(row.Data.Name)
+	}
+	if err := cur.Err(); err != nil {
+		return "", nil, err
+	}
+	if n == 0 {
+		body += " · None"
+	}
+	control := button("Block", "owner:block")
+	if u["active"] != true {
+		control = button("Unblock", "owner:unblock")
+	}
+	return show("Account details", body, []M{control, button("Extend", "owner:extend"), button("Remove", "owner:remove")}, []M{button("Back", "owner:home")})
 }

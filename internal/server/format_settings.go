@@ -259,7 +259,7 @@ func (s *Server) formatPanel(ctx context.Context, uid, mid int64, action string,
 	rows := [][]M{}
 	switches := f.switches()
 	for _, field := range formatFields {
-		label := "✚ " + field.label
+		label := field.label
 		if enabled, ok := switches[field.key]; ok {
 			label = field.label + " · ᴏғғ"
 			if enabled {

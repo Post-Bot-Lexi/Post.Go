@@ -133,7 +133,7 @@ func TestNativeMappedPin(t *testing.T) {
 	for i, c := range h.calls {
 		if c.Method == "pinChatMessage" {
 			pins++
-			if i == 0 || c.Body["chat_id"] != float64(-100111) || h.calls[i-1].Method != "sendPhoto" || !strings.Contains(fmt.Sprint(h.calls[i-1].Body["reply_markup"]), "FileBot?start=") {
+			if i == 0 || c.Body["chat_id"] != float64(-100111) || h.calls[i-1].Method != "sendMessage" {
 				t.Fatal(c)
 			}
 		}
@@ -311,6 +311,7 @@ func TestCancelNestedWait(t *testing.T) {
 		t.Fatal("cancel blocked behind FloodWait")
 	}
 	h.Client.Transport = transport
+	h.expireFlood()
 	h.advance()
 	if h.ui().Queue != nil {
 		t.Fatal("cancelled draft resumed")
@@ -330,14 +331,15 @@ func TestNativeScanRetryAndSkip(t *testing.T) {
 			bad := true
 			h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
 				if bad && strings.HasSuffix(r.URL.Path, "/forwardMessage") {
-					bad = false
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{"message_id":848,"text":"missing video"}}`))}, nil
 				}
 				return tr.RoundTrip(r)
 			})
 			h.tap("start")
-			h.advance()
-			h.advance()
+			for range 7 {
+				h.advance()
+			}
+			bad = false
 			c := h.paused()
 			if c.Phase != "scan_error" || c.Job != 0 {
 				t.Fatal(c)

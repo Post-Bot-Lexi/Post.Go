@@ -20,7 +20,7 @@ func TestFeatureAdmission(t *testing.T) {
 	}
 	for _, body := range []string{
 		update,
-		`{"update_id":491,"shared_widget_query":{"id":"sample","from":{"id":7},"data":"opaque"}}`,
+
 		`{"update_id":43,"channel_post":{"chat":{"id":-100123,"type":"channel"},"caption":"🌍","caption_entities":[{"type":"bold","offset":0,"length":2}],"reply_markup":{"inline_keyboard":[[{"text":"My style","url":"https://example.org"}]]}}}`,
 		`{"update_id":44,"edited_channel_post":{"chat":{"id":-100123,"type":"channel"},"document":{"file_id":"abc"}}}`,
 		`{"update_id":45,"callback_query":{"id":"x","from":{"id":7},"message":{"from":{"id":12},"chat":{"id":7,"type":"private"}}}}`,

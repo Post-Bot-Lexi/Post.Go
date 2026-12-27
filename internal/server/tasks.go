@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
 	"html"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 // Keep the UI in the same document as the current task list, so replacing a
 // panel and retiring its callbacks is one database operation.
 type taskSettings struct {
+	Titles          map[string]string `json:"chat_titles,omitempty"`
 	Audio, Branding string
 	Format          episodeFormat
 	Processing      []int64 `json:"change_chats"`
@@ -31,6 +33,7 @@ type taskSettings struct {
 type jobInput struct {
 	Edit                                         *postEdit
 	CoverOnly                                    bool
+	Batch                                        bool
 	LegacyID                                     string
 	LegacyUpdated                                time.Time
 	Snapshot                                     *taskSettings
@@ -66,6 +69,9 @@ type taskUI struct {
 	Queue        *workQueue
 }
 type deliveryCursor struct {
+	Prepared                                 []deliveryCursor `bson:"prepared,omitempty"`
+	PinFailed, Gap                           bool
+	PhotoID                                  string
 	Nonce, Page                              string
 	Missing                                  auto.Slot
 	CheckFirst, CheckLast                    int64
@@ -162,15 +168,15 @@ func (q *workQueue) view(uid int64, note string) M {
 		add("ᴄᴏɴᴛɪɴᴜᴇ", "resume")
 		add("ʀᴇᴍᴏᴠᴇ ᴀʟʟ ꜱᴀᴠᴇᴅ ᴛᴀꜱᴋꜱ", "discard")
 	case "reuse":
-		body = fmt.Sprintf("Reuse the previous destinations or choose new chats for this task.\nPrevious destinations · %v", j.Final)
+		body = "Reuse the previous destinations or choose new chats for this task.\nPrevious destinations · " + chatList(j.Final, q.Config.Titles)
 		add("ʀᴇᴜꜱᴇ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "reuse")
-		add("✚ ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "different")
+		add("ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "different")
 		back()
 	case "import":
 		title = "Saved Auto tasks"
 		body = fmt.Sprintf("Found %d queued tasks. Stop the Python service before importing. Each task will use its saved destinations and original report message. Use /cancel to leave the queue untouched.", len(q.Pending))
 		for i, row := range q.Pending {
-			body += fmt.Sprintf("\nTask %d · %d–%d · %v → %v", i+1, row.First, row.Last, row.Processing, row.Final)
+			body += fmt.Sprintf("\nTask %d · %d–%d · %v → %v", i+1, row.First, row.Last, chatList(row.Processing, q.Config.Titles), chatList(row.Final, q.Config.Titles))
 			if len(body) > 3200 {
 				break
 			}
@@ -184,7 +190,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			body = "Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination."
 		}
 		for _, id := range q.Setup.Selected {
-			body += fmt.Sprintf("\n%d", id)
+			body += "\n" + chatList([]int64{id}, q.Config.Titles)
 		}
 		if note != "" {
 			body = note + "\n" + body
@@ -215,6 +221,14 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "details":
 		body = "Send the poster with the season details and episode count in its caption."
 		back()
+	case "optional_cover":
+		body = "Send a photo or image document as the video cover, or type None to keep the original."
+		back()
+	case "quality_mode":
+		body = "Choose Batch to group episodes by resolution or Multiple to cycle resolutions for each episode."
+		add("Batch", "batch")
+		add("Multiple", "multiple")
+		back()
 	case "cover":
 		body = "Send a cover photo or a new caption. Type None to retain the original caption."
 	case "starters":
@@ -243,6 +257,9 @@ func (q *workQueue) view(uid int64, note string) M {
 		back()
 	case "bulk":
 		body = fmt.Sprintf("Send Telegram links labelled with the episode and quality. Saved links · %d", len(j.Manual))
+		if slot, ok := j.nextLink(); ok {
+			body += fmt.Sprintf("\nNext link · Episode %02d · %sp", slot.Episode, slot.Quality)
+		}
 		add("ᴅᴏɴᴇ", "done")
 		back()
 	case "link_first":
@@ -276,19 +293,19 @@ func (q *workQueue) view(uid int64, note string) M {
 				body += fmt.Sprintf("\nVideo range · %d–%d", j.LinkFirst, j.LinkLast)
 			}
 		}
-		if q.Kind == "change" {
+		if q.Kind == "change" || q.Kind == "anime" {
 			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "qualities")
 		}
 		if q.Kind == "auto" || q.Kind == "anime" || strings.HasPrefix(q.Kind, "copy_") {
 			add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "final_chats")
 			if len(j.Final) > 0 {
-				body += fmt.Sprintf("\nDestinations · %v", j.Final)
+				body += "\nDestinations · " + chatList(j.Final, q.Config.Titles)
 			}
 		}
 		add("ꜱᴛᴀʀᴛ", "start")
 		if strings.HasPrefix(q.Kind, "copy_") {
 			add("ᴜꜱᴇ ʟᴀꜱᴛ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "same")
-			add("✚ ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "other")
+			add("ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "other")
 		} else {
 			add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
 		}
@@ -516,6 +533,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				j.Edit.Buttons = taskBody(&current)
 			}
 			prev := q.Step
+			if prev == "video_cover" && action == "" && m != nil && m.Document != nil && j.editVideo() {
+				if photo := s.coverID(ctx, uid, *m); photo != "" {
+					input := *m
+					input.Photo = []fileInfo{{ID: photo}}
+					input.Document = nil
+					m = &input
+				}
+			}
 			note = q.editInput(j, action, m)
 			if j.Edit != nil && j.Edit.Space != "" && m != nil && q.Step == "ready" && strings.HasPrefix(note, "✨") {
 				data := j.editData()
@@ -586,7 +611,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						break
 					}
 				}
-				if job.LinkLast > 0 && (job.LinkLast-job.LinkFirst+1 != int64(max(1, job.Repeat)*len(job.Keys)) || q.Config.Links >= 0) {
+				if job.LinkLast > 0 && (job.LinkLast < job.LinkFirst || len(job.Keys) == 0 || q.Config.Links >= 0) {
 					note = "Check your video range and links channel."
 					break
 				}
@@ -614,6 +639,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		case action == "final_chats" && q.Step == "ready" && (q.Kind == "anime" || q.Kind == "auto" || strings.HasPrefix(q.Kind, "copy_")):
 			q.Step = "choose_final"
 			q.Setup.Selected = nil
+		case q.Step == "quality_mode" && (action == "batch" || action == "multiple"):
+			j.Batch = action == "batch"
+			q.Step = "quality_setup"
 		case action == "quality_setup" && q.Kind == "change" && q.Step == "first":
 			q.Step = "quality_setup"
 		case action == "destinations" && q.Kind == "change" && q.Step == "first":
@@ -674,6 +702,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				} else {
 					q.Step = "first"
 				}
+			case "optional_cover", "quality_mode":
+				q.Step = "cover"
 			case "quality_setup", "stream":
 				q.Step = "first"
 			case "link_last":
@@ -736,7 +766,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			}
 		case action == "repeat" && q.Kind == "anime" && q.Step == "ready" && len(j.Posts) > j.Intro:
 			q.Step = "repeat"
-		case action == "qualities" && q.Kind == "change" && q.Step == "ready":
+		case action == "qualities" && (q.Kind == "change" || q.Kind == "anime") && q.Step == "ready":
 			q.Step = "qualities"
 		case action == "posts" && q.Step == "starters":
 			j.Intro = len(j.Posts)
@@ -747,6 +777,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				q.Setup.Selected = nil
 			}
 			q.newJob()
+		case q.Step == "ready" && len(q.Jobs) >= 100 && (action == "add" || action == "" && m != nil):
+			note = "Start the current queue before adding more than 100 tasks."
 		case action == "add" && q.Step == "ready":
 			q.newJob()
 			if strings.HasPrefix(q.Kind, "copy_") {
@@ -805,11 +837,20 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					if s.selectDestination(ctx, &q.Setup, uid, request, ref, 10) != nil {
 						note = "Check the chat, permissions and selection limit."
 					} else {
+						if q.Config.Titles == nil {
+							q.Config.Titles = map[string]string{}
+						}
+						q.Config.Titles[fmt.Sprint(q.Setup.Selected[len(q.Setup.Selected)-1])] = q.Setup.Title
 						note = "✨ Destination added."
 					}
 				}
 			case "bulk":
 				items, e := linkInputs(m, q.Config.Helpers)
+				if e != nil && len(j.Keys) > 0 && fileLink.MatchString(strings.TrimSpace(m.Text)) {
+					if slot, ok := j.nextLink(); ok {
+						items, e = linkInputs(&Message{Text: fmt.Sprintf("Episode %d %sp %s", slot.Episode, slot.Quality, m.Text)}, q.Config.Helpers)
+					}
+				}
 				if e != nil || !j.addLinks(items) {
 					note = "Check the helper, episode and quality. Each slot needs a unique link."
 				} else {
@@ -824,7 +865,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					j.LinkFirst = id
 					j.LinkLast = 0
 					q.Step = "link_last"
-				} else if len(j.Keys) == 0 || chat != j.LinkChat || id < j.LinkFirst || id-j.LinkFirst >= 10000 || (id-j.LinkFirst+1)%int64(len(j.Keys)) != 0 {
+				} else if len(j.Keys) == 0 || chat != j.LinkChat || id < j.LinkFirst || id-j.LinkFirst >= 10000 {
 					note = "Choose a complete range with all video qualities."
 				} else {
 					j.LinkLast = id
@@ -847,6 +888,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				if len(parts) == 3 {
 					shift, _ = strconv.Atoi(parts[2])
 				}
+				if j.Batch && q.Step == "quality_setup" && shift < 1 {
+					note = "Include the batch size after the first and last resolutions."
+					break
+				}
 				if len(parts) < 2 || len(parts) > 3 || len(parts) == 3 && (shift < 1 || shift > 10000) || slices.Index(names, parts[0]) < 0 || slices.Index(names, parts[1]) < slices.Index(names, parts[0]) {
 					note = "Choose a valid range in ascending order."
 				} else {
@@ -859,9 +904,33 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						q.Step = "ready"
 					}
 				}
-			case "cover":
-				j.Cover = taskBody(m)
+			case "cover", "optional_cover":
+				input := *m
+				none := strings.EqualFold(strings.TrimSpace(m.Text), "none")
+				if q.Step == "optional_cover" {
+					if !none && !imageCover(m) {
+						note = "Send a cover photo, an image document or None."
+						break
+					}
+					previous := decodePost(j.Cover)
+					input.Caption, input.Entities = previous.Text, previous.TextEntities
+					input.Text = ""
+					input.TextEntities = nil
+				} else if !none && !imageCover(m) && m.Text == "" {
+					note = "Send a new caption, cover image or None."
+					break
+				}
+				if len([]rune(input.Caption+input.Text)) > 1024 {
+					note = "Keep the new caption within 1,024 characters."
+					break
+				}
+				j.Cover = taskBody(&input)
 				q.Step = "first"
+				if input.Text != "" && !none {
+					q.Step = "optional_cover"
+				} else if strings.Contains(strings.ToLower(input.Caption), "{quality") || strings.Contains(strings.ToLower(input.Caption), "{fullquality") {
+					q.Step = "quality_mode"
+				}
 			case "edit_target", "edit_content":
 				q.Revision = v.Seq
 				note = s.openEdit(ctx, uid, q, j, m)
@@ -919,8 +988,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					}
 				}
 			case "details":
-				if len(m.Photo) == 0 || m.Caption == "" {
-					note = "The poster needs a caption."
+				if _, err := caption.Parse(m.Caption); err != nil || !imageCover(m) {
+					note = "Send a poster with a valid title, season and episode count in its caption."
 				} else {
 					j.Cover = taskBody(m)
 					q.Step = "ready"
@@ -938,6 +1007,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				j.Cover = taskBody(m)
 				q.Step = "ready"
 			case "starters", "posts", "direct":
+				if q.Kind == "anime" && (q.Step == "starters" && len(j.Posts) >= 20 || q.Step == "posts" && len(j.Posts)-j.Intro >= 5) {
+					note = "Each task supports up to 20 starters and five template posts."
+					break
+				}
 				j.Posts = append(j.Posts, taskBody(m))
 				keep = true
 			}
@@ -963,7 +1036,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		// the worker while this exact slash command waits for its deadline.
 		out = s.api(ctx, method, p)
 		if !out.OK && out.Parameters.Wait > 0 {
-			s.finish(ctx, v, "ready", M{"due": retryDeadline(out.Parameters.Wait)})
+			s.finish(ctx, v, "ready", M{"due": out.retryAt()})
 			return true
 		}
 	} else {

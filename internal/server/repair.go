@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"slices"
 	"strings"
@@ -41,7 +42,7 @@ func missingSlot(labels auto.Labels, src []auto.Source, keys []string) (auto.Slo
 	return auto.Slot{}, 0, false
 }
 func (f episodeFormat) accepts(m Message) bool {
-	return m.Video != nil && m.Video.ID != "" || m.Document != nil && m.Document.ID != "" && strings.HasPrefix(strings.ToLower(m.Document.Mime), "video/") && (f.AllowDocuments == nil || *f.AllowDocuments)
+	return m.Video != nil && m.Video.ID != "" || m.Document != nil && m.Document.ID != "" && session.VideoDocument(m.Document.Mime, m.Document.Name) && (f.AllowDocuments == nil || *f.AllowDocuments)
 }
 func (x *execution) validateAuto() bool {
 	c := &x.c
@@ -61,6 +62,11 @@ func (x *execution) validateAuto() bool {
 		if slot.Episode > 0 && (first == 0 || slot.Episode < first) {
 			first = slot.Episode
 		}
+	}
+	if c.Gap && first == 0 {
+		c.Phase = "scan_error"
+		x.pauseForInput("", 0)
+		return false
 	}
 	c.Offset = max(0, first-1)
 	f := x.q.Config.Format
@@ -105,7 +111,7 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 	job := q.Jobs[c.Job]
 	if c.Page != "" {
 		if c.Page == "range" {
-			if a, b, ok := parseBounds(m.Text); ok {
+			if a, b, ok := s.repairBounds(ctx, m, q.Config.Links); ok {
 				c.CheckFirst = a
 				c.CheckLast = b
 				c.Phase = "recheck"
@@ -159,7 +165,10 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 		return
 	}
 	// Synthetic position for the scanner only. Delivery reuses the supplied file ID.
-	pos := job.First + int64(len(c.Sources))
+	pos := job.Last + 1
+	for _, src := range c.Sources {
+		pos = max(pos, src.ID+1)
+	}
 	c.Sources = append(c.Sources, auto.Source{Chat: job.Chat, ID: pos, Caption: m.Caption})
 	res, e := s.inbox().UpdateOne(ctx, query, M{"$set": M{"state": "ready", "progress": c, "due": time.Now(), fmt.Sprintf("videos.%d", pos): taskBody(m)}, "$unset": M{"missing": "", "season": ""}})
 	if e != nil || res.ModifiedCount != 1 {
@@ -188,7 +197,8 @@ func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query 
 	job.Keys = keys
 	job.Repeat = len(c.Receipts) / len(keys)
 	job.Manual = c.Resolved
-	items, e := linkInputs(m, q.Config.Helpers)
+	labels, _ := q.Config.Format.labels()
+	items, e := linkInputs(m, q.Config.Helpers, labels)
 	valid := e == nil
 	for i := range items {
 		items[i].Episode -= c.Offset
@@ -231,4 +241,24 @@ func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query 
 		s.cleanAuto(ctx, v.User, job.Mid, m.ID)
 	}
 	s.finish(ctx, v, "done", M{})
+}
+
+func (s *Server) repairBounds(ctx context.Context, m *Message, channel int64) (int64, int64, bool) {
+	if m.OriginID < 0 {
+		return m.OriginMessage, m.OriginMessage, m.OriginID == channel && m.OriginMessage > 0
+	}
+	parts := strings.Fields(m.Text)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	for i, v := range parts {
+		if postRef.MatchString(v) {
+			chat, id := s.bounds(ctx, &Message{Text: v})
+			if chat != channel || id <= 0 {
+				return 0, 0, false
+			}
+			parts[i] = fmt.Sprint(id)
+		}
+	}
+	return parseBounds(strings.Join(parts, " "))
 }

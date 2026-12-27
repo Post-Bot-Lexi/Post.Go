@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action string, m *Message, d Draft) (string, M, error) {
@@ -74,7 +75,10 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		if m != nil {
 			value = strings.TrimSpace(m.Text)
 		}
-		if value == "" || op == "text" && len([]rune(value)) > 64 || op == "copy" && len([]rune(value)) > 256 || op == "url" && !validPostLink(value) {
+		if op == "url" {
+			value = normalizeLink(value)
+		}
+		if value == "" || op == "text" && len([]rune(value)) > 64 || op == "copy" && len([]rune(value)) > 256 || op == "url" && !strings.EqualFold(value, "none") && !validPostLink(value) {
 			prompt := map[string]string{"text": "Send a label of up to 64 characters.", "url": "Send a valid URL.", "copy": "Send up to 256 characters to copy."}
 			_, p, _ := show(prompt[op], back)
 			p["_flow"] = conversation{Step: "layout_" + action, Link: id}
@@ -82,18 +86,14 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		}
 		switch op {
 		case "text":
-			b.Text = value
-			if item, ok := extraFromMessage(m); ok {
-				for _, entity := range item.Entities {
-					if icon, ok := entity["custom_emoji_id"].(string); ok && icon != "" {
-						b.Icon, b.Icons = icon, nil
-						break
-					}
-				}
-			}
+			b.Text, b.Icon = buttonLabel(m, value)
+			b.Icons = nil
 		case "copy":
 			b.Kind, b.URL, b.Copy, b.Callback, b.Data = "copy", "", value, "", ""
 		case "url":
+			if strings.EqualFold(value, "none") {
+				value = ""
+			}
 			b.Kind, b.URL, b.Copy, b.Callback, b.Data = "url", value, nil, "", ""
 		}
 	default:
@@ -107,7 +107,11 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 	if _, err := store.UpdateOne(ctx, key, M{"$set": fields}); err != nil {
 		return "", nil, err
 	}
-	method, p, err := s.layout(ctx, uid, mid, id, "main", nil)
+	target := "main"
+	if op != "delete" && op != "remove" && i < len(items) {
+		target = fmt.Sprintf("one-%d-menu", i)
+	}
+	method, p, err := s.layout(ctx, uid, mid, id, target, nil)
 	if err == nil {
 		p["_live"] = id
 		if strings.HasPrefix(id, "edit_") {
@@ -115,4 +119,23 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		}
 	}
 	return method, p, err
+}
+
+func buttonLabel(m *Message, label string) (string, string) {
+	if item, ok := extraFromMessage(m); ok {
+		for _, e := range item.Entities {
+			icon, _ := e["custom_emoji_id"].(string)
+			if icon == "" || fmt.Sprint(e["offset"]) != "0" {
+				continue
+			}
+			n, _ := strconv.Atoi(fmt.Sprint(e["length"]))
+			r := utf16.Encode([]rune(label))
+			if n > 0 && n < len(r) && !(r[n] >= 0xdc00 && r[n] <= 0xdfff) {
+				if text := strings.TrimSpace(string(utf16.Decode(r[n:]))); text != "" {
+					return text, icon
+				}
+			}
+		}
+	}
+	return label, ""
 }

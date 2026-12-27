@@ -89,7 +89,7 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 		c.Phase = "skipped"
 		resume = true
 	case op == "retry" && c.Page == "" && (c.Phase == "scan_error" || c.Phase == "validate") && c.Sent == 0 && len(c.Receipts) == 0:
-		c = deliveryCursor{Job: c.Job, Phase: "probe"}
+		c = deliveryCursor{Job: c.Job, Phase: "probe", Prepared: c.Prepared}
 		resume = true
 	case !links:
 		return

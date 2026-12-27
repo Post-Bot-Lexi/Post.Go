@@ -144,12 +144,13 @@ func expandPost(text string, raw []byte, index, stage int) (string, []M, error) 
 	if len(raw) > 0 && json.Unmarshal(raw, &entities) != nil {
 		return "", nil, errors.New("invalid entities")
 	}
+	stage = max(0, min(3, stage))
 	short := []string{"480p", "720p", "1080p", "4K"}[stage]
 	long := short + " [" + []string{"SD", "HD", "FHD", "UHD"}[stage] + "]"
 	result, spans := renderTemplate(&formatTemplate{Text: text, Entities: entities}, map[string]string{"quality": short, "qualityD": long, "fullquality": "𝐐ᴜᴀʟɪᴛʏ: " + short, "fullqualityD": "𝐐ᴜᴀʟɪᴛʏ: " + long}, index)
 	return result, spans, nil
 }
-func renderTemplate(t *formatTemplate, vars map[string]string, index int) (string, []M) {
+func renderTemplate(t *formatTemplate, vars map[string]string, index int, offsets ...int) (string, []M) {
 	type change struct{ a, b, n int }
 	var spans []change
 	var out strings.Builder
@@ -165,7 +166,11 @@ func renderTemplate(t *formatTemplate, vars map[string]string, index int) (strin
 			val, ok = vars[canonical]
 		}
 		if count := countToken.FindStringSubmatch(canonical); count != nil {
-			val, ok = countValue(count, index), true
+			pos := index
+			if len(offsets) > 0 && strings.Trim(count[2], "0") != "" {
+				pos -= offsets[0]
+			}
+			val, ok = countValue(count, pos), true
 		}
 		if !ok {
 			continue
@@ -214,12 +219,15 @@ func renderTemplate(t *formatTemplate, vars map[string]string, index int) (strin
 	}
 	return out.String(), entities
 }
-func (c taskSettings) applyFormat(p M, cover Message, part string, index, slot int) error {
+func (c taskSettings) applyFormat(p M, cover Message, part string, index, slot int, offsets ...int) error {
 	d, e := caption.Parse(cover.Caption)
 	if e != nil {
 		return e
 	}
 	f := c.Format
+	if slot < 0 || slot >= len(f.Qualities) {
+		return errors.New("invalid quality slot")
+	}
 	q := f.Qualities[slot]
 	var names []string
 	for _, row := range f.Qualities {
@@ -250,7 +258,7 @@ func (c taskSettings) applyFormat(p M, cover Message, part string, index, slot i
 		p["reply_markup"] = M{"inline_keyboard": tmpl.Buttons}
 	}
 	vars := map[string]string{"title": d.Title, "season": d.Season, "episodes": d.Episodes, "episode": ep, "audio": c.Audio, "branding": c.Branding, "qualities": all, "quality": q.Name, "qualityD": q.Caption, "fullquality": "𝐐ᴜᴀʟɪᴛʏ: " + q.Name, "fullqualityD": "𝐐ᴜᴀʟɪᴛʏ: " + q.Caption, "resolution": q.Key + "p"}
-	text, entities := renderTemplate(tmpl, vars, index)
+	text, entities := renderTemplate(tmpl, vars, index, offsets...)
 	if text == "" || field == "caption" && len([]rune(text)) > 1024 {
 		return errors.New("invalid template")
 	}
@@ -273,7 +281,7 @@ func (i extraItem) request(dest int64) (string, M, error) {
 	} else {
 		p[i.Kind] = i.ID
 	}
-	if i.Text != "" {
+	if i.Text != "" && i.Kind != "sticker" && i.Kind != "video_note" {
 		p[content] = i.Text
 		if len(i.Entities) > 0 {
 			p[entities] = i.Entities

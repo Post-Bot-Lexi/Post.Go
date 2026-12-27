@@ -39,6 +39,7 @@ func TestPromoWait(t *testing.T) {
 	if e != nil || v.Key != "" || d < 40*time.Second || d > 45*time.Second+time.Millisecond {
 		t.Fatal(v, d, e, h.calls)
 	}
+	h.expireFlood()
 	if _, e = h.inbox().UpdateOne(t.Context(), M{"state": "ready"}, M{"$set": M{"due": time.Now().Add(-time.Second)}}); e != nil {
 		t.Fatal(e)
 	}
@@ -70,6 +71,7 @@ func TestPromoReview(t *testing.T) {
 	if h.inbox().FindOne(t.Context(), M{"state": "review", "uncertain": true}).Err() != nil || len(h.calls) != 2 || h.calls[1].Method != "editMessageText" {
 		t.Fatal(h.calls)
 	}
+	h.expireFlood()
 	h.command("/cancel")
 	if h.inbox().FindOne(t.Context(), M{"state": "held"}).Err() != nil {
 		t.Fatal("lost evidence")
@@ -79,6 +81,7 @@ func TestPromoCancel(t *testing.T) {
 	h, step := broadcastFixture(t)
 	h.fail = `{"ok":false,"parameters":{"retry_after":45}}`
 	step()
+	h.expireFlood()
 	h.command("/cancel")
 	if e := h.Init(t.Context()); e != nil {
 		t.Fatal(e)

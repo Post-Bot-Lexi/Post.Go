@@ -50,7 +50,7 @@ func (s *Server) recoverNative(ctx context.Context, uid int64) bool {
 			return true
 		}
 		out := s.api(ctx, "editMessageText", p)
-		if out.OK || out.Parameters.Wait <= 0 || !waitUntil(ctx, retryDeadline(out.Parameters.Wait)) {
+		if out.OK || out.Parameters.Wait <= 0 || !waitUntil(ctx, out.retryAt()) {
 			break
 		}
 	}
@@ -139,4 +139,11 @@ func (s *Server) returnHome(ctx context.Context, v Entry, mid int64, q *workQueu
 	if e == nil && r.ModifiedCount == 1 {
 		state = "done"
 	}
+}
+
+func (s *Server) legacyNotice(ctx context.Context, uid int64) time.Time {
+	if pending, err := s.hasCheckpoint(ctx, uid); err == nil && pending {
+		return s.notifyCheckpoint(ctx, uid, inputs{Key: fmt.Sprintf("%d:%d", s.Bot, uid)})
+	}
+	return time.Time{}
 }

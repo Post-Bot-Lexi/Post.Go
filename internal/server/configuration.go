@@ -7,6 +7,7 @@ import (
 	"html"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -88,6 +89,7 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 	if e != nil {
 		return nil, e
 	}
+	titles := chatTitles(doc)
 	if key == "auto_settings" && s.NativeQueues {
 		raw, err := json.Marshal(doc)
 		if err != nil {
@@ -121,7 +123,7 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		if err != nil {
 			return nil, err
 		}
-		if account == 0 && !hasSetting(doc["helpers"]) && !hasSetting(doc["links_chat"]) {
+		if account == 0 {
 			body += "\nVerify the MTProto account first."
 			keys = nil
 		}
@@ -145,13 +147,27 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 			body += fmt.Sprintf("\n%s · %d/%d", name, n, f.Limit)
 			if exists {
 				for i, id := range strings.Fields(value) {
-					body += fmt.Sprintf("\n%d. %s", i+1, html.EscapeString(id))
+					label := id
+					if titles[id] != "" {
+						label = titles[id]
+					}
+					body += fmt.Sprintf("\n%d. %s", i+1, html.EscapeString(label))
+					if f.Limit > 1 {
+						path := fmt.Sprintf(":%s:%s:%d", key, k, i)
+						rows = append(rows, []M{button(fmt.Sprintf("Replace %d", i+1), "cfg"+path), button(fmt.Sprintf("Remove %d", i+1), "clr"+path)})
+					}
 				}
 			}
 		} else {
 			body += "\n" + name + " · " + html.EscapeString(value)
 		}
-		rows = append(rows, row)
+		if exists && f.Limit > 1 {
+			if len(strings.Fields(value)) < f.Limit {
+				rows = append(rows, []M{button("Add "+name, "cfg:"+key+":"+k)})
+			}
+		} else {
+			rows = append(rows, row)
+		}
 	}
 	if key == "anime_settings" || key == "file_bots_settings" || key == "auto_settings" {
 		rows = append(rows, []M{button("MTProto setup", "mtproto_settings")})
@@ -164,7 +180,15 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 }
 func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action string, m *Message) (string, M, error) {
 	key, k, mode := action, "", ""
-	if parts := strings.Split(action, ":"); len(parts) == 3 {
+	index := -1
+	if parts := strings.Split(action, ":"); len(parts) == 3 || len(parts) == 4 {
+		if len(parts) == 4 {
+			var err error
+			index, err = strconv.Atoi(parts[3])
+			if err != nil || index < 0 {
+				return "", nil, nil
+			}
+		}
 		mode, key, k = parts[0], parts[1], parts[2]
 		if mid == 0 || !slices.Contains(pages[key].Fields, k) {
 			return "", nil, nil
@@ -177,7 +201,30 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 		switch mode {
 		case "clr":
 			value = ""
-			if field.Limit > 1 || k == "helpers" {
+			if index >= 0 {
+				doc, err := s.installation(ctx)
+				if err != nil {
+					return "", nil, err
+				}
+				var cfg taskSettings
+				raw, _ := json.Marshal(doc)
+				if err = json.Unmarshal(raw, &cfg); err != nil {
+					return "", nil, err
+				}
+				if key == "auto_settings" && s.NativeQueues {
+					if err = s.autoSnapshot(ctx, doc, &cfg); err != nil {
+						return "", nil, err
+					}
+				}
+				ids := cfg.Processing
+				if k == "anime_chats" {
+					ids = cfg.Final
+				}
+				if index >= len(ids) {
+					return "", nil, nil
+				}
+				value = slices.Delete(ids, index, index+1)
+			} else if field.Limit > 1 || k == "helpers" {
 				value = []int64{}
 			} else if field.Limit == 1 {
 				value = int64(0)
@@ -256,4 +303,22 @@ func (s *Server) autoSnapshot(ctx context.Context, d M, c *taskSettings) error {
 		return e
 	}
 	return json.Unmarshal(b, c)
+}
+
+func chatTitles(doc M) map[string]string {
+	var titles map[string]string
+	raw, _ := json.Marshal(doc["chat_titles"])
+	_ = json.Unmarshal(raw, &titles)
+	return titles
+}
+func chatList(ids []int64, titles map[string]string) string {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		label := fmt.Sprint(id)
+		if title := titles[label]; title != "" {
+			label = title
+		}
+		names = append(names, html.EscapeString(label))
+	}
+	return strings.Join(names, ", ")
 }

@@ -84,6 +84,15 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		set["data.name_entities"] = item.Entities
 	case "title", "normal_title":
 		if m == nil && op == "title" {
+			var current Draft
+			if err := col.FindOne(ctx, key).Decode(&current); err != nil {
+				return "", nil, err
+			}
+			if current.Data.Single != nil || len(current.Data.Items) > 0 || s.editorURL() == "" {
+				p := panel(uid, "Title", "Use Normal Title to edit the formatted text for this post.", []M{button("Normal Title", "postop:normal_title:"+id)}, back)
+				p["_flow"] = conversation{Step: "postop:title", Link: id}
+				return show(p, nil)
+			}
 			virtual, description := editorButton(&postEdit{Space: id, EditorURL: s.editorURL()}, func(label, action string) M { return button(label, "postop:title:"+id) })
 			p := panel(uid, "Title", description, []M{button("Normal Title", "postop:normal_title:"+id)}, []M{virtual}, back)
 			p["_flow"] = conversation{Step: "postop:title", Link: id}
@@ -109,10 +118,14 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 	case "media":
 		return show(panel(uid, "Post media", "Choose a normal media attachment or embed an image or video using its link.", []M{button("ɴᴏʀᴍᴀʟ ᴍᴇᴅɪᴀ", "postop:normal:"+id), button("ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "lay:url:"+id)}, []M{button("ᴀᴜᴛᴏ", "postop:auto:"+id), button("ᴀʟʙᴜᴍ", "postop:album:"+id), button("ꜱᴇᴘᴀʀᴀᴛᴇ", "postop:separate:"+id)}, []M{button("ʀᴇᴍᴏᴠᴇ ᴍᴇᴅɪᴀ", "postop:clear:"+id)}, back), nil)
 	case "cover":
-		if m == nil || len(m.Photo) == 0 {
+		if m == nil || !imageCover(m) {
 			return ask("Video cover", "Send a cover photo to keep the original video and its caption.")
 		}
-		set["data.video_cover_id"] = m.Photo[len(m.Photo)-1].ID
+		id := s.coverID(ctx, uid, *m)
+		if id == "" {
+			return ask("Video cover", "Send a valid image document or photo for the video cover.")
+		}
+		set["data.video_cover_id"] = id
 	case "normal", "clear":
 		if op == "normal" {
 			back = []M{button("❮❮ ʙᴀᴄᴋ", "postop:media:"+id)}
@@ -131,7 +144,11 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 				return "", nil, err
 			}
 			if d.Data.Format != "" || d.Data.Mode == "rich" || d.Data.Embed != "" {
-				return show(panel(uid, "Normal media", "Use the Virtual Editor to add media to a rich post without losing its formatting.", back), nil)
+				for _, field := range strings.Fields("embed_url rich_title_format rich_title_content rich_title_title_html buttons_mode") {
+					set["data."+field] = ""
+				}
+				set["data.rich_media"] = nil
+				set["data.rich_is_rtl"] = false
 			}
 			set["data.media_items"] = []M{{"type": item.Kind, "file_id": item.ID}}
 		} else {
@@ -158,7 +175,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		data["title_count"] = 0
 		data["targets"] = []M{}
 		now := time.Now().UTC()
-		_, e := col.UpdateOne(ctx, s.scope(uid, next), M{"$setOnInsert": M{"created_at": now, "updated_at": now, "data": data}}, options.UpdateOne().SetUpsert(true))
+		_, e := col.UpdateOne(ctx, s.draftKey(uid, next), M{"$setOnInsert": M{"created_at": now, "updated_at": now, "data": data}}, options.UpdateOne().SetUpsert(true))
 		if e != nil {
 			return "", nil, e
 		}
@@ -184,7 +201,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 			}
 			body = "✨ Template saved. " + body
 		}
-		cur, e := templates.Find(ctx, libraryFilter(uid, s.Bot), options.Find().SetProjection(M{"id": 1, "name": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}}).SetLimit(18))
+		cur, e := templates.Find(ctx, s.libraryFilter(uid), options.Find().SetProjection(M{"id": 1, "name": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}}).SetLimit(18))
 		if e != nil {
 			return "", nil, e
 		}
@@ -193,9 +210,9 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		if e := cur.All(ctx, &saved); e != nil {
 			return "", nil, e
 		}
-		rows := [][]M{{button("✚ ꜱᴀᴠᴇ ᴛᴇᴍᴘʟᴀᴛᴇ", "postop:save:"+id)}}
+		rows := [][]M{{button("ꜱᴀᴠᴇ ᴛᴇᴍᴘʟᴀᴛᴇ", "postop:save:"+id)}}
 		for _, t := range saved {
-			rows = append(rows, []M{button(smallLabel(t.Name), "apply:"+t.ID)})
+			rows = append(rows, []M{M{"text": t.Name, "callback_data": "apply:" + t.ID}})
 		}
 		p := panel(uid, "Post templates", body, append(rows, back)...)
 		p["_flow"] = conversation{Step: "templates", Link: id}

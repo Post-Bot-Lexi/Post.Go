@@ -33,6 +33,7 @@ func TestMediaSequenceCheckpoints(t *testing.T) {
 	if wait := h.advance(); wait < 95*time.Second {
 		t.Fatal(wait)
 	}
+	h.expireFlood()
 	if _, e := h.inbox().UpdateOne(ctx, M{"state": "ready"}, M{"$set": M{"due": time.Now()}}); e != nil {
 		t.Fatal(e)
 	}

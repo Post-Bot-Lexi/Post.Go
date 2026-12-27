@@ -51,7 +51,7 @@ func main() {
 	if s.Init(ctx) != nil {
 		log.Fatal("database initialization failed")
 	}
-	srv := http.Server{Addr: "0.0.0.0:" + c.Port, Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 180 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := http.Server{Addr: "0.0.0.0:" + c.Port, Handler: s.Routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 360 * time.Second, IdleTimeout: 60 * time.Second}
 	listener, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		log.Fatal("listener failed")
