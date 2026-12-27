@@ -101,14 +101,15 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 				description = "Remove the attached media before opening the Virtual Editor."
 			}
 			if op == "virtual" && virtual["web_app"] == nil {
-				title := "The Render HTTPS URL is not configured for the Virtual Editor."
+				title := "Virtual Editor unavailable"
+				body := "Set the Render HTTPS URL in hosting before opening the editor for this post."
 				rows := [][]M{{button("Back", "postop:title:"+id)}}
 				if current.Data.Single != nil || len(current.Data.Items) > 0 {
-					title = "Remove the attached media before opening Virtual Editor."
+					title = "Virtual Editor needs a media-free draft"
+					body = "Remove the attached media to continue editing this post in the Virtual Editor."
 					rows = append([][]M{{button("Remove Media", "postop:clear:"+id)}}, rows...)
 				}
-				p := settingsPanel(uid, title, "", rows...)
-				p["text"] = "<u><b>" + panelHeading(title) + "</b></u>"
+				p := settingsPanel(uid, title, body, rows...)"
 				return show(p, nil)
 			}
 			p := settingsPanel(uid, "Title", description, []M{button("Normal Title", "postop:normal_title:"+id)}, []M{virtual}, back)
