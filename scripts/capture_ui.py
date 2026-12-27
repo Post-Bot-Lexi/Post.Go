@@ -17,7 +17,7 @@ commands = """
 start settings post edit anime change auto copy_message copy_messages caption
 fake_buttons replace_media ongoing allpromo font_changer details post_settings
 auto_settings anime_settings change_settings mtproto_settings file_bots_settings
-ong_settings nonuser_message_settings export replace_links cancel
+ong_settings nonuser_message_settings export replace_links done cancel
 """.split()
 cases = {cmd: (cmd, "") for cmd in commands}
 cases["edit_open"] = ("edit", "")
