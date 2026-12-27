@@ -391,6 +391,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			add("Start", "start")
 			if q.Kind == "anime" {
 				add("No Starters", "no_starters")
+				body = animeProcessDetails(j, len(q.Jobs), "Saved · Waiting") + "\n\nSend the next starter, choose No Starters or tap Start to run the queue."
 			} else if q.Kind != "change" {
 				add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
 			}
