@@ -16,7 +16,8 @@ import (
 func TestPythonUI(t *testing.T) {
 	type snapshot struct {
 		Text string
-		Rows [][][2]string
+		Rows         [][][2]string
+		PromptItalic bool `json:"prompt_italic"`
 	}
 	data, err := os.ReadFile("testdata/python_ui.json")
 	if err != nil {
@@ -110,7 +111,7 @@ func TestPythonUI(t *testing.T) {
 					Text   string
 					Markup struct {
 						Rows   [][]struct{ Text, Style string } `json:"inline_keyboard"`
-						Remove bool                             `json:"remove_keyboard"`
+						Remove bool                 `json:"remove_keyboard"`
 					} `json:"reply_markup"`
 				}
 				raw, err := json.Marshal(c.Body)
@@ -143,6 +144,14 @@ func TestPythonUI(t *testing.T) {
 				}
 				if len(got.Rows) > 0 && (!strings.Contains(p.Text, "<b>") || !strings.Contains(p.Text, "<u>") || (strings.Contains(want.Text, "\n\n") && !strings.Contains(p.Text, "\n\n<i>"))) {
 					t.Error("panel formatting", p.Text)
+				}
+				if len(got.Rows) == 0 {
+					if !want.PromptItalic {
+						t.Error("Python reference prompt is not italic", p.Text)
+					}
+					if !strings.HasPrefix(p.Text, "<i>") || !strings.HasSuffix(p.Text, "</i>") {
+						t.Error("prompt formatting", p.Text)
+					}
 				}
 				return
 			}
