@@ -150,6 +150,26 @@ func (q *workQueue) pickerParent() string {
 	}
 	return ""
 }
+func copyChoiceRow(last, other string) []M {
+	return []M{button("Use Last Destination", last), button("Choose Another", other)}
+}
+func copyLabels(ids []int64, titles map[string]string) string {
+	labels := make([]string, 0, len(ids))
+	for _, id := range ids {
+		title := []rune(titles[fmt.Sprint(id)])
+		if len(title) == 0 {
+			title = []rune("Chat")
+		}
+		labels = append(labels, fmt.Sprintf("%s (%d)", html.EscapeString(string(title[:min(55, len(title))])), id))
+	}
+	return strings.Join(labels, ", ")
+}
+func countLabel(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
+}
 func (q *workQueue) view(uid int64, note string) M {
 	j := q.Jobs[len(q.Jobs)-1]
 	if q.Kind == "edit" && j.Edit != nil && q.Step != "resume" && q.Step != "running" {
@@ -170,8 +190,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		add("ʀᴇᴍᴏᴠᴇ ᴀʟʟ ꜱᴀᴠᴇᴅ ᴛᴀꜱᴋꜱ", "discard")
 	case "reuse":
 		body = "Reuse the previous destinations or choose new chats for this task.\nPrevious destinations · " + chatList(j.Final, q.Config.Titles)
-		add("ʀᴇᴜꜱᴇ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "reuse")
-		add("ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "different")
+		rows = append(rows, copyChoiceRow(fmt.Sprintf("job:%d:reuse", q.Revision), fmt.Sprintf("job:%d:different", q.Revision)))
 		back()
 	case "import":
 		title = "Saved Auto tasks"
@@ -200,11 +219,12 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "first":
 		body = "Forward the first source message or send its Telegram post link."
 		if strings.HasPrefix(q.Kind, "copy_") {
-			body += " You can also send a message directly."
+			body = "Send the first source message. Forward the FIRST and LAST posts for a range, or send messages directly and use /done to save. Tap Start to deliver the queue."
 			back()
 		}
 		if q.Kind == "change" {
-			body += " Send media directly for immediate one-by-one delivery."
+			title = "Source messages"
+			body = "Forward the FIRST and LAST message from the same source chat for automatic Range processing. Direct (non-forwarded) posts automatically process One by One. Use /cancel to stop."
 			add("ᴏɴᴇ ʙʏ ᴏɴᴇ", "stream")
 			add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "destinations")
 			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "quality_setup")
@@ -218,6 +238,12 @@ func (q *workQueue) view(uid int64, note string) M {
 		back()
 	case "last":
 		body = fmt.Sprintf("First message · %d\nForward the last message from the same chat or send its post link.", j.First)
+		if strings.HasPrefix(q.Kind, "copy_") {
+			body = "First message saved. Now forward the LAST message from the same source channel."
+		}
+		if q.Kind == "change" {
+			body = "FIRST forward saved. Now forward the LAST message or paste its Telegram link from the SAME source chat."
+		}
 		back()
 	case "details":
 		body = "Send the poster with the season details and episode count in its caption."
@@ -233,11 +259,31 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "cover":
 		body = "Send a cover photo or a new caption. Type None to retain the original caption."
 	case "starters":
-		body = fmt.Sprintf("Add introductory messages before the anime posts, or continue without them.\nSaved introductions · %d", len(j.Posts))
-		add("ᴄᴏɴᴛɪɴᴜᴇ", "posts")
+		body = fmt.Sprintf("Starter messages for this AnimeT process. Send any message type. Save up to 20. Use /cancel to cancel.\n\nSaved: %d/20", len(j.Posts))
+		if len(j.Posts) > 0 {
+			add("Continue to Posts", "posts")
+			add("No Starters", "no_starters")
+		} else {
+			add("No Starters", "posts")
+		}
 	case "posts", "direct":
 		body = fmt.Sprintf("Send the messages in delivery order, then choose Done.\nMessages saved · %d", len(j.Posts))
-		add("ᴅᴏɴᴇ", "done")
+		if q.Kind == "anime" {
+			n := len(j.Posts) - j.Intro
+			body = "Send up to 5 Anime posts. Tap Save Process after the last post."
+			if n > 0 {
+				body = countLabel(n, "post") + " saved. Send another post or tap Save Process."
+			}
+			if n >= 5 {
+				body = "5 posts saved. Tap Save Process."
+			}
+			add("Save Process", "done")
+		} else {
+			if strings.HasPrefix(q.Kind, "copy_") {
+				body = countLabel(len(j.Posts), "message") + " selected. Send more or use /done to save this task."
+			}
+			add("ᴅᴏɴᴇ", "done")
+		}
 		back()
 	case "edit_target":
 		title = "Edit Post"
@@ -303,16 +349,32 @@ func (q *workQueue) view(uid int64, note string) M {
 				body += "\nDestinations · " + chatList(j.Final, q.Config.Titles)
 			}
 		}
-		add("ꜱᴛᴀʀᴛ", "start")
 		if strings.HasPrefix(q.Kind, "copy_") {
-			add("ᴜꜱᴇ ʟᴀꜱᴛ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "same")
-			add("ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "other")
+			title = fmt.Sprintf("Copy messages · Task %d", len(q.Jobs))
+			n := len(j.Posts)
+			if j.First > 0 {
+				n = int(j.Last - j.First + 1)
+			}
+			body = fmt.Sprintf("Saved %s for %s.\nLast: %s\nChoose where to send the next task, or tap Start to deliver the saved queue.", countLabel(n, "message"), countLabel(len(j.Final), "destination"), copyLabels(j.Final, q.Config.Titles))
+			rows = append(rows, copyChoiceRow(fmt.Sprintf("job:%d:same", q.Revision), fmt.Sprintf("job:%d:other", q.Revision)))
+			add("Start", "start")
 		} else {
+			if q.Kind == "auto" {
+				title = fmt.Sprintf("Auto · Task %d", len(q.Jobs))
+				details, _ := caption.Parse(decodePost(j.Cover).Caption)
+				name := []rune(details.Title)
+				if len(name) == 0 {
+					name = []rune("Season")
+				}
+				body = fmt.Sprintf("%s saved. %d queued.\nForward the next FIRST video or tap Start. All tasks finish /change before link generation and delivery.", html.EscapeString(string(name[:min(len(name), 100)])), len(q.Jobs))
+			}
+			add("Start", "start")
 			add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
 		}
 		back()
 	}
 	if q.Kind == "auto" && draftStep(q.Step) {
+		body = autoDraftText(q.Step, j.First)
 		title = fmt.Sprintf("Auto · Step %d/3", map[string]int{"first": 1, "last": 2, "details": 3}[q.Step])
 		if len(rows) == 0 && !q.Home {
 			body = strings.ToUpper(title) + "\n" + body
@@ -769,7 +831,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			q.Step = "repeat"
 		case action == "qualities" && (q.Kind == "change" || q.Kind == "anime") && q.Step == "ready":
 			q.Step = "qualities"
-		case action == "posts" && q.Step == "starters":
+		case (action == "posts" || action == "no_starters") && q.Step == "starters":
+			if action == "no_starters" {
+				j.Posts = nil
+			}
 			j.Intro = len(j.Posts)
 			q.Step = "posts"
 		case (action == "same" || action == "other") && q.Step == "ready" && strings.HasPrefix(q.Kind, "copy_"):
@@ -843,6 +908,13 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						}
 						q.Config.Titles[fmt.Sprint(q.Setup.Selected[len(q.Setup.Selected)-1])] = q.Setup.Title
 						note = "✨ Destination added."
+						if strings.HasPrefix(q.Kind, "copy_") {
+							name := q.Setup.Title
+							if name == "" {
+								name = fmt.Sprint(q.Setup.Selected[len(q.Setup.Selected)-1])
+							}
+							note = fmt.Sprintf("Added destination: %s. Select more destinations or tap Confirm. (%d/10)", name, len(q.Setup.Selected))
+						}
 					}
 				}
 			case "bulk":

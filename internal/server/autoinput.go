@@ -65,14 +65,24 @@ func headedPrompt(uid int64, title, body string) M {
 func autoPrompt(uid int64, body string) M {
 	return M{"chat_id": uid, "text": "<i>" + body + "</i>", "parse_mode": "HTML"}
 }
+func autoDraftText(step string, first int64) string {
+	switch step {
+	case "first":
+		return "Forward the FIRST video in the range (any labelled quality), or send its Telegram link."
+	case "last":
+		return fmt.Sprintf("FIRST saved: message %d.\nForward the LAST video from the same channel (any labelled quality), or send its Telegram link.", first)
+	default:
+		return "FIRST and LAST saved.\nNow send the ORIGINAL Season Details post (the exact post with the Anime cover image and all details). It will be copied unchanged to the existing /anime destination only when Episode 1 is included."
+	}
+}
 func inputPrompt(uid int64, d inputs) M {
 	switch d.Step {
-	case "first":
-		return autoPrompt(uid, "AUTO · STEP 1/3\nForward the FIRST video in the range (any labelled quality), or send its Telegram link.")
-	case "last":
-		return autoPrompt(uid, fmt.Sprintf("AUTO · STEP 2/3\n✨ FIRST saved: message %d. Forward the LAST video from the same channel or send its Telegram link.", d.Draft.First))
-	case "details":
-		return autoPrompt(uid, "AUTO · STEP 3/3\n✨ FIRST and LAST saved. Send the original Season Details post with its cover and caption.")
+	case "first", "last", "details":
+		var first int64
+		if d.Draft != nil {
+			first = d.Draft.First
+		}
+		return autoPrompt(uid, fmt.Sprintf("AUTO · STEP %d/3\n%s", map[string]int{"first": 1, "last": 2, "details": 3}[d.Step], autoDraftText(d.Step, first)))
 	case "queued":
 		return panel(uid, fmt.Sprintf("Auto · Task %d", len(d.Queue)), fmt.Sprintf("✨ %d queued. Forward the next FIRST video or tap Start to process the saved tasks in order.", len(d.Queue)), []M{button("ꜱᴛᴀʀᴛ", fmt.Sprintf("auto:start:%d", d.Revision+1))})
 	case "running":
