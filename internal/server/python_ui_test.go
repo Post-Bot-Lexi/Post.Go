@@ -39,7 +39,8 @@ func TestPythonUI(t *testing.T) {
 	type snapshot struct {
 		Text         string
 		Rows         [][][2]string
-		PromptItalic bool `json:"prompt_italic"`
+		PromptItalic bool   `json:"prompt_italic"`
+		RawText      string `json:"raw_text"`
 	}
 	data, err := os.ReadFile("testdata/python_ui.json")
 	if err != nil {
@@ -169,7 +170,7 @@ func TestPythonUI(t *testing.T) {
 				}
 				if len(want.Rows) == 0 {
 					if !want.PromptItalic {
-						t.Error("Python reference prompt is not italic", p.Text)
+						t.Error("Python reference prompt is not italic", want.RawText)
 					}
 					if !allPromptTextItalic(p.Text) {
 						t.Error("prompt formatting", p.Text)
