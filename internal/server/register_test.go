@@ -28,9 +28,22 @@ func TestRegisterWebhook(t *testing.T) {
 				case "setMyCommands":
 					menus++
 					scope := data["scope"].(map[string]any)
-					size := len(data["commands"].([]any))
-					if scope["type"] == "default" && size != 1 || scope["type"] == "chat" && (!s.Owners[int64(scope["chat_id"].(float64))] || size != 16) {
-						t.Fatal(scope, size)
+					items := data["commands"].([]any)
+					if scope["type"] == "default" {
+						if len(items) != 1 || items[0].(map[string]any)["command"] != "start" || items[0].(map[string]any)["description"] != "Hᴇʟʟᴏ Wᴏʀʟᴅ ✨" {
+							t.Fatal("wrong public command menu", items)
+						}
+					} else {
+						if scope["type"] != "chat" || !s.Owners[int64(scope["chat_id"].(float64))] || len(items) != 16 {
+							t.Fatal(scope, len(items))
+						}
+						expected := [][2]string{{"start", "Hᴇʟʟᴏ Wᴏʀʟᴅ ✨"}, {"post", smallLabel("Create multiple types of posts")}, {"edit", smallLabel("Edit messages in place")}, {"auto", smallLabel("Process and publish episodes automatically")}, {"anime", smallLabel("Repeated posts and updated links")}, {"change", smallLabel("Change captions and video covers")}, {"ongoing", smallLabel("Publish a post with a changing button link")}, {"copy_messages", smallLabel("Copy messages to selected chats")}, {"caption", smallLabel("Generate and send three caption formats")}, {"fake_buttons", smallLabel("Add Fake Quality Buttons")}, {"replace_media", smallLabel("Replace media on forwarded channel posts")}, {"allpromo", smallLabel("Broadcast to selected destinations")}, {"font_changer", smallLabel("Font Changer")}, {"details", smallLabel("Get Telegram IDs of users, bots and chats")}, {"done", smallLabel("Finish the current selection")}, {"cancel", smallLabel("Cancel the active process")}}
+						for i, want := range expected {
+							got := items[i].(map[string]any)
+							if got["command"] != want[0] || got["description"] != want[1] {
+								t.Fatalf("command %d = %#v, want %v", i, got, want)
+							}
+						}
 					}
 					out = `{"ok":true,"result":true}`
 				case "getMe":
