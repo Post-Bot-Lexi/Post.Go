@@ -386,47 +386,58 @@ func TestButtonImportStyleAndRows(t *testing.T) {
 	}
 }
 
-func TestCompletedCopyOffersNewEmptyTask(t *testing.T) {
-	for _, choice := range []string{"copy_last", "copy_messages"} {
-		h := newNative(t)
-		h.command("/copy_messages")
-		h.command("1234567890")
-		h.command("Confirm")
-		h.command("one private QA post")
-		h.tap("done")
-		mid := h.ui().Mid
-		h.tap("start")
-		h.drain()
-		ui := h.ui()
-		if ui.Queue != nil || ui.Mid != mid || ui.Flow.Step != "copy_complete" || fmt.Sprint(ui.Flow.Recipients) != "[-1001234567890]" {
-			t.Fatal(ui)
-		}
-		if h.recoverNative(t.Context(), 7) {
-			t.Fatal("completed task recovered")
-		}
-		h.harness.tap("launch:" + choice)
-		q := h.ui().Queue
-		if q == nil || len(q.Jobs) != 1 || len(q.Jobs[0].Posts) != 0 || q.Jobs[0].First != 0 || h.ui().Mid != mid {
-			t.Fatal(q, h.calls)
-		}
-		if choice == "copy_last" {
-			if q.Setup.Opening != 0 || q.Step != "first" || fmt.Sprint(q.Jobs[0].Final) != "[-1001234567890]" {
-				t.Fatal(q)
+func TestCompletedCopyShowsSuccessAndDefaultsLastDestination(t *testing.T) {
+	h := newNative(t)
+	h.command("/copy_messages")
+	h.command("1234567890")
+	h.command("Confirm")
+	h.command("one private QA post")
+	h.tap("done")
+	mid := h.ui().Mid
+	h.tap("start")
+	h.drain()
+	ui := h.ui()
+	if ui.Queue != nil || ui.Mid != mid || ui.Flow.Step != "copy_complete" || fmt.Sprint(ui.Flow.Recipients) != "[-1001234567890]" {
+		t.Fatal(ui)
+	}
+	if h.recoverNative(t.Context(), 7) {
+		t.Fatal("completed task recovered")
+	}
+	completed := false
+	for _, call := range h.calls {
+		if call.Method == "editMessageText" && call.Body["text"] == "<i>✨ Copy completed successfully.</i>" {
+			completed = true
+			if rows, ok := call.Body["reply_markup"].(M)["inline_keyboard"].([][]M); !ok || len(rows) != 0 {
+				t.Fatal(call.Body)
 			}
-			h.tap("back")
-		} else {
-			if q.Setup.Opening == 0 || q.Step != "choose" || len(q.Jobs[0].Final) != 0 {
-				t.Fatal(q)
+		}
+	}
+	if !completed {
+		t.Fatal("copy completion did not show the success prompt", h.calls)
+	}
+	h.command("/copy_messages")
+	q := h.ui().Queue
+	if q == nil || q.Step != "first" || fmt.Sprint(q.Jobs[0].Final) != "[-1001234567890]" || h.ui().Mid != mid {
+		t.Fatal(q, h.calls)
+	}
+	rows := q.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
+	foundAnother := false
+	for _, row := range rows {
+		for _, button := range row {
+			if button["text"] == "ᴀɴᴏᴛʜᴇʀ ᴅᴇsᴛɪɴᴀᴛɪᴏɴ" {
+				foundAnother = true
 			}
-			h.command(pickerBack)
+			if button["text"] == "Use Last Destination" || button["text"] == "ᴅᴇsᴛɪɴᴀᴛɪᴏɴs" {
+				t.Fatal(rows)
+			}
 		}
-		if h.ui().Queue.Step != "reuse" {
-			t.Fatal(h.ui())
-		}
-		h.tap("back")
-		if h.ui().Queue != nil {
-			t.Fatal("unclosed draft")
-		}
+	}
+	if !foundAnother {
+		t.Fatal(rows)
+	}
+	h.tap("another_destination")
+	if h.ui().Queue.Step != "choose" || len(h.ui().Queue.Jobs[0].Final) != 0 {
+		t.Fatal(h.ui())
 	}
 }
 
