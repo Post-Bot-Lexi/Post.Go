@@ -33,7 +33,6 @@ func TestTelegramPublication(t *testing.T) {
 				msg["caption_entities"] = entities
 			}
 			h.dispatch(msg)
-			h.command("https://fresh.example")
 			h.command("https://second.example")
 			verify := func(dest int64) {
 				t.Helper()
@@ -42,7 +41,7 @@ func TestTelegramPublication(t *testing.T) {
 						continue
 					}
 					b := fmt.Sprint(c.Body)
-					if !strings.Contains(b, "Keep My Font") || c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)[0].([]any)[1].(map[string]any)["url"] != "https://second.example" || strings.Contains(b, "Original_Action") || !strings.Contains(b, "https://fresh.example") || !strings.Contains(b, "bold") || !strings.Contains(b, "Test content") || kind != "text" && c.Body[kind] != "id_123" {
+					if !strings.Contains(b, "Keep My Font") || c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)[0].([]any)[1].(map[string]any)["url"] != "https://second.example" || strings.Contains(b, "Original_Action") || !strings.Contains(b, "https://example.org") || !strings.Contains(b, "bold") || !strings.Contains(b, "Test content") || kind != "text" && c.Body[kind] != "id_123" {
 						t.Fatal(c)
 					}
 					return

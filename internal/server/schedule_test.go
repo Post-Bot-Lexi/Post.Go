@@ -18,13 +18,7 @@ func TestPostImport(t *testing.T) {
 	h.dispatch(M{"caption": "Title", "photo": []M{{"file_id": "img"}}, "caption_entities": []M{{"type": "bold", "offset": 0, "length": 5}}, "reply_markup": M{"inline_keyboard": [][]M{{{"text": "One", "url": "https://old.example"}, {"text": "Two", "callback_data": "foreign", "style": "primary"}}}}})
 	id := h.ui().Flow.Link
 	h.command("bad")
-	if h.ui().Flow.Step != "post_link" || h.ui().Flow.LinkIndex != 0 {
-		t.Fatal(h.ui())
-	}
-	h.command("https://new.example")
-	h.harness.tap("draft:" + id)
-	h.harness.tap("postop:links:" + id)
-	if h.ui().Flow.LinkIndex != 1 {
+	if h.ui().Flow.Step != "post_link" || h.ui().Flow.LinkIndex != 1 {
 		t.Fatal(h.ui())
 	}
 	h.command("tg://resolve?domain=example")
@@ -33,7 +27,7 @@ func TestPostImport(t *testing.T) {
 		t.Fatal(e)
 	}
 	b := d.Data.ButtonItems
-	if h.ui().Mid != mid || d.Data.Title != "Title" || len(d.Data.Entities) != 1 || len(d.Data.Items) != 1 || len(b) != 2 || b[0].URL != "https://new.example" || b[1].Data != "" || b[1].Style != "primary" || b[1].URL != "tg://resolve?domain=example" {
+	if h.ui().Mid != mid || d.Data.Title != "Title" || len(d.Data.Entities) != 1 || len(d.Data.Items) != 1 || len(b) != 2 || b[0].URL != "https://old.example" || b[1].Data != "" || b[1].Style != "primary" || b[1].URL != "tg://resolve?domain=example" {
 		t.Fatal(d)
 	}
 }
@@ -72,5 +66,28 @@ func TestDraftLibraryPages(t *testing.T) {
 	}
 	if n, e := c.CountDocuments(ctx, M{"data.name": "Saved content"}); e != nil || n != 1 {
 		t.Fatal(n, e)
+	}
+}
+
+func TestImportThenLabelOnly(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("post_import")
+	h.dispatch(M{"text": "Title", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "One", "url": "https://example.org/one"}}}}})
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	if h.ui().Flow.Step == "post_link" || !strings.Contains(fmt.Sprint(h.calls), "https://example.org/one") {
+		t.Fatal(h.calls)
+	}
+	h.harness.tap("lay:main:" + id)
+	h.harness.tap("lay:add:" + id)
+	h.command("Two")
+	h.harness.tap("postop:links:" + id)
+	if h.ui().Flow.LinkIndex != 1 {
+		t.Fatal(h.ui())
+	}
+	h.command("https://example.org/two")
+	_, p, err := h.richPreview(t.Context(), 7, id)
+	if err != nil || !strings.Contains(fmt.Sprint(p), "https://example.org/one") || !strings.Contains(fmt.Sprint(p), "https://example.org/two") {
+		t.Fatal(err, p)
 	}
 }

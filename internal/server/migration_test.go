@@ -203,7 +203,7 @@ func TestPendingLinksPreviewOnly(t *testing.T) {
 	ctx := t.Context()
 	h.command("/post")
 	h.harness.tap("post_import")
-	h.dispatch(M{"text": "Example", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Open", "url": "https://old.example"}}}}})
+	h.dispatch(M{"text": "Example", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Open", "url": "javascript:old.example"}}}}})
 	ui := h.ui()
 	if ui.Preview == 0 || strings.Contains(fmt.Sprint(h.calls), "old.example") {
 		t.Fatal(h.calls)

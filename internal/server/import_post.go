@@ -22,7 +22,7 @@ func importPrompt(uid int64, notice string) M {
 	return p
 }
 
-// Keep presentation only. Every action must be supplied by this bot's owner.
+// Preserve validated links, never foreign callback payloads.
 func importLabels(rows [][]M) ([]publishedButton, []int) {
 	var items []publishedButton
 	var sizes []int
@@ -35,6 +35,9 @@ func importLabels(rows [][]M) ([]publishedButton, []int) {
 				continue
 			}
 			b := publishedButton{Text: string(r[:min(64, len(r))]), Kind: "url"}
+			if link, ok := raw["url"].(string); ok && validPostLink(link) {
+				b.URL = link
+			}
 			if style, _ := raw["style"].(string); style == "primary" || style == "success" || style == "danger" {
 				b.Style = style
 			}

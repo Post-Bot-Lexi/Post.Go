@@ -288,7 +288,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		if s.selectDestination(ctx, &p, uid, req, ref, limit) != nil {
 			notice = "Choose a different channel or group where you and the bot have permission to post."
 		} else {
-			_, e = col.UpdateOne(ctx, key, M{"$set": M{"picker.selected": p.Selected}})
+			_, e = col.UpdateOne(ctx, key, M{"$set": M{"picker.selected": p.Selected, "picker.selectedchats": p.SelectedChats}})
 			if e != nil {
 				return "", nil, true, e
 			}
@@ -356,7 +356,14 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		if draft {
 			targets := []M{}
 			for _, id := range p.Selected {
-				targets = append(targets, M{"id": fmt.Sprint(id), "type": "channel", "title": ""})
+				item := M{"id": fmt.Sprint(id), "type": "channel", "title": ""}
+				for _, chat := range p.SelectedChats {
+					if chat["id"] == item["id"] {
+						item = chat
+						break
+					}
+				}
+				targets = append(targets, item)
 			}
 			r, err := s.DB.Collection("drafts").UpdateOne(ctx, s.scope(uid, pid), M{"$set": M{"data.targets": targets, "updated_at": time.Now().UTC()}})
 			if err != nil || r.MatchedCount != 1 {

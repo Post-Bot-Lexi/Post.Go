@@ -32,7 +32,7 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 	if deliveryMethod(p) == "" {
 		for _, b := range draft.Data.ButtonItems {
 			if b.Kind == "url" && b.URL == "" {
-				return show("Set a fresh URL for each imported button before publishing.", []M{button("ʟɪɴᴋꜱ", "postop:links:"+pid)})
+				return show("Set a fresh URL for each button missing a link before publishing.", []M{button("ʟɪɴᴋꜱ", "postop:links:"+pid)})
 			}
 		}
 		return show("Add valid text or media and check the post layout before publishing.")

@@ -28,12 +28,12 @@ Start with `./bin/postbot`. The same registration and environment settings apply
 
 Back up the existing installation. Finish in-flight Python deliveries before switching. After stopping Python, open /auto with the same bot identity. If all active, non-cancelled Python tasks are untouched queued jobs with supported photo covers, the owner can review their destinations and choose Import & Start. Import marks those Python documents as migrated and uses each original report message ID. Cancelling the preview leaves the Python jobs untouched. Jobs with existing receipts, ambiguous deliveries or unsupported snapshots require review in the Python service. Never requeue a migrated job without reconciling its deliveries. Native entries use `go_inbox_v1`. Each queue retains the setup ID of every task. Unconfirmed operations stay in review. Check Telegram receipts before issuing /cancel to release a blocked queue. Pending updates use the bot token to protect their content. Drain the inbox before token rotation.
 
-Open /post → Import Posts and forward a post. The bot saves a new draft and asks for a fresh URL for each imported button. Check media and formatting before publishing. To roll back, stop the Go service, reconcile pending sends and restore the original Python service and webhook. Do not drop pending updates or delete the database.
+Open /post → Import Posts and forward a post. The bot saves a new draft and preserves valid URLs, asking only for missing or unsupported links. Check media and formatting before publishing. To roll back, stop the Go service, reconcile pending sends and restore the original Python service and webhook. Do not drop pending updates or delete the database.
 
 ## Post and edit workflows
 
 * Open /post → New Post and send a name of up to 100 characters. Choose Title for the normal input or Virtual Editor. The builder refreshes its preview after content changes.
-* Use Buttons to adjust individual labels, links, copy text, colors and layout. Use Links to update URLs in order. An import never reuses a third-party action.
+* Use Buttons to adjust individual labels, links, copy text, colors and layout. Use Links to update URLs in order. Add a label first and set its URL in Links, or send Label - https://example.org. Foreign callbacks are never reused.
 * Destination accepts up to ten channels or groups. Select chats and confirm to replace the draft list. Use Remove and the numbered list to remove one saved destination.
 * **Publish sends immediately.** Choose Review for a separate confirmation screen. Both paths freeze the content and destinations before delivery. Check Telegram before retrying any delivery reported as uncertain.
 * Open /edit and forward a post or send its Telegram link. Stage caption, media, button, URL or video cover changes. Save Edit applies them together. Cancel Edit leaves the source unchanged.

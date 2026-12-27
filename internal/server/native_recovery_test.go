@@ -171,8 +171,10 @@ func TestNativePostLayout(t *testing.T) {
 		t.Fatal(h.calls)
 	}
 	tap("rich")
-	tap("width")
-	tap("move")
+	tap("center")
+	tap("fill")
+	tap("full")
+	tap("top")
 	tap("main")
 	tap("url")
 	h.command("https://example.org/image.jpg")
@@ -364,7 +366,6 @@ func TestButtonImportStyleAndRows(t *testing.T) {
 	tap("main")
 	tap("import")
 	h.dispatch(M{"text": "source", "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Watch HD", "url": "https://example.org"}, {"text": "Go", "callback_data": "KeepThis"}}}}})
-	h.command("https://fresh.example")
 	h.command("https://second.example")
 	tap("main")
 	tap("rows")
@@ -376,7 +377,7 @@ func TestButtonImportStyleAndRows(t *testing.T) {
 		t.Fatal(e)
 	}
 	rows := p["reply_markup"].(M)["inline_keyboard"].([][]M)
-	if len(rows) != 2 || rows[0][0]["text"] != "Watch HD" || rows[1][0]["url"] != "https://second.example" || rows[0][0]["url"] != "https://fresh.example" || rows[0][0]["style"] != "success" {
+	if len(rows) != 2 || rows[0][0]["text"] != "Watch HD" || rows[1][0]["url"] != "https://second.example" || rows[0][0]["url"] != "https://example.org" || rows[0][0]["style"] != "success" {
 		t.Fatal(rows)
 	}
 }

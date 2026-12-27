@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -110,29 +109,28 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			label, raw, ok := strings.Cut(m.Text, " - ")
 			label = strings.TrimSpace(label)
 			raw = strings.TrimSpace(raw)
-			if !strings.Contains(raw, "://") {
+			if ok && !strings.Contains(raw, "://") {
 				raw = "https://" + raw
 			}
-			u, err := url.Parse(raw)
-			if ok && label != "" && len([]rune(label)) <= 64 && err == nil && strings.Contains(u.Hostname(), ".") && webURL(raw) && !strings.ContainsAny(raw, " \r\n\t") {
-				item := publishedButton{Text: label, URL: raw}
-				if len(x.ButtonItems) > 0 {
-					if len(x.RowSizes) == 0 {
-						for _, r := range x.Buttons {
-							x.RowSizes = append(x.RowSizes, len(r))
-						}
+			if label != "" && len([]rune(label)) <= 64 && !strings.ContainsAny(label, "\r\n") && (!ok || validPostLink(raw)) {
+				items, sizes := draftLabels(d)
+				if len(sizes) == 0 && len(items) > 0 {
+					sizes = make([]int, len(items))
+					for i := range sizes {
+						sizes[i] = 1
 					}
-					x.ButtonItems = append(x.ButtonItems, item)
-					set["data.button_items"] = x.ButtonItems
-				} else {
-					x.Buttons = append(x.Buttons, []publishedButton{item})
-					set["data.buttons"] = x.Buttons
 				}
+				x.ButtonItems = append(items, publishedButton{Text: label, Kind: "url", URL: raw})
+				x.RowSizes = append(sizes, 1)
+				x.Buttons = nil
+				set["data.button_items"] = x.ButtonItems
+				set["data.button_row_formats"] = x.RowSizes
+				set["data.buttons"] = nil
 				hasButtons = true
 				break
 			}
 		}
-		_, p, _ := show("Add button", "Send the label and destination in this format.\nWatch now - https://example.org", back("main"))
+		_, p, _ := show("Add button", "Send the button name. Set its URL later in Links, or send Name - https://example.org", back("main"))
 		p["_flow"] = conversation{Step: "layout_add", Link: id}
 		return "editMessageText", p, nil
 	case "undo":
@@ -165,12 +163,19 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			x.Mode = "rich"
 		}
 		set["data.buttons_mode"] = x.Mode
-	case "rich", "width", "move", "down", "before", "after", "align":
+	case "rich", "compact", "fill", "full", "left", "center", "right", "top", "bottom", "width", "move", "down", "before", "after", "align":
 		if x.Mode != "rich" || !hasButtons {
 			return "", nil, nil
 		}
 		page = "rich"
 		switch action {
+		case "compact", "fill", "full":
+			x.Width = action
+			set["data.buttons_width"] = action
+		case "left", "center", "right":
+			x.Align, x.Width = action, "compact"
+			set["data.buttons_align"] = action
+			set["data.buttons_width"] = x.Width
 		case "width":
 			if x.Width == "full" {
 				x.Width = "auto"
@@ -178,7 +183,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 				x.Width = "full"
 			}
 			set["data.buttons_width"] = x.Width
-		case "before", "after":
+		case "top", "bottom", "before", "after":
 			x.ButtonPosition = action
 			set["data.buttons_position"] = action
 		case "move", "down":
@@ -241,7 +246,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		return "", nil, nil
 	}
 	if len(set) > 0 {
-		_, _, ok := d.buttons()
+		_, _, ok := d.previewButtons().buttons()
 		if !ok || hasMedia && (x.Embed != "" || x.Mode == "rich") {
 			return show("Post layout", "Keep the original formatting or prepare a rich post in the Virtual Editor before changing this layout.", back("main"))
 		}
@@ -258,16 +263,26 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	case "rich":
 		title = "Rich buttons"
 		body = "Set the button width, alignment and position relative to the post."
-		width := "ꜰᴜʟʟ ᴡɪᴅᴛʜ"
-		if x.Width == "full" {
-			width = "ᴀᴜᴛᴏ ᴡɪᴅᴛʜ"
+		option := func(label, op string, selected bool) M {
+			b := btn(label, op)
+			b["style"] = "primary"
+			if selected {
+				b["style"] = "success"
+			}
+			return b
 		}
-		rows = append(rows, []M{btn(width, "width")}, []M{btn("↑ ᴍᴏᴠᴇ ᴜᴘ", "move"), btn("↓ ᴍᴏᴠᴇ ᴅᴏᴡɴ", "down")})
+		compact := x.Width != "full" && x.Width != "fill"
+		rows = append(rows, []M{option("Compact", "compact", compact), option("Fill Row", "fill", x.Width == "fill"), option("Full Width", "full", x.Width == "full")})
+		if compact {
+			a := defaultAlign(x.Align)
+			rows = append(rows, []M{option("Left", "left", a == "left"), option("Center", "center", a == "center"), option("Right", "right", a == "right")})
+		}
+		rows = append(rows, []M{option("Top", "top", x.ButtonPosition == "top"), option("Bottom", "bottom", x.ButtonPosition == nil || x.ButtonPosition == "" || x.ButtonPosition == "bottom")})
+		if x.Format == "" && strings.Contains(x.Title, "\n") {
+			rows = append(rows, []M{btn("↑ ᴍᴏᴠᴇ ᴜᴘ", "move"), btn("↓ ᴍᴏᴠᴇ ᴅᴏᴡɴ", "down")})
+		}
 		if x.Embed != "" {
 			rows = append(rows, []M{btn("ʙᴇꜰᴏʀᴇ ᴍᴇᴅɪᴀ", "before"), btn("ᴀꜰᴛᴇʀ ᴍᴇᴅɪᴀ", "after")})
-		}
-		if x.Width != "full" {
-			rows = append(rows, []M{btn("ᴀʟɪɢɴ · "+smallLabel(defaultAlign(x.Align)), "align")})
 		}
 		rows = append(rows, back("main"))
 	case "embed":
@@ -303,6 +318,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 				}
 				rows[len(rows)-1] = append(rows[len(rows)-1], control)
 			}
+			rows = append(rows, []M{button("Links", "postop:links:"+id)})
 			rows = append(rows, []M{btn("ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ", "rows"), btn("ꜱᴛʏʟᴇ", "style")}, []M{btn("ʀᴇᴍᴏᴠᴇ ʟᴀꜱᴛ ʙᴜᴛᴛᴏɴ", "undo")})
 			label := "ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ ⇄ ʀɪᴄʜ ʙᴜᴛᴛᴏɴꜱ"
 			if x.Mode == "rich" {
@@ -333,18 +349,24 @@ func defaultAlign(a string) string {
 	return a
 }
 
-func (s *Server) livePreview(ctx context.Context, uid, mid int64, id string) error {
-	var d Draft
-	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); err != nil {
-		return err
-	}
-	// Inert placeholders exist only in this private preview, never in a publication.
+func (d Draft) previewButtons() Draft {
+	d.Data.ButtonItems = append([]publishedButton(nil), d.Data.ButtonItems...)
 	for i := range d.Data.ButtonItems {
 		b := &d.Data.ButtonItems[i]
 		if b.Kind == "url" && b.URL == "" {
 			b.Kind, b.Data = "callback", "pending"
 		}
 	}
+	return d
+}
+
+func (s *Server) livePreview(ctx context.Context, uid, mid int64, id string) error {
+	var d Draft
+	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); err != nil {
+		return err
+	}
+	// Inert placeholders exist only in this private preview, never in a publication.
+	d = d.previewButtons()
 	_, p, e := s.renderPost(ctx, uid, d)
 	if e != nil || deliveryMethod(p) == "" {
 		return e

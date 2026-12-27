@@ -47,6 +47,7 @@ type Picker struct {
 	Panel                         int64
 	User, Channel, Group, Opening int64
 	Selected                      []int64
+	SelectedChats                 []M
 }
 
 func newPicker(uid int64) (Picker, error) {
@@ -122,6 +123,9 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 	}
 	p.Title, p.Username, p.Type = chat.Title, chat.Username, chat.Type
 	p.Selected = append(p.Selected, chat.ID)
+	if strings.HasPrefix(p.Page, "targets:") {
+		p.SelectedChats = append(p.SelectedChats, M{"id": strconv.FormatInt(chat.ID, 10), "type": chat.Type, "title": chat.Title})
+	}
 	return nil
 }
 func (s *Server) dismiss(ctx context.Context, p Picker) bool {
@@ -139,5 +143,11 @@ func (s *Server) dismiss(ctx context.Context, p Picker) bool {
 	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
 		return false
 	}
-	return s.nested(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": []int64{m.ID, p.Opening}}).OK
+	// Bulk deletion can silently skip a missing message. Delete the temporary
+	// keyboard reset explicitly and include it in cleanup if that fails.
+	ids := []int64{p.Opening}
+	if !s.nested(ctx, "deleteMessage", M{"chat_id": p.User, "message_id": m.ID}).OK {
+		ids = append(ids, m.ID)
+	}
+	return s.nested(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": ids}).OK
 }

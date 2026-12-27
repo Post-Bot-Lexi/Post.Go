@@ -30,7 +30,7 @@ func TestPicker(t *testing.T) {
 	calls := 0
 	s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		body := []string{`{"ok":true,"result":{"id":-42,"type":"group"}}`, `{"ok":true,"result":{"status":"creator"}}`, `{"ok":true,"result":{"status":"administrator","can_manage_chat":true}}`, `{"ok":false,"description":"Bad Request: message text is empty"}`, `{"ok":true,"result":{"message_id":555}}`, `{"ok":true,"result":true}`}[calls-1]
+		body := []string{`{"ok":true,"result":{"id":-42,"type":"group"}}`, `{"ok":true,"result":{"status":"creator"}}`, `{"ok":true,"result":{"status":"administrator","can_manage_chat":true}}`, `{"ok":false,"description":"Bad Request: message text is empty"}`, `{"ok":true,"result":{"message_id":555}}`, `{"ok":true,"result":true}`, `{"ok":true,"result":true}`}[calls-1]
 		if calls == 5 {
 			b, _ := io.ReadAll(r.Body)
 			if !strings.Contains(string(b), `"text":"..."`) {
@@ -46,7 +46,7 @@ func TestPicker(t *testing.T) {
 		t.Fatal("selection")
 	}
 	p.Opening = 33
-	if !s.dismiss(t.Context(), p) || calls != 6 {
+	if !s.dismiss(t.Context(), p) || calls != 7 {
 		t.Fatal("cleanup")
 	}
 }
@@ -108,7 +108,7 @@ func TestPickerRoundTrip(t *testing.T) {
 	}
 	dispatch(fmt.Sprintf(`{"update_id":44,"message":{"from":{"id":7},"chat":{"id":7,"type":"private"},"chat_shared":{"request_id":%d,"chat_id":-42}}}`, saved.Picker.Group))
 	dispatch(strings.NewReplacer("42", "45", "/start", "/done").Replace(update))
-	if strings.Join(methods, " ") != "sendMessage deleteMessages answerCallbackQuery editMessageText sendMessage getChat getChatMember getChatMember editMessageText sendMessage deleteMessages editMessageText deleteMessages" {
+	if strings.Join(methods, " ") != "sendMessage deleteMessages answerCallbackQuery editMessageText sendMessage getChat getChatMember getChatMember editMessageText sendMessage deleteMessage deleteMessages editMessageText deleteMessages" {
 		t.Fatal(methods)
 	}
 	ids, e = s.defaults(ctx)
