@@ -313,16 +313,24 @@ func (s *Server) signal() {
 	}
 }
 func (s *Server) answerWidgetQuery(ctx context.Context, q *widgetQuery) {
-	if q == nil || q.ID == "" || q.From.ID <= 0 || !s.Owners[q.From.ID] { return }
-	data := json.RawMessage(`\"\"`)
-	if len(q.Data) > 0 { data = q.Data }
+	if q == nil || q.ID == "" || q.From.ID <= 0 || !s.Owners[q.From.ID] {
+		return
+	}
+	data := json.RawMessage([]byte{34, 34})
+	if len(q.Data) > 0 {
+		data = q.Data
+	}
 	result, err := json.Marshal(M{"ok": true, "data": data})
-	if err != nil { return }
+	if err != nil {
+		return
+	}
 	s.nested(ctx, "answerWidgetQuery", M{"widget_query_id": q.ID, "data": string(result)})
 }
 
 func firstWidgetQuery(u *Update) *widgetQuery {
-	if u.Widget != nil { return u.Widget }
+	if u.Widget != nil {
+		return u.Widget
+	}
 	return u.SharedWidget
 }
 
@@ -362,8 +370,16 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	events := 0
-	for _, present := range []bool{u.Message != nil, u.Callback != nil, u.Channel != nil, u.Edited != nil, u.Widget != nil, u.SharedWidget != nil} { if present { events++ } }
-	if events > 1 { log.Print("stage=webhook rejected=invalid_update"); w.WriteHeader(400); return }
+	for _, present := range []bool{u.Message != nil, u.Callback != nil, u.Channel != nil, u.Edited != nil, u.Widget != nil, u.SharedWidget != nil} {
+		if present {
+			events++
+		}
+	}
+	if events > 1 {
+		log.Print("stage=webhook rejected=invalid_update")
+		w.WriteHeader(400)
+		return
+	}
 	if u.Channel != nil || u.Edited != nil {
 		if u.Message != nil || u.Callback != nil || u.Channel != nil && u.Edited != nil {
 			w.WriteHeader(400)
@@ -377,7 +393,11 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "OK")
 		return
 	}
-	if q := firstWidgetQuery(&u); q != nil { s.answerWidgetQuery(r.Context(), q); io.WriteString(w, "OK"); return }
+	if q := firstWidgetQuery(&u); q != nil {
+		s.answerWidgetQuery(r.Context(), q)
+		io.WriteString(w, "OK")
+		return
+	}
 	var uid int64
 	switch {
 	case u.Message != nil:
