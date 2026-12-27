@@ -148,7 +148,7 @@ func (s *Server) unpack(v Entry) ([]byte, error) {
 }
 
 func (s *Server) cancellation(v Entry) bool {
-	if !s.Owners[v.User] {
+	if !s.Owners[v.User] && (!s.NativeQueues || s.Features != nil) {
 		return false
 	}
 	raw := v.Raw

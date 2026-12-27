@@ -103,3 +103,50 @@ func TestBuilderCounterAndPreview(t *testing.T) {
 		t.Fatal(err, p)
 	}
 }
+
+func TestDraftDestinationRemoval(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	if err := h.changeDefaults(ctx, []int64{-100555}); err != nil {
+		t.Fatal(err)
+	}
+	h.command("/post")
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("My draft")
+	h.harness.tap("targets:" + id)
+	h.command("ʀᴇᴍᴏᴠᴇ")
+	h.command("1")
+	var d Draft
+	if err := h.DB.Collection("drafts").FindOne(ctx, h.scope(7, id)).Decode(&d); err != nil || d.Data.Targets == nil || len(d.Data.Targets) != 0 {
+		t.Fatal(err, d)
+	}
+	h.harness.tap("postop:title:" + id)
+	h.command("New post")
+	h.harness.tap("sendnow:" + id)
+	if h.ui().Flow.Step == "publication" || !strings.Contains(fmt.Sprint(h.calls), "Choose destinations") {
+		t.Fatal(h.calls)
+	}
+}
+
+func TestIndividualButtonEdits(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("post_import")
+	h.command("Original")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	tap := func(op string) { h.harness.tap("lay:" + op + ":" + id) }
+	tap("main")
+	tap("add")
+	h.command("Open - https://example.org")
+	tap("one-0-menu")
+	tap("one-0-copy")
+	h.command("Copy Me")
+	tap("one-0-menu")
+	tap("one-0-style")
+	tap("one-0-success")
+	_, p, err := h.richPreview(t.Context(), 7, id)
+	if err != nil || !strings.Contains(fmt.Sprint(p), "Copy Me") || !strings.Contains(fmt.Sprint(p), "success") || strings.Contains(fmt.Sprint(p), "https://example.org") {
+		t.Fatal(err, p)
+	}
+}

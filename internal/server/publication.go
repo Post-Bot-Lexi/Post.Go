@@ -39,7 +39,7 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 			ids = append(ids, id)
 		}
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 && draft.Data.Targets == nil {
 		defaults, e := s.postDefaults(ctx, uid)
 		if e != nil {
 			return "", nil, e
@@ -66,6 +66,7 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 	panelData["_flow"] = conversation{Step: "publication", Link: pid, Recipients: ids, Rendered: p, CountPost: countTokenInTitle(draft.Data.Title + "\n" + draft.Data.Heading + "\n" + draft.Data.Body)}
 	return method, panelData, err
 }
+
 // Bind a direct publish to its original update before making any Telegram call.
 func (s *Server) publishNow(ctx context.Context, v Entry, mid int64, pid string) (string, M, error) {
 	key := s.taskKey(v.User)

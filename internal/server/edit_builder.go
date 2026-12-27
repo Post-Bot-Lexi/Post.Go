@@ -108,7 +108,7 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 		return ""
 	case "edit_back":
 		q.Step = "replacement"
-		if len(e.Media)+len(e.Buttons)+len(e.Title) > 0 || e.Cover != "" {
+		if len(e.Media) > 0 || len(e.Buttons) > 0 || len(e.Title) > 0 || e.Cover != "" {
 			q.Step = "ready"
 		}
 		return ""

@@ -9,6 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -111,6 +112,8 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 	}
 	if page == "details" {
 		pickerControls(payload, accountsLabel, selfLabel)
+	} else if strings.HasPrefix(page, "targets:") {
+		pickerControls(payload, "ʀᴇᴍᴏᴠᴇ", pickerBack)
 	} else {
 		pickerControls(payload, pickerBack)
 	}
@@ -211,6 +214,41 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	title, parent := "Default channels", "post_settings"
 	pid, draft := strings.CutPrefix(p.Page, "targets:")
 	if draft {
+		if m.Text == "ʀᴇᴍᴏᴠᴇ" || p.Removing {
+			var d Draft
+			drafts := s.DB.Collection("drafts")
+			filter := s.scope(uid, pid)
+			if err := drafts.FindOne(ctx, filter).Decode(&d); err != nil {
+				return "", nil, true, err
+			}
+			targets := d.Data.Targets
+			index, _ := strconv.Atoi(strings.TrimSpace(m.Text))
+			if p.Removing && index >= 1 && index <= len(targets) {
+				filter["data.targets."+strconv.Itoa(index-1)+".id"] = targets[index-1]["id"]
+				d.Data.Targets = append(targets[:index-1], targets[index:]...)
+				r, err := drafts.UpdateOne(ctx, filter, M{"$set": M{"data.targets": d.Data.Targets, "updated_at": time.Now().UTC()}})
+				if err != nil || r.MatchedCount != 1 {
+					return "", nil, true, errors.New("destinations changed")
+				}
+				if err := closePicker(); err != nil {
+					return "", nil, true, err
+				}
+				return "pickerNavigation", M{"action": "draft:" + pid, "mid": p.Panel}, true, nil
+			}
+			body := "Send the number of the destination to remove."
+			if len(targets) == 0 {
+				body = "No saved destinations. Select a chat or go back."
+			}
+			for i, t := range targets {
+				body += fmt.Sprintf("\n%d · %v", i+1, t["id"])
+			}
+			if _, err := col.UpdateOne(ctx, key, M{"$set": M{"picker.removing": len(targets) > 0}}); err != nil {
+				return "", nil, true, err
+			}
+			result := pickerPrompt(uid, "Draft destinations", html.EscapeString(body))
+			result["message_id"] = p.Panel
+			return "editMessageText", result, true, nil
+		}
 		limit = 10
 		title = "Draft destinations"
 		parent = "draft:" + pid

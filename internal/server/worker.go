@@ -96,7 +96,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "sendMessage", s.visitor(ctx, v.User, false), nil
 		}
 		if m := u.Message; m != nil && m.OriginID == 0 && !m.privateForward() && strings.HasPrefix(m.Text, "/") {
-			if m.Text == "/start" {
+			if m.Text == "/start" || m.Text == "/cancel" {
 				return "sendMessage", memberHome(v.User, s), nil
 			}
 			return "", nil, nil
@@ -189,7 +189,11 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		u.Message = nil
 	}
 	if strings.HasPrefix(action, "targets:") && mid > 0 {
-		p := pickerPrompt(v.User, "Draft destinations", "Select up to ten chats, then confirm to replace the destinations for this draft only.")
+		var d Draft
+		if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(v.User, strings.TrimPrefix(action, "targets:"))).Decode(&d); err != nil {
+			return "", nil, err
+		}
+		p := pickerPrompt(v.User, "Draft destinations", "Current · "+html.EscapeString(destinationLabels(d))+"\nSelect up to ten chats and confirm, or remove a saved destination by number.")
 		p["_details"] = action
 		p["message_id"] = mid
 		return "editMessageText", p, nil

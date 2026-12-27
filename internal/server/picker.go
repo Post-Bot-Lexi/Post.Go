@@ -43,7 +43,7 @@ func reference(raw string) any {
 type Picker struct {
 	Title, Username, Type         string
 	Page, Field                   string
-	Ongoing                       bool
+	Ongoing, Removing             bool
 	Panel                         int64
 	User, Channel, Group, Opening int64
 	Selected                      []int64
