@@ -47,7 +47,7 @@ func TestDraftLibraryPages(t *testing.T) {
 	h := newNative(t)
 	ctx := t.Context()
 	c := h.DB.Collection("drafts")
-	for i := range 7 {
+	for i := range 21 {
 		if _, e := c.InsertOne(ctx, M{"admin_id": 7, "go_bot": 12, "id": fmt.Sprintf("go_12_%d", i), "updated_at": i, "data": M{"name": fmt.Sprintf("Title %d", i)}}); e != nil {
 			t.Fatal(e)
 		}

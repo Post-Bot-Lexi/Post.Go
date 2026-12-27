@@ -10,6 +10,18 @@ import (
 	"unicode/utf16"
 )
 
+// Button colours and row order are shared by the individual and bulk editors.
+func colourRows(makeButton func(string, string) M, back []M) [][]M {
+	var rows [][]M
+	for _, choice := range []struct{ label, op string }{{"Green", "success"}, {"Blue", "primary"}, {"Red", "danger"}, {"No Color", "default"}} {
+		b := makeButton(choice.label, choice.op)
+		if choice.op != "default" {
+			b["style"] = choice.op
+		}
+		rows = append(rows, []M{b})
+	}
+	return append(rows, back)
+}
 func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action string, m *Message, d Draft) (string, M, error) {
 	parts := strings.SplitN(action, "-", 3)
 	if len(parts) != 3 {
@@ -26,8 +38,9 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 	}
 	back := []M{btn("❮❮ ʙᴀᴄᴋ", "menu")}
 	back[0]["style"] = "primary"
+	heading := "Button Settings"
 	show := func(text string, rows ...[]M) (string, M, error) {
-		p := panel(uid, "Button Settings", text, rows...)
+		p := settingsPanel(uid, heading, text, rows...)
 		p["message_id"] = mid
 		return "editMessageText", p, nil
 	}
@@ -49,12 +62,17 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		if style == "" {
 			style = "normal"
 		}
-		body := html.EscapeString("Text: " + b.Text + "\n" + kind + ": " + value + "\nStyle: " + style)
+		body := "Text: " + html.EscapeString(b.Text) + "\n" + kind + ": <code>" + html.EscapeString(value) + "</code>\nStyle: <code>" + html.EscapeString(style) + "</code>"
 		remove := btn("Remove", "remove")
 		remove["style"] = "danger"
 		return show(body, []M{btn("ᴛᴇxᴛ", "text")}, []M{btn("ʟɪɴᴋ", "url"), btn("ᴄᴏᴘʏ", "copy")}, []M{btn("ꜱᴛʏʟᴇ", "style")}, []M{remove}, []M{styledButton("Back", "lay:main:"+id, "primary")})
 	case "style":
-		return show("Choose a style for this button.", []M{btn("ᴘʀɪᴍᴀʀʏ", "primary"), btn("ꜱᴜᴄᴄᴇꜱꜱ", "success")}, []M{btn("ᴅᴀɴɢᴇʀ", "danger"), btn("ᴅᴇꜰᴀᴜʟᴛ", "default")}, back)
+		heading = "Button Style"
+		current := b.Style
+		if current == "" {
+			current = "none"
+		}
+		return show("Button: "+html.EscapeString(b.Text)+"\nCurrent: "+html.EscapeString(current)+"\n\nChoose how this button should appear on the published post.", colourRows(btn, back)...)
 	case "primary", "success", "danger", "default":
 		b.Style = strings.TrimPrefix(op, "default")
 	case "remove":
@@ -79,7 +97,8 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 			value = normalizeLink(value)
 		}
 		if value == "" || op == "text" && len([]rune(value)) > 64 || op == "copy" && len([]rune(value)) > 256 || op == "url" && !strings.EqualFold(value, "none") && !validPostLink(value) {
-			prompt := map[string]string{"text": "Send a label of up to 64 characters.", "url": "Send a valid URL.", "copy": "Send up to 256 characters to copy."}
+			heading = map[string]string{"text": "Edit Button", "url": "Button Link", "copy": "Button Copy"}[op]
+			prompt := map[string]string{"text": "Current: " + html.EscapeString(b.Text) + "\n\nSend the replacement text for this button on the published post.", "url": "Send a URL, or None to remove it.", "copy": "Send the exact text to copy (1–256 characters)."}
 			_, p, _ := show(prompt[op], back)
 			p["_flow"] = conversation{Step: "layout_" + action, Link: id}
 			return "editMessageText", p, nil

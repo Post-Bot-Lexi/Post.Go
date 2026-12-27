@@ -176,15 +176,18 @@ func TestNativePostLayout(t *testing.T) {
 	tap("full")
 	tap("top")
 	tap("main")
+	h.harness.tap("draft:" + id)
+	h.harness.tap("postop:media:" + id)
 	tap("url")
 	h.command("https://example.org/image.jpg")
-	tap("place")
-	tap("link")
+	tap("above")
+	tap("linked")
 	_, p, e := h.richPreview(t.Context(), 7, id)
 	if e != nil || !strings.Contains(fmt.Sprint(p), "Open media") || !strings.Contains(fmt.Sprint(p), "Watch HD") {
 		t.Fatal(p, e)
 	}
 	tap("remove")
+	tap("main")
 	tap("mode")
 	if !strings.Contains(fmt.Sprint(h.calls), "Watch HD") || strings.Contains(fmt.Sprint(h.calls), "tg-button") {
 		t.Fatal(h.calls)
@@ -257,12 +260,12 @@ func TestLinkedPreviewSize(t *testing.T) {
 	h.harness.tap("capture:" + id)
 	h.command("Hello")
 	tap := func(a string) { h.harness.tap("lay:" + a + ":" + id) }
-	tap("main")
+	h.harness.tap("postop:media:" + id)
 	tap("url")
 	h.command("https://example.org/a.jpg")
-	tap("link")
-	tap("size")
-	tap("place")
+	tap("linked")
+	tap("small")
+	tap("above")
 	method, p, err := h.richPreview(t.Context(), 7, id)
 	if method != "sendMessage" || err != nil || p["link_preview_options"].(M)["prefer_small_media"] != true || p["link_preview_options"].(M)["show_above_text"] != true {
 		t.Fatal(p, err)

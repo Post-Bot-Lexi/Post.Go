@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"slices"
 	"strings"
 	"time"
@@ -63,18 +64,22 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		return "editMessageText", p, nil
 	}
 	ask := func(title, body string) (string, M, error) {
-		p := panel(uid, title, body, back)
+		p := settingsPanel(uid, title, body, back)
 		p["_flow"] = conversation{Step: "postop:" + op, Link: id}
 		return show(p, nil)
 	}
 	set := M{"updated_at": time.Now().UTC()}
-	note := "✨ Draft updated. "
+	note := ""
 	switch op {
 	case "links":
 		return s.linkMenu(ctx, uid, mid, id, -1)
 	case "name":
 		if m == nil || strings.TrimSpace(m.Text) == "" || len([]rune(m.Text)) > 100 {
-			return ask("Draft name", "Send a name of up to 100 characters to identify this draft in your library.")
+			name, _ := row.Data["name"].(string)
+			if name == "" {
+				name = "—"
+			}
+			return ask("Name", "Current: "+html.EscapeString(name)+"\n\nSend a name to identify this post in your saved drafts.")
 		}
 		item, valid := extraFromMessage(m)
 		if !valid || item.Kind != "text" {
@@ -82,19 +87,29 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		}
 		set["data.name"] = m.Text
 		set["data.name_entities"] = item.Entities
-	case "title", "normal_title":
-		if m == nil && op == "title" {
+	case "title", "normal_title", "virtual":
+		if m == nil && (op == "title" || op == "virtual") {
 			var current Draft
 			if err := col.FindOne(ctx, key).Decode(&current); err != nil {
 				return "", nil, err
 			}
-			if current.Data.Single != nil || len(current.Data.Items) > 0 || s.editorURL() == "" {
-				p := panel(uid, "Title", "Use Normal Title to edit the formatted text for this post.", []M{button("Normal Title", "postop:normal_title:"+id)}, back)
-				p["_flow"] = conversation{Step: "postop:title", Link: id}
+			virtual, description := editorButton(&postEdit{Space: id, EditorURL: s.editorURL()}, func(label, action string) M { return button(label, "postop:virtual:"+id) })
+			if current.Data.Single != nil || len(current.Data.Items) > 0 {
+				virtual = button("Virtual Editor", "postop:virtual:"+id)
+				description = "Remove the attached media before opening the Virtual Editor."
+			}
+			if op == "virtual" && virtual["web_app"] == nil {
+				title := "The Render HTTPS URL is not configured for the Virtual Editor."
+				rows := [][]M{{button("Back", "postop:title:"+id)}}
+				if current.Data.Single != nil || len(current.Data.Items) > 0 {
+					title = "Remove the attached media before opening Virtual Editor."
+					rows = append([][]M{{button("Remove Media", "postop:clear:"+id)}}, rows...)
+				}
+				p := settingsPanel(uid, title, "", rows...)
+				p["text"] = "<u><b>" + panelHeading(title) + "</b></u>"
 				return show(p, nil)
 			}
-			virtual, description := editorButton(&postEdit{Space: id, EditorURL: s.editorURL()}, func(label, action string) M { return button(label, "postop:title:"+id) })
-			p := panel(uid, "Title", description, []M{button("Normal Title", "postop:normal_title:"+id)}, []M{virtual}, back)
+			p := settingsPanel(uid, "Title", description, []M{button("Normal Title", "postop:normal_title:"+id)}, []M{virtual}, back)
 			p["_flow"] = conversation{Step: "postop:title", Link: id}
 			return show(p, nil)
 		}
@@ -115,11 +130,28 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		set["data.rich_title_content"] = ""
 	case "separate", "album", "auto":
 		set["data.media_layout"] = op
-	case "media":
-		return show(panel(uid, "Post media", "Choose a normal media attachment or embed an image or video using its link.", []M{button("ɴᴏʀᴍᴀʟ ᴍᴇᴅɪᴀ", "postop:normal:"+id), button("ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "lay:url:"+id)}, []M{button("ᴀᴜᴛᴏ", "postop:auto:"+id), button("ᴀʟʙᴜᴍ", "postop:album:"+id), button("ꜱᴇᴘᴀʀᴀᴛᴇ", "postop:separate:"+id)}, []M{button("ʀᴇᴍᴏᴠᴇ ᴍᴇᴅɪᴀ", "postop:clear:"+id)}, back), nil)
+	case "media", "replace_media":
+		title := "Media"
+		var current Draft
+		if err := col.FindOne(ctx, key).Decode(&current); err != nil {
+			return "", nil, err
+		}
+		if op == "replace_media" {
+			title = "Replace Media"
+			back = []M{button("Back", "postop:media:"+id)}
+		} else if current.Data.Embed != "" {
+			return s.layout(ctx, uid, mid, id, "embed", nil)
+		} else if len(current.Data.Items) > 0 || current.Data.Single != nil {
+			rows := [][]M{{button("Replace", "postop:replace_media:"+id), button("Remove", "postop:clear:"+id)}}
+			if len(current.Data.Items) > 1 {
+				rows = append(rows, []M{button("Auto", "postop:auto:"+id), button("Album", "postop:album:"+id), button("Separate", "postop:separate:"+id)})
+			}
+			return show(settingsPanel(uid, title, "Attached file", append(rows, back)...), nil)
+		}
+		return show(settingsPanel(uid, title, "Normal attaches a file. Embed places an image or video from a URL in your post.", []M{button("Normal", "postop:normal:"+id), button("Embed", "lay:url:"+id)}, back), nil)
 	case "cover":
 		if m == nil || !imageCover(m) {
-			return ask("Video cover", "Send a cover photo to keep the original video and its caption.")
+			return ask("Video cover", "Send the new video cover as a photo or image file.")
 		}
 		id := s.coverID(ctx, uid, *m)
 		if id == "" {
@@ -130,7 +162,11 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		if op == "normal" {
 			back = []M{button("❮❮ ʙᴀᴄᴋ", "postop:media:"+id)}
 			if m == nil {
-				return ask("Normal media", "Send a photo, video, animation, audio file or document to attach to this post.")
+				title := "Add Media"
+				if row.Data["media"] != nil || row.Data["media_items"] != nil || hasSetting(row.Data["embed_url"]) {
+					title = "Replace Media #1"
+				}
+				return ask(title, "Upload a photo, video or file, or paste a direct image/video URL.")
 			}
 			if webURL(m.Text) {
 				return s.layout(ctx, uid, mid, id, "url", m)
@@ -158,7 +194,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		set["data.media"] = nil
 		set["data.video_cover_id"] = ""
 	case "delete":
-		return show(panel(uid, "Delete draft", "Delete this saved draft permanently? Previously published messages will stay in their chats.", []M{button("ᴅᴇʟᴇᴛᴇ ᴅʀᴀꜰᴛ", "postop:confirm:"+id)}, back), nil)
+		return show(panel(uid, "Delete draft", "Delete this saved draft permanently? Previously published messages will stay in their chats.", []M{styledButton("Delete Draft", "postop:confirm:"+id, "danger")}, back), nil)
 	case "confirm":
 		if _, e := col.DeleteOne(ctx, key); e != nil {
 			return "", nil, e
@@ -179,10 +215,10 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		if e != nil {
 			return "", nil, e
 		}
-		return show(s.builder(ctx, uid, next, "drafts:0", "✨ Draft duplicated. "))
+		return show(s.builder(ctx, uid, next, "drafts:0", ""))
 	case "templates", "save":
 		templates := s.DB.Collection("b2_post_templates")
-		body := "Save the current content as a template or apply a saved template without changing destinations."
+		body := "Save this Post's content, media and button layout as a reusable template, or tap a saved template to apply it to the current draft."
 		if op == "save" {
 			snapshot := M{}
 			for _, k := range strings.Fields(templateFields) {
@@ -210,9 +246,9 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		if e := cur.All(ctx, &saved); e != nil {
 			return "", nil, e
 		}
-		rows := [][]M{{button("ꜱᴀᴠᴇ ᴛᴇᴍᴘʟᴀᴛᴇ", "postop:save:"+id)}}
+		rows := [][]M{{styledButton("Save Current as Template", "postop:save:"+id, "success")}}
 		for _, t := range saved {
-			rows = append(rows, []M{M{"text": t.Name, "callback_data": "apply:" + t.ID}})
+			rows = append(rows, []M{button(fmt.Sprintf("%.42s", t.Name), "apply:"+t.ID)})
 		}
 		p := panel(uid, "Post templates", body, append(rows, back)...)
 		p["_flow"] = conversation{Step: "templates", Link: id}

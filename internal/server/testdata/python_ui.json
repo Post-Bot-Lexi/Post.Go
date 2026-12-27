@@ -792,5 +792,269 @@
         ]
       ]
     ]
+  },
+  "draft_p_name": {
+    "text": "Nᴀᴍᴇ\n\nCurrent: Case Sensitive\n\nSend a name to identify this post in your saved drafts.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_title_menu": {
+    "text": "Tɪᴛʟᴇ\n\nThe Virtual Editor secure HTTPS URL is not configured.",
+    "rows": [
+      [
+        [
+          "ɴᴏʀᴍᴀʟ ᴛɪᴛʟᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_buttons": {
+    "text": "Bᴜᴛᴛᴏɴs\n\nRows: 1 | Buttons: 1\n\nAdd, edit, arrange, or remove buttons.\n\nMode: Inline\nTap Inline Buttons to place buttons inside the post.",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ",
+          ""
+        ],
+        [
+          "ɪᴍᴘᴏʀᴛ ʙᴜᴛᴛᴏɴꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "Open",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ",
+          "primary"
+        ]
+      ],
+      [
+        [
+          "ꜱᴛʏʟᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_btn_edit": {
+    "text": "Bᴜᴛᴛᴏɴ sᴇᴛᴛɪɴɢs\n\nText: Open\nLink: https://example.org\nStyle: normal",
+    "rows": [
+      [
+        [
+          "ᴛᴇˣᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʟɪɴᴋ",
+          ""
+        ],
+        [
+          "ᴄᴏᴘʏ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ꜱᴛʏʟᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇᴍᴏᴠᴇ",
+          "danger"
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_btn_color": {
+    "text": "Bᴜᴛᴛᴏɴ sᴛʏʟᴇ\n\nButton: Open\nCurrent: none\n\nChoose how this button should appear on the published post.",
+    "rows": [
+      [
+        [
+          "ɢʀᴇᴇɴ",
+          "success"
+        ]
+      ],
+      [
+        [
+          "ʙʟᴜᴇ",
+          "primary"
+        ]
+      ],
+      [
+        [
+          "ʀᴇᴅ",
+          "danger"
+        ]
+      ],
+      [
+        [
+          "ɴᴏ ᴄᴏʟᴏʀ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_all_color": {
+    "text": "Aʟʟ ʙᴜᴛᴛᴏɴ sᴛʏʟᴇ\n\nChoose once to change the style of every button in this post.",
+    "rows": [
+      [
+        [
+          "ɢʀᴇᴇɴ",
+          "success"
+        ]
+      ],
+      [
+        [
+          "ʙʟᴜᴇ",
+          "primary"
+        ]
+      ],
+      [
+        [
+          "ʀᴇᴅ",
+          "danger"
+        ]
+      ],
+      [
+        [
+          "ɴᴏ ᴄᴏʟᴏʀ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_btn_text": {
+    "text": "Eᴅɪᴛ ʙᴜᴛᴛᴏɴ\n\nCurrent: Open\n\nSend the replacement text for this button on the published post.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_btn_link": {
+    "text": "Bᴜᴛᴛᴏɴ ʟɪɴᴋ\n\nSend a URL, or None to remove it.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_btn_copy": {
+    "text": "Bᴜᴛᴛᴏɴ ᴄᴏᴘʏ\n\nSend the exact text to copy (1–256 characters).",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_media": {
+    "text": "Mᴇᴅɪᴀ\n\nNormal attaches a file. Embed places an image or video from a URL in your post.",
+    "rows": [
+      [
+        [
+          "ɴᴏʀᴍᴀʟ",
+          ""
+        ],
+        [
+          "ᴇᴍʙᴇᴅ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_title": {
+    "text": "Tɪᴛʟᴇ\n\nSend the title exactly as it should appear on the post.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_rich_post": {
+    "text": "Tʜᴇ ʀᴇɴᴅᴇʀ ʜᴛᴛᴘs ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ғᴏʀ ᴛʜᴇ ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
   }
 }

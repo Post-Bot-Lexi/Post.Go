@@ -26,6 +26,11 @@ for action in ("p_buttons", "p_btn_add", "p_title_menu", "p_title", "p_media", "
 for action in ("post_import", "post_drafts"):
     cases[action] = ("post", action)
 
+dynamic = ("p_name", "p_title_menu", "p_buttons", "p_btn_edit", "p_btn_color",
+           "p_all_color", "p_btn_text", "p_btn_link", "p_btn_copy", "p_media", "p_title", "p_rich_post")
+for action in dynamic:
+    cases["draft_" + action] = ("post", action)
+
 snapshots = {}
 for name, (cmd, action) in cases.items():
     h = Installation()
@@ -43,6 +48,13 @@ for name, (cmd, action) in cases.items():
                     action += ":" + list(bot.EDIT_DRAFTS)[-1][1]
             if action:
                 h.calls.clear()
+                if name.startswith("draft_"):
+                    draft = {"created_by": h.uid, "id": "DEMO", "name": "Case Sensitive",
+                             "button_items": [{"text": "Open", "kind": "url", "url": "https://example.org"}],
+                             "button_row_formats": [1]}
+                    h.stack.enter_context(patch.object(bot, "draft_load", return_value=draft))
+                    h.stack.enter_context(patch.object(bot, "_builder_preview_refresh"))
+                    action += ":DEMO:i:0" if action.startswith("p_btn_") else ":DEMO"
                 h.tap(401, action)
         panel = next(p for method, p in h.calls if method in ("sendMessage", "editMessageText")
                      and not (p.get("reply_markup") or {}).get("remove_keyboard"))

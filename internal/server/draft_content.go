@@ -269,7 +269,7 @@ func countTokenInTitle(s string) bool {
 }
 
 func (s *Server) captureDraft(ctx context.Context, uid, mid int64, id string) (string, M, error) {
-	p := panel(uid, "Telegram post", "Send a formatted message, media item or album to replace the content in this draft.", []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
+	p := panel(uid, "Import Into This Post", "Forward the source post to replace text, media, and supported buttons. Name and destination stay unchanged.", []M{styledButton("Cancel", "draft:"+id, "danger")})
 	p["message_id"] = mid
 	p["_flow"] = conversation{Step: "capture", Link: id}
 	var d Draft

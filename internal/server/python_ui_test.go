@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"os"
 	"reflect"
@@ -22,7 +23,7 @@ func TestPythonUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases map[string]snapshot
-	if err = json.Unmarshal(data, &cases); err != nil || len(cases) < 38 {
+	if err = json.Unmarshal(data, &cases); err != nil || len(cases) < 50 {
 		t.Fatal(len(cases), err)
 	}
 	tags := regexp.MustCompile("<[^>]+>")
@@ -35,6 +36,33 @@ func TestPythonUI(t *testing.T) {
 			}
 			h.profile = botProfile{ID: h.Bot, IsBot: true, FirstName: "@DemoBot", Username: "DemoBot"}
 			switch {
+			case strings.HasPrefix(name, "draft_"):
+				h.Hook = ""
+				h.command("/post")
+				h.harness.tap("new")
+				id := fmt.Sprintf("go_12_%d", h.seq)
+				h.command("Case Sensitive")
+				switch name {
+				case "draft_p_title", "draft_p_rich_post":
+					h.harness.tap("postop:title:" + id)
+					h.harness.tap("postop:" + map[string]string{"draft_p_title": "normal_title", "draft_p_rich_post": "virtual"}[name] + ":" + id)
+				case "draft_p_name", "draft_p_media", "draft_p_title_menu":
+					op := map[string]string{"draft_p_name": "name", "draft_p_media": "media", "draft_p_title_menu": "title"}[name]
+					h.harness.tap("postop:" + op + ":" + id)
+				default:
+					tap := func(op string) { h.harness.tap("lay:" + op + ":" + id) }
+					tap("main")
+					tap("add")
+					h.command("Open - https://example.org")
+					if name == "draft_p_all_color" {
+						tap("style")
+					} else if name != "draft_p_buttons" {
+						tap("one-0-menu")
+						if op := map[string]string{"draft_p_btn_color": "style", "draft_p_btn_text": "text", "draft_p_btn_link": "url", "draft_p_btn_copy": "copy"}[name]; op != "" {
+							tap("one-0-" + op)
+						}
+					}
+				}
 			case name == "edit_open" || actions[name] != "":
 				h.Hook = ""
 				h.command("/edit")
@@ -97,7 +125,7 @@ func TestPythonUI(t *testing.T) {
 				if !reflect.DeepEqual(got.Rows, want.Rows) {
 					t.Errorf("rows: %v want %v", got.Rows, want.Rows)
 				}
-				if len(got.Rows) > 0 && (!strings.Contains(p.Text, "<b>") || !strings.Contains(p.Text, "<u>") || !strings.Contains(p.Text, "\n\n<i>")) {
+				if len(got.Rows) > 0 && (!strings.Contains(p.Text, "<b>") || !strings.Contains(p.Text, "<u>") || (strings.Contains(want.Text, "\n\n") && !strings.Contains(p.Text, "\n\n<i>"))) {
 					t.Error("panel formatting", p.Text)
 				}
 				return

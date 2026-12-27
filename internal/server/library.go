@@ -29,7 +29,7 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 	if err != nil || page < 0 || page > 100000 {
 		page = 0
 	}
-	const size = 6
+	const size = 20
 	cur, e := s.DB.Collection("drafts").Find(ctx, s.libraryFilter(uid), options.Find().SetProjection(M{"id": 1, "data.name": 1, "data.name_entities": 1, "data.title": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}}).SetSkip(int64(page*size)).SetLimit(size+1))
 	if e != nil {
 		return nil, e
@@ -47,21 +47,19 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 	}
 	rows := [][]M{}
 	title := "Drafts"
-	body := "Choose a saved draft to review the post or continue editing it."
-	if len(docs) == 0 {
-		body = "Saved drafts: 0. Open a draft to continue editing your post."
+	count := int64(len(docs))
+	if page > 0 || len(docs) > size {
+		count, e = s.DB.Collection("drafts").CountDocuments(ctx, s.libraryFilter(uid))
+		if e != nil {
+			return nil, e
+		}
 	}
-	for i, d := range docs[:min(size, len(docs))] {
-		label := strings.TrimSpace(d.Data.Name)
+	body := fmt.Sprintf("Saved drafts: %d. Open a draft to continue editing your post.", count)
+	for _, d := range docs[:min(size, len(docs))] {
+		r := []rune(d.Data.Name)
+		label := strings.TrimSpace(string(r[:min(len(r), 45)]))
 		if label == "" {
-			label = strings.TrimSpace(d.Data.Title)
-		}
-		if label == "" {
-			label = fmt.Sprintf("ᴅʀᴀғᴛ %d", page*size+i+1)
-		}
-		r := []rune(label)
-		if len(r) > 45 {
-			label = string(r[:44]) + "…"
+			label = "Unnamed Post"
 		}
 		data := fmt.Sprintf("open:%d:%s", page, d.ID)
 		if len(data) > 52 {

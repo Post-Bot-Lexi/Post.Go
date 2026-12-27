@@ -461,7 +461,10 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 		var err error
 		if action == "new" {
-			return s.postAction(ctx, v, mid, "name", pid, nil)
+			p := settingsPanel(v.User, "Name", "Set the Post Name.", []M{button("Back", "post")})
+			p["message_id"] = mid
+			p["_flow"] = conversation{Step: "postop:name", Link: pid}
+			return "editMessageText", p, nil
 		}
 		p, err = s.builder(ctx, v.User, pid, fallback, "")
 		if err != nil {
