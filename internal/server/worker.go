@@ -104,6 +104,7 @@ func panelHeading(title string) string {
 	table := smallCaps
 	first := true
 	return strings.Map(func(c rune) rune {
+		uppercase := c >= 'A' && c <= 'Z'
 		if c >= 'a' && c <= 'z' {
 			c -= 'a' - 'A'
 		}
@@ -112,6 +113,9 @@ func panelHeading(title string) string {
 		}
 		if first {
 			first = false
+			return c
+		}
+		if uppercase {
 			return c
 		}
 		switch c {
