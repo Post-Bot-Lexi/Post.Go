@@ -324,6 +324,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if (captionAction(action) || action == "batch_apply") && mid > 0 || action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
 		return s.ongoing(ctx, v, u.Message, action, mid)
 	}
+	if action == "done" {
+		return "sendMessage", autoPrompt(v.User, "There is no active selection to finish."), nil
+	}
 	fallback := "post"
 	if mid > 0 {
 		prefix, page, _ := strings.Cut(action, ":")
