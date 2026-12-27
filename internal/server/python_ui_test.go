@@ -28,7 +28,7 @@ func TestPythonUI(t *testing.T) {
 	}
 	tags := regexp.MustCompile("<[^>]+>")
 	actions := map[string]string{"p_buttons": "edit_buttons", "p_btn_add": "layout:add", "p_title_menu": "edit_title", "p_title": "edit_normal", "p_media": "edit_media", "p_edit_back": "edit_reset", "p_edit_cancel": "edit_cancel", "p_edit_cover": "video_cover"}
-		settingsActions := map[string]string{"settings_post": "post_settings", "settings_auto": "auto_settings", "settings_anime": "anime_settings", "settings_change": "change_settings", "settings_ongoing": "ong_settings", "settings_caption": "caption_settings", "settings_fake": "fake_settings", "settings_mtproto": "mtproto_settings", "settings_files": "file_bots_settings"}
+	settingsActions := map[string]string{"settings_post": "post_settings", "settings_auto": "auto_settings", "settings_anime": "anime_settings", "settings_change": "change_settings", "settings_ongoing": "ong_settings", "settings_caption": "caption_settings", "settings_fake": "fake_settings", "settings_mtproto": "mtproto_settings", "settings_files": "file_bots_settings"}
 	for name, want := range cases {
 		t.Run(name, func(t *testing.T) {
 			h := newNative(t)
