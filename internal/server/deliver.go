@@ -34,6 +34,7 @@ var animeCountToken = regexp.MustCompile(`(?i)\{\s*(?:full\s*)?(\d+)?\s*count(?:
 var animeHTMLTags = regexp.MustCompile(`<[^>]+>`)
 
 func animeProcessDetails(j jobInput, number int, status string) string {
+	j.Intro = max(0, min(len(j.Posts), j.Intro))
 	title, season := "Anime process", ""
 	var countToken string
 	countStart, countStep := 1, 1
