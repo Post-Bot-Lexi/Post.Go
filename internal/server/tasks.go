@@ -383,7 +383,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			if len(j.Final) == 1 {
 				destinationWord = "destination"
 			}
-			body = fmt.Sprintf("Saved %d %s for %d %s.\\nLast destination selected · %s. Send the next source to add another task, or tap Start to deliver the queue.", n, messageWord, len(j.Final), destinationWord, copyLabels(j.Final, q.Config.Titles))
+			body = fmt.Sprintf("Saved %d %s for %d %s.\nLast destination selected · %s. Send the next source to add another task, or tap Start to deliver the queue.", n, messageWord, len(j.Final), destinationWord, copyLabels(j.Final, q.Config.Titles))
 			add("Another Destination", "other")
 			add("Start", "start")
 		} else {
