@@ -425,9 +425,12 @@ func TestNativeAutoExtras(t *testing.T) {
 	if _, e := h.DB.Collection("settings").InsertOne(t.Context(), M{"_id": "auto", "settings": cfg, "revision": 3}); e != nil {
 		t.Fatal(e)
 	}
+	setupAutoMenu(t, h)
 	h.command("/auto_settings")
-	h.harness.tap("cfg:auto_settings:audio")
+	openAutoField(h, "audio")
+	h.harness.tap("as:edit:audio")
 	h.command("Updated")
+	h.harness.tap("as:save")
 	h.command("/auto")
 	if h.ui().Queue.Config.Audio != "Updated" {
 		t.Fatal(h.ui().Queue.Config)
@@ -768,7 +771,7 @@ func TestPickerUsesOnlyReplyButtons(t *testing.T) {
 	h.harness.tap("pick")
 	verify(pickerBack)
 	h.command(pickerBack)
-	if !strings.Contains(fmt.Sprint(h.calls), "Pᴏꜱᴛ ꜱᴇᴛᴛɪɴɢꜱ") {
+	if !strings.Contains(fmt.Sprint(h.calls), "Pᴏsᴛ sᴇᴛᴛɪɴɢs") {
 		t.Fatal(h.calls)
 	}
 	h.command("/copy_messages")

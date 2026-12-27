@@ -53,8 +53,9 @@ func (s *Server) linkedAccount(ctx context.Context) (int64, error) {
 	return id.ID, nil
 }
 func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string) (string, M, error) {
+	title := "MTProto setup"
 	show := func(body string, rows ...[]M) (string, M, error) {
-		p := panel(uid, "MTProto setup", body, rows...)
+		p := settingsPanel(uid, title, body, rows...)
 		if mid > 0 {
 			p["message_id"] = mid
 			return "editMessageText", p, nil
@@ -74,9 +75,11 @@ func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string
 	message += "\nKeep session keys and login codes out of chat."
 	switch action {
 	case "mt_login":
-		return show("On a trusted computer, set API_ID and API_HASH. Run go run ./cmd/mtproto-auth in the project folder. Save the result as MT_SESSION in your hosting environment, restart and verify here.", back)
+		title = "New MTProto login"
+		return show("1. Get API_ID and API_HASH from my.telegram.org/apps.\n2. On your own computer run python -m scripts.mtproto_auth and sign in locally.\n3. Save API_ID, API_HASH and the resulting MT_SESSION in Render. Restart and verify here.\nNever send credentials in chat.", back)
 	case "mt_replace":
-		return show("Update API_ID, API_HASH and MT_SESSION in your hosting environment. Restart the service and select Use Existing Session. Never send the session in chat.", back)
+		title = "Use a saved MT_SESSION"
+		return show("Save the existing Telethon StringSession as MT_SESSION alongside API_ID and API_HASH in Render. Restart the service and use Existing Session. You can check the session locally with python -m scripts.mtproto_auth --existing.\nNever send credentials in chat.", back)
 	case "mt_disconnect":
 		if e := s.installationSet(ctx, "verified", M{"disabled": key}); e != nil {
 			return "", nil, e

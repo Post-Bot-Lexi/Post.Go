@@ -66,22 +66,19 @@ func ongHome(uid int64, c ongConfig, notice string) M {
 	}
 	format := "Off"
 	if c.Template.Text != "" {
-		format = "Enabled"
+		format = "Configured"
 	}
 	if notice != "" {
 		notice += "\n"
 	}
 	body := fmt.Sprintf("%sDestinations: %d\nButton: %s\nCaption Format: %s", notice, len(c.Destinations), html.EscapeString(label), format)
+	for _, d := range c.Destinations {
+		body += "\n" + html.EscapeString(d.Title)
+	}
 	rows := [][]M{{button("Destination", "ong_targets")}, {button("Button", "ong_button")}, {button("Caption Format", "ong_format")}}
 	rows[0][0]["style"] = "primary"
 	rows[1][0]["style"] = "success"
-	if c.Template.Text != "" {
-		rows = append(rows, []M{button("Remove format", "ong_clear")})
-	}
-	if len(c.Button) > 0 {
-		rows = append(rows, []M{button("Remove button", "ong_unset")})
-	}
-	return panel(uid, "Ongoing settings", body, append(rows, []M{button("Back", "settings")})...)
+	return panel(uid, "Ongoing settings", body, append(rows, []M{{"text": "❮❮ ʙᴀᴄᴋ", "callback_data": "settings"}})...)
 }
 func ongLink(m *Message) string {
 	var entities []M
@@ -112,13 +109,18 @@ func ongLink(m *Message) string {
 	return ""
 }
 func ongFormatPanel(uid int64, notice string) M {
-	body := notice + "Send a formatted caption. Tap a variable to copy it."
-	var rows [][]M
+	body := notice + "Tap a variable or use its Copy button. Paste it wherever its value should appear.\n"
+	var bs []M
 	for _, v := range ongoing.Variables {
-		rows = append(rows, []M{{"text": smallLabel(v[0]), "copy_text": M{"text": "{ong_" + v[0] + "}"}}})
-		body += "\n</i><code>{ong_" + v[0] + "}</code><i> · " + v[1]
+		bs = append(bs, M{"text": smallLabel("Copy " + v[0]), "copy_text": M{"text": "{ong_" + v[0] + "}"}})
+		body += "\n</i><code>{ong_" + v[0] + "}</code><i> — " + v[1]
 	}
-	return panel(uid, "Caption format", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "ong_settings")})...)
+	body += "\n\nSend the full caption in one message to save it. Apply bold, italics or quotes to the variables as needed.\nMissing values are skipped. Remove the format to use the original caption."
+	var rows settingRows
+	rows.pairs(bs)
+	rows.add("Remove format", "ong_clear")
+	rows.add("Back", "ong_settings")
+	return settingsPanel(uid, "Caption format", body, rows...)
 }
 func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string, mid int64) (string, M, error) {
 	uid := v.User
@@ -136,6 +138,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 	f := state.Flow
 	if !s.Owners[uid] && !memberFlow(f.Step) {
 		return "", nil, nil
+	}
+	if strings.HasPrefix(f.Step, "as:") && m != nil {
+		return s.autoMenu(ctx, uid, mid, f.Step, m)
 	}
 	if strings.HasPrefix(f.Step, "fmt:input:") && m != nil {
 		return s.formatPanel(ctx, v.User, mid, f.Step, m)
@@ -201,7 +206,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		}
 		return home("✨ Ongoing settings updated.")
 	}
-	back := []M{button("❮❮ ʙᴀᴄᴋ", "ong_settings")}
+	back := []M{{"text": "❮❮ ʙᴀᴄᴋ", "callback_data": "ong_settings"}}
 	prompt := func(text string) (string, M, error) {
 		return show(panel(uid, "Ongoing", text, []M{button("❮❮ ʙᴀᴄᴋ", "root")}), f)
 	}
@@ -218,27 +223,36 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		}
 		f = conversation{Step: "publish", Config: c}
 		return prompt("Send the post and the button link in either order.")
-	case "ong_targets":
+	case "ong_targets", "ong_done":
 		c, e := s.ongLoad(ctx)
 		if e != nil {
 			return "", nil, e
 		}
-		body := "Choose up to ten destinations for your ongoing posts."
-		rows := [][]M{}
-		for _, d := range c.Destinations {
-			body += fmt.Sprintf("\n%s · %d", html.EscapeString(d.Title), d.ID)
-			rows = append(rows, []M{M{"text": "ʀᴇᴍᴏᴠᴇ " + d.Title, "callback_data": fmt.Sprintf("ong_rm_%d", d.ID)}})
+		var lines []string
+		if action == "ong_done" {
+			lines = append(lines, "Destination settings saved.", "")
 		}
-		if len(c.Destinations) < 10 {
-			rows = append(rows, []M{button("ᴅᴇsᴛɪɴᴀᴛɪᴏɴ", "ong_pick")})
+		var rows [][]M
+		for i, d := range c.Destinations {
+			name := d.Title
+			if name == "" {
+				name = fmt.Sprint(d.ID)
+			}
+			lines = append(lines, fmt.Sprintf("%d. %s", i+1, html.EscapeString(name)))
+			rows = append(rows, []M{{"text": fmt.Sprintf("ʀᴇᴍᴏᴠᴇ %.28s", name), "style": "danger", "callback_data": fmt.Sprintf("ong_rm_%d", d.ID)}})
 		}
-		return show(panel(uid, "Destinations", body, append(rows, back)...), conversation{})
+		if len(c.Destinations) == 0 {
+			lines = append(lines, "No destinations selected yet.")
+		}
+		lines = append(lines, "Select ADD DESTINATION to choose channels or groups.")
+		rows = append(rows, []M{styledButton("Add Destination", "ong_pick", "success")}, []M{styledButton("Done", "ong_done", "primary")}, back)
+		return show(settingsPanel(uid, "Ongoing destinations", strings.Join(lines, "\n"), rows...), conversation{})
 	case "ong_pick":
 		return show(pickerPrompt(uid, "Select destination", "Choose channels or groups for your ongoing posts, then confirm."), conversation{})
 	case "ong_format":
 		return show(ongFormatPanel(uid, ""), conversation{Step: "format"})
 	case "ong_button":
-		return show(panel(uid, "Button", "Send a post with one inline button to save its label and style.", back), conversation{Step: "button"})
+		return show(settingsPanel(uid, "Set ongoing button", "Send or forward a post containing exactly one inline button.\nOnly its label and button color will be saved. The previous button will be replaced.", back), conversation{Step: "button"})
 	case "ong_clear":
 		return save("template", nil)
 	case "ong_unset":

@@ -92,7 +92,7 @@ func TestPythonUI(t *testing.T) {
 					}
 				}
 				// The approved Go alphabet replaces Python's ASCII s and x in headings.
-				if head, rest, ok := strings.Cut(want.Text, "\n\n"); ok && strings.Contains(p.Text, "<b><u>") {
+				if head, rest, ok := strings.Cut(want.Text, "\n\n"); ok && !strings.Contains(head, "sᴇᴛᴛɪɴɢs") && head != "Sᴇᴛᴛɪɴɢs" && head != "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ" && head != "Fɪʟᴇ ʙᴏᴛs" && strings.Contains(p.Text, "<b><u>") {
 					want.Text = strings.NewReplacer("s", "ꜱ", "x", "ˣ", "ꜰ", "ғ").Replace(head) + "\n\n" + rest
 				}
 				if got.Text != want.Text {

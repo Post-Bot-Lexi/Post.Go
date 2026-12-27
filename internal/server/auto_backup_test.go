@@ -13,6 +13,7 @@ func TestAutoBackupCompatibility(t *testing.T) {
 	h.command("/auto")
 	cfg := h.ui().Queue.Config
 	cfg.Audio = "Hindi"
+	cfg.Branding = "Lexi"
 	cfg.Format.PromptTimeout = 24
 	cfg.Format.CountTimeout = 60
 	cfg.Format.SeasonPrefixes = []string{"Part"}
@@ -55,8 +56,10 @@ func TestAutoBackupCompatibility(t *testing.T) {
 	if after.Audio != "English" || after.Format.Poster == nil || after.Processing[0] != -100552 {
 		t.Fatal(after)
 	}
+	setupAutoMenu(t, h)
 	h.command("/auto_settings")
-	h.harness.tap("backup:previous")
+	h.harness.tap("as:backup")
+	h.harness.tap("backup:version:0")
 	if !strings.Contains(fmt.Sprint(h.calls), "Review the destinations") {
 		t.Fatal(h.calls)
 	}

@@ -108,7 +108,11 @@ func (s *Server) dailyBotProfile(ctx context.Context) {
 const startGuide = "Start Using Bot Features Using the Buttons Below."
 
 func (s *Server) profilePanel(uid int64, title, guide string, rows ...[]M) M {
-	p := panel(uid, title, "✰ ɴᴀᴍᴇ: "+s.botMention()+"</i>\n\n<i>"+guide, rows...)
+	label := "✰ ɴᴀᴍᴇ: "
+	if title == "Settings" {
+		label = "Name: "
+	}
+	p := panel(uid, title, label+s.botMention()+"</i>\n\n<i>"+guide, rows...)
 	if len(rows) == 0 {
 		delete(p, "reply_markup")
 	}

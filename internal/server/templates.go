@@ -82,6 +82,7 @@ func (s *Server) autoDefaults(ctx context.Context, c *taskSettings) error {
 	if e := row.Decode(&storage); e != nil && !errors.Is(e, mongo.ErrNoDocuments) {
 		return e
 	}
+	c.Revision = max(c.Revision, storage.Revision)
 	v := storage.Settings
 	if len(v.Processing) > 0 {
 		c.Processing = v.Processing

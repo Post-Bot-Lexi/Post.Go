@@ -83,7 +83,16 @@ func button(text, data string) M {
 	if text == "ʙᴀᴄᴋ" || strings.HasPrefix(text, "ʙᴀᴄᴋ ") {
 		text = "❮❮ " + text
 	}
-	return M{"text": text, "callback_data": data}
+	b := M{"text": text, "callback_data": data}
+	switch {
+	case strings.HasPrefix(text, "❮❮ ") && data != "post":
+		b["style"] = "primary"
+	case strings.HasPrefix(text, "ʀᴇᴍᴏᴠᴇ"):
+		b["style"] = "danger"
+	case text == "ꜱᴀᴠᴇ" || text == "ᴄᴏɴғɪʀᴍ":
+		b["style"] = "success"
+	}
+	return b
 }
 func styledButton(label, data, style string) M {
 	b := button(label, data)
@@ -317,6 +326,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if action == "mtproto_settings" || mid > 0 && strings.HasPrefix(action, "mt_") {
 		return s.accountPanel(ctx, v.User, mid, action)
 	}
+	if mid > 0 && strings.HasPrefix(action, "as:") {
+		return s.autoMenu(ctx, v.User, mid, action, nil)
+	}
 	if mid > 0 && strings.HasPrefix(action, "backup:") {
 		return s.backupPage(ctx, v.User, mid, action, nil)
 	}
@@ -360,7 +372,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "anime", "edit", "change", "copy_message", "copy_messages":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
-		p = s.profilePanel(v.User, "Settings", "Configure Bot Settings Using the Buttons Below.",
+		p = s.profilePanel(v.User, "Settings", "Select a feature to review its defaults and delivery settings.",
 			[]M{button("Post", "post_settings"), button("Auto", "auto_settings")},
 			[]M{button("Anime", "anime_settings"), button("Change", "change_settings")},
 			[]M{button("Ongoing", "ong_settings"), button("Caption", "caption_settings")},
@@ -526,6 +538,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		root := ""
 		preview := u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:")
 		if !preview && s.NativeQueues && s.canPost(ctx, v.User) {
+			matchSettingsHeading(p, u)
 			root, e = s.rootPage(ctx, v.User, u, p)
 			if e != nil {
 				s.finish(ctx, v, "review", M{})
@@ -544,7 +557,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			m, extra, confirmed = s.previewSequence(ctx, v.User, p)
 		} else {
 			// These handlers have already committed a change. Retry only their response.
-			if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":apply:") || strings.Contains(u.Callback.Data, ":fmt:")) {
+			if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":as:save") || strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":apply:") || strings.Contains(u.Callback.Data, ":fmt:")) {
 				out = s.nested(ctx, method, p)
 			} else {
 				out = s.api(ctx, method, p)

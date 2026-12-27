@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"html"
 	"maps"
 	"strings"
 	"time"
@@ -172,6 +173,9 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
 	show := func(title, text string, rows ...[]M) (string, M, error) {
 		p := panel(uid, title, text, rows...)
+		if title == "Fake Buttons settings" || title == "Button layout" {
+			p = settingsPanel(uid, title, text, rows...)
+		}
 		p["_flow"] = f
 		if mid != 0 {
 			p["message_id"] = mid
@@ -181,11 +185,32 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 	}
 	settings := func(note string) (string, M, error) {
 		f = conversation{}
-		return show("Fake buttons", note+"Save a button layout to apply to original channel posts.", []M{button("ʟᴀʏᴏᴜᴛ", "fake_layout"), button("ʀᴇᴍᴏᴠᴇ", "fake_clear")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+		doc, e := s.installation(ctx)
+		if e != nil {
+			return "", nil, e
+		}
+		raw, _ := json.Marshal(doc["fake_rows"])
+		var layout [][]M
+		json.Unmarshal(raw, &layout)
+		var lines []string
+		for _, row := range layout {
+			var texts []string
+			for _, b := range row {
+				texts = append(texts, html.EscapeString(fmt.Sprint(b["text"])))
+			}
+			lines = append(lines, strings.Join(texts, " | "))
+		}
+		label := "Not set"
+		controls := []M{button("Add Button layout", "fake_layout")}
+		if len(lines) > 0 {
+			label = strings.Join(lines, "\n")
+			controls = []M{button("Replace Button layout", "fake_layout"), button("Remove", "fake_clear")}
+		}
+		return show("Fake Buttons settings", note+"Button layout · "+label, controls, []M{button("Back", "settings")})
 	}
 	layout := func(note string) (string, M, error) {
 		f = conversation{Step: "batch_layout"}
-		return show("Button layout", note+"Send one message with the inline URL or copy buttons you want to reuse.", []M{button("❮❮ ʙᴀᴄᴋ", "fake_settings")})
+		return show("Button layout", note+"Send or forward one message with inline URL or copy buttons. Its rows and labels will be saved.", []M{button("❮❮ ʙᴀᴄᴋ", "fake_settings")})
 	}
 	switch action {
 	case "fake_settings":

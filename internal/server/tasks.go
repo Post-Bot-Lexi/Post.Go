@@ -22,6 +22,7 @@ import (
 // Keep the UI in the same document as the current task list, so replacing a
 // panel and retiring its callbacks is one database operation.
 type taskSettings struct {
+	Revision        int               `json:"go_auto_revision,omitempty"`
 	Titles          map[string]string `json:"chat_titles,omitempty"`
 	Audio, Branding string
 	Format          episodeFormat

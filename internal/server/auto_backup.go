@@ -268,6 +268,9 @@ func (s *Server) applyBackup(ctx context.Context, uid int64, c, prior taskSettin
 		ids   []int64
 		field string
 	}{{c.Processing, "change_chats"}, {c.Final, "anime_chats"}, {[]int64{c.Links}, "links_chat"}} {
+		if route.field == "change_chats" && slices.Equal(c.Processing, prior.Processing) || route.field == "anime_chats" && slices.Equal(c.Final, prior.Final) || route.field == "links_chat" && c.Links == prior.Links {
+			continue
+		}
 		p := Picker{User: uid, Field: route.field}
 		for _, id := range route.ids {
 			if e := s.selectDestination(ctx, &p, uid, 0, id, 8); e != nil {
@@ -275,7 +278,7 @@ func (s *Server) applyBackup(ctx context.Context, uid int64, c, prior taskSettin
 			}
 		}
 	}
-	set := M{"go_auto_change_chats": c.Processing, "go_auto_anime_chats": c.Final, "go_auto_helpers": c.Helpers, "go_auto_links_chat": c.Links, "go_auto_audio": c.Audio, "go_auto_branding": c.Branding}
+	set := M{"go_auto_revision": prior.Revision + 1, "go_auto_change_chats": c.Processing, "go_auto_anime_chats": c.Final, "go_auto_helpers": c.Helpers, "go_auto_links_chat": c.Links, "go_auto_audio": c.Audio, "go_auto_branding": c.Branding}
 	f := c.Format
 	raw, e := json.Marshal(f)
 	if e != nil {
@@ -301,7 +304,7 @@ func (s *Server) applyBackup(ctx context.Context, uid int64, c, prior taskSettin
 		delete(current, key)
 	}
 	filter := M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}
-	if _, e = s.DB.Collection("settings").UpdateOne(ctx, filter, M{"$push": M{"versions": M{"$each": []M{{"data": old, "time": time.Now().UTC(), "owner": uid}}, "$position": 0, "$slice": 10}}}, options.UpdateOne().SetUpsert(true)); e != nil {
+	if _, e = s.DB.Collection("settings").UpdateOne(ctx, filter, M{"$push": M{"versions": M{"$each": []M{{"revision": prior.Revision, "data": old, "time": time.Now().UTC(), "owner": uid}}, "$position": 0, "$slice": 10}}}, options.UpdateOne().SetUpsert(true)); e != nil {
 		return e
 	}
 	_, e = s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, M{"$set": set, "$setOnInsert": current}, options.UpdateOne().SetUpsert(true))
@@ -353,7 +356,7 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 		}
 		return show("✨ The current Auto settings were sent as a JSON document.", conversation{})
 	case "backup:load":
-		return show("Send the Auto settings JSON backup to review its destinations before restoring.", conversation{Step: "backup"})
+		return show("Send the exported JSON document.", conversation{Step: "backup"})
 	case "backup:input":
 		if m != nil && m.Document != nil {
 			raw, e = s.readBackup(ctx, m.Document.ID)

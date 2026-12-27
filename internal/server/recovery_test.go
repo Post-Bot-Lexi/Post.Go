@@ -177,15 +177,24 @@ func TestImportPythonQueued(t *testing.T) {
 
 func TestProcessingLimits(t *testing.T) {
 	h := newNative(t)
+	setupAutoMenu(t, h)
 	h.command("/auto_settings")
-	h.harness.tap("fmt:home")
+
 	for _, limit := range processingLimits {
-		h.harness.tap("fmt:set:" + limit.key)
+		openAutoField(h, limit.key)
+		h.harness.tap("as:edit:" + limit.key)
 		h.command(fmt.Sprint(limit.high + 1))
-		if h.ui().Flow.Step != "fmt:input:"+limit.key {
+		if h.ui().Flow.Step != "as:edit:"+limit.key {
 			t.Fatal(limit.key)
 		}
 		h.command(fmt.Sprint(limit.low))
+		if limit.initial == limit.low {
+			h.harness.tap("as:f:" + limit.key)
+			h.harness.tap(fmt.Sprintf("as:g:%d", autoGroupID(limit.key)))
+			h.harness.tap("auto_settings")
+		} else {
+			h.harness.tap("as:save")
+		}
 	}
 	h.command("/auto")
 	f := h.ui().Queue.Config.Format

@@ -65,7 +65,7 @@
     ]
   },
   "settings": {
-    "text": "Sᴇᴛᴛɪɴɢs\n\n✰ ɴᴀᴍᴇ: @DemoBot\n\nConfigure Bot Settings Using the Buttons Below.",
+    "text": "Sᴇᴛᴛɪɴɢs\n\nName: @DemoBot\n\nSelect a feature to review its defaults and delivery settings.",
     "rows": [
       [
         [

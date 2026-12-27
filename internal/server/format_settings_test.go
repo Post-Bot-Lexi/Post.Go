@@ -7,40 +7,67 @@ import (
 
 func TestNativeFormatEditor(t *testing.T) {
 	h := newNative(t)
+	setupAutoMenu(t, h)
 	h.command("/auto_settings")
 	id := h.ui().Mid
 	click := h.harness.tap
-	click("fmt:home")
-	click("fmt:set:Video")
-	h.dispatch(M{"text": "Title {episode}", "entities": []M{{"type": "bold", "offset": 0, "length": 5}}})
-	click("fmt:set:SeasonExtras")
+	edit := func(k string) { openAutoField(h, k); click("as:edit:" + k) }
+	save := func() { click("as:save") }
+	edit("Video")
+	h.dispatch(M{"text": "Title {episode} {quality}", "entities": []M{{"type": "bold", "offset": 0, "length": 5}}})
+	save()
+	edit("SeasonExtras")
 	h.dispatch(M{"sticker": M{"file_id": "seasonSticker"}})
-	click("fmt:set:EpisodeExtras")
+	save()
+	edit("EpisodeExtras")
 	h.dispatch(M{"voice": M{"file_id": "note"}})
-	click("fmt:set:ShowEpisode")
-	click("fmt:set:VideoCover")
+	save()
+	openAutoField(h, "ShowEpisode")
+	click("as:toggle:ShowEpisode")
+	save()
+	edit("VideoCover")
 	h.dispatch(M{"photo": []M{{"file_id": "custom"}}})
-	click("fmt:set:Qualities")
-	h.command("720 | Owner HD | FileBot\n1080 | Owner FHD")
-	click("fmt:set:Columns")
+	save()
+	openAutoField(h, "Qualities")
+	click("as:q:Qualities:0")
+	click("as:remove:Qualities:0")
+	save()
+	for n, text := range []string{"Owner HD", "FileBot", "Owner FHD"} {
+		openAutoField(h, "Qualities")
+		idx := "0"
+		if n == 2 {
+			idx = "1"
+		}
+		field := "2"
+		if n == 1 {
+			field = "5"
+		}
+		click("as:q:Qualities:" + idx)
+		click("as:qe:Qualities:" + idx + ":" + field)
+		h.command(text)
+		save()
+	}
+	edit("Columns")
 	h.command("7")
-	if h.ui().Flow.Step != "fmt:input:Columns" {
+	if h.ui().Flow.Step != "as:edit:Columns" {
 		t.Fatal(h.calls)
 	}
 	h.command("1")
-	click("auto_settings")
+	save()
 	if h.ui().Mid != id {
 		t.Fatal("panel replaced")
 	}
 	h.command("/auto")
 	cfg := h.ui().Queue.Config.Format
-	if cfg.Video == nil || cfg.Video.Text != "Title {episode}" || len(cfg.Video.Entities) != 1 || len(cfg.SeasonExtras) != 1 || cfg.SeasonExtras[0].ID != "seasonSticker" || len(cfg.EpisodeExtras) != 1 || cfg.EpisodeExtras[0].ID != "note" || cfg.ShowEpisode == nil || *cfg.ShowEpisode || cfg.Columns != 1 || cfg.VideoCover != "custom" || len(cfg.Qualities) != 2 || cfg.Qualities[0].Button != "Owner HD" || cfg.Qualities[0].Helper != "FileBot" {
+	if cfg.Video == nil || cfg.Video.Text != "Title {episode} {quality}" || len(cfg.Video.Entities) != 1 || len(cfg.SeasonExtras) != 1 || cfg.SeasonExtras[0].ID != "seasonSticker" || len(cfg.EpisodeExtras) != 1 || cfg.EpisodeExtras[0].ID != "note" || cfg.ShowEpisode == nil || *cfg.ShowEpisode || cfg.Columns != 1 || cfg.VideoCover != "custom" || len(cfg.Qualities) != 2 || cfg.Qualities[0].Button != "Owner HD" || cfg.Qualities[0].Helper != "FileBot" {
 		t.Fatal(cfg)
 	}
 	h.command("/auto_settings")
-	click("fmt:home")
-	click("fmt:clear:Video")
-	click("fmt:clear:SeasonExtras")
+	for _, k := range []string{"Video", "SeasonExtras"} {
+		openAutoField(h, k)
+		click("as:reset:" + k)
+		save()
+	}
 	h.command("/auto")
 	cfg = h.ui().Queue.Config.Format
 	if cfg.Video != nil || len(cfg.SeasonExtras) > 0 || len(cfg.EpisodeExtras) != 1 {

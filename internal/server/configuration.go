@@ -23,20 +23,20 @@ type settingField struct {
 
 var pages = map[string]configPage{
 	"change_settings":    {"Change", []string{"change_chats"}},
-	"anime_settings":     {"Anime", []string{"anime_chats", "helpers", "links_chat"}},
-	"auto_settings":      {"Auto", []string{"change_chats", "anime_chats", "helpers", "links_chat", "audio", "branding"}},
+	"anime_settings":     {"Anime", []string{"anime_chats", "links_chat", "helpers"}},
+	"auto_settings":      {"Auto", []string{"change_chats", "anime_chats", "links_chat", "helpers", "audio", "branding"}},
 	"caption_settings":   {"Caption", []string{"caption_chat", "audio", "branding", "button_url"}},
-	"file_bots_settings": {"File Bots", []string{"helpers", "links_chat"}},
+	"file_bots_settings": {"File Bots", []string{"links_chat", "helpers"}},
 }
 var fields = map[string]settingField{
-	"change_chats": {"ᴘʀᴏᴄᴇssɪɴɢ ᴄʜᴀᴛs", "Select up to three processing chats in delivery order.", 3},
-	"anime_chats":  {"ᴅᴇʟɪᴠᴇʀʏ ᴄʜᴀᴛs", "Select up to eight chats for the final episode deliveries.", 8},
-	"links_chat":   {"ʟɪɴᴋs ᴄʜᴀɴɴᴇʟ", "Choose the channel where your File Bots publish links.", 1},
-	"caption_chat": {"ᴅᴇsᴛɪɴᴀᴛɪᴏɴ", "Choose a channel or group for your formatted captions.", 1},
-	"audio":        {"ᴀᴜᴅɪᴏ", "Send the default audio description in up to 80 characters.", 0},
-	"branding":     {"ʙʀᴀɴᴅɪɴɢ", "Send the default attribution in up to 80 characters.", 0},
-	"helpers":      {"ғɪʟᴇ ʙᴏᴛs", "Send up to eight unique File Bot usernames separated by commas.", 0},
-	"button_url":   {"ʙᴜᴛᴛᴏɴ ʟɪɴᴋ", "Send the HTTP or HTTPS link for the quality button.", 0},
+	"change_chats": {"ᴘʀᴏᴄᴇssɪɴɢ ᴄʜᴀᴛs", "Select a channel or group.", 3},
+	"anime_chats":  {"ᴅᴇʟɪᴠᴇʀʏ ᴄʜᴀᴛs", "Select a channel or group.", 8},
+	"links_chat":   {"ʟɪɴᴋs ᴄʜᴀɴɴᴇʟ", "Select the channel where the File Bots publish links.", 1},
+	"caption_chat": {"ᴅᴇsᴛɪɴᴀᴛɪᴏɴ", "Select a channel or group.", 1},
+	"audio":        {"ᴀᴜᴅɪᴏ", "Send the default audio line value, up to 80 characters.", 0},
+	"branding":     {"ʙʀᴀɴᴅɪɴɢ", "Send the attribution value, up to 80 characters.", 0},
+	"helpers":      {"ғɪʟᴇ ʙᴏᴛs", "Send up to 8 compatible File Bot usernames in order, separated by commas.", 0},
+	"button_url":   {"ʙᴜᴛᴛᴏɴ ʟɪɴᴋ", "Send the public HTTP or HTTPS link for Caption.", 0},
 }
 var helperName = regexp.MustCompile(`(?i)^[a-z][a-z0-9_]{1,28}bot$`)
 
@@ -90,6 +90,7 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		return nil, e
 	}
 	titles := chatTitles(doc)
+	rev := 0
 	if key == "auto_settings" && s.NativeQueues {
 		raw, err := json.Marshal(doc)
 		if err != nil {
@@ -102,6 +103,7 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		if err = s.autoSnapshot(ctx, doc, &c); err != nil {
 			return nil, err
 		}
+		rev = c.Revision
 		doc = M{"audio": c.Audio, "branding": c.Branding, "helpers": c.Helpers, "change_chats": c.Processing, "anime_chats": c.Final, "links_chat": c.Links}
 	}
 	title := page.Title + " settings"
@@ -111,7 +113,17 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 	switch key {
 	case "auto_settings":
 		body += "Complete shared defaults first. Auto uses reverse processing order initially. Saved Auto revisions remain independent."
-		keys = []string{"change_chats", "anime_chats", "links_chat", "helpers", "audio", "branding"}
+		if s.NativeQueues {
+			keys = nil
+			for _, name := range page.Fields {
+				if !hasSetting(doc[name]) {
+					keys = append(keys, name)
+				}
+			}
+			if len(keys) == 0 {
+				return autoRoot(uid, rev), nil
+			}
+		}
 	case "file_bots_settings":
 		title = "File Bots"
 		body += "Start each compatible File Bot with the connected account. Give it access to the source and links channel."
@@ -126,6 +138,10 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		if account == 0 {
 			body += "\nVerify the MTProto account first."
 			keys = nil
+		} else if !hasSetting(doc["helpers"]) {
+			keys = []string{"helpers"}
+		} else if !hasSetting(doc["links_chat"]) {
+			keys = []string{"helpers", "links_chat"}
 		}
 	}
 	for _, k := range keys {
@@ -137,6 +153,9 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		row := []M{button("Add "+name, "cfg:"+key+":"+k)}
 		if exists {
 			value = strings.Trim(fmt.Sprint(current), "[]")
+			if k == "helpers" {
+				value = strings.Join(strings.Fields(value), ", ")
+			}
 			row = []M{button("Replace "+name, "cfg:"+key+":"+k), button("Remove", "clr:"+key+":"+k)}
 		}
 		if f.Limit > 0 {
@@ -152,8 +171,11 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 						label = titles[id]
 					}
 					body += fmt.Sprintf("\n%d. %s", i+1, html.EscapeString(label))
-					if f.Limit > 1 {
+					if f.Limit >= 1 {
 						path := fmt.Sprintf(":%s:%s:%d", key, k, i)
+						if f.Limit == 1 {
+							path = ":" + key + ":" + k
+						}
 						rows = append(rows, []M{button(fmt.Sprintf("Replace %d", i+1), "cfg"+path), button(fmt.Sprintf("Remove %d", i+1), "clr"+path)})
 					}
 				}
@@ -161,7 +183,7 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		} else {
 			body += "\n" + name + " · " + html.EscapeString(value)
 		}
-		if exists && f.Limit > 1 {
+		if exists && f.Limit >= 1 {
 			if len(strings.Fields(value)) < f.Limit {
 				rows = append(rows, []M{button("Add "+name, "cfg:"+key+":"+k)})
 			}
@@ -172,11 +194,11 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 	if key == "anime_settings" || key == "file_bots_settings" || key == "auto_settings" {
 		rows = append(rows, []M{button("MTProto setup", "mtproto_settings")})
 	}
-	if key == "auto_settings" && s.NativeQueues && (hasSetting(doc["change_chats"]) || hasSetting(doc["anime_chats"]) || hasSetting(doc["helpers"])) {
-		rows = append(rows, []M{button("Templates and media", "fmt:home")}, []M{button("Export", "backup:save"), button("Import", "backup:load"), button("Previous", "backup:previous")})
+	if key == "file_bots_settings" && len(keys) == 2 && hasSetting(doc["links_chat"]) {
+		rows = append(rows, []M{button("Delivery chats", "anime_settings")})
 	}
 	rows = append(rows, []M{button("Back", "settings")})
-	return panel(uid, title, body, rows...), nil
+	return settingsPanel(uid, title, body, rows...), nil
 }
 func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action string, m *Message) (string, M, error) {
 	key, k, mode := action, "", ""
@@ -201,7 +223,7 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 		switch mode {
 		case "clr":
 			value = ""
-			if index >= 0 {
+			if index >= 0 && field.Limit > 1 {
 				doc, err := s.installation(ctx)
 				if err != nil {
 					return "", nil, err
@@ -240,10 +262,10 @@ func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action st
 			if mode == "input" {
 				body = "That value is invalid. " + body
 			}
-			p := panel(uid, pages[key].Title+" settings", body, []M{button("❮❮ ʙᴀᴄᴋ", key)})
+			p := settingsPanel(uid, settingNames[k], body, []M{button("❮❮ ʙᴀᴄᴋ", key)})
 			p["message_id"] = mid
 			if field.Limit > 0 {
-				p = pickerPrompt(uid, pages[key].Title+" settings", body)
+				p = pickerPrompt(uid, settingNames[k], body+" Use the picker, forward a post, or send a chat link or ID.")
 				p["message_id"] = mid
 			} else {
 				p["_flow"] = conversation{Step: "input:" + key + ":" + k}
@@ -308,6 +330,9 @@ func (s *Server) autoSnapshot(ctx context.Context, d M, c *taskSettings) error {
 func chatTitles(doc M) map[string]string {
 	var titles map[string]string
 	raw, _ := json.Marshal(doc["chat_titles"])
+	if doc["chat_titles"] == nil {
+		raw, _ = json.Marshal(doc["chat_names"])
+	}
 	_ = json.Unmarshal(raw, &titles)
 	return titles
 }

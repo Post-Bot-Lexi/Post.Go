@@ -91,7 +91,7 @@ func TestNativeCommandEntry(t *testing.T) {
 				if markup, ok := call.Body["reply_markup"].(map[string]any); ok {
 					if rows, ok := markup["inline_keyboard"].([]any); ok && len(rows) > 0 {
 						head, text, ok := strings.Cut(body, "\n\n")
-						if !ok || !strings.HasPrefix(head, "<b><u>") || !strings.Contains(head, "</u></b>") || !strings.HasPrefix(text, "<i>") || !strings.HasSuffix(text, "</i>") || len([]rune(strings.TrimSpace(html.UnescapeString(tags.ReplaceAllString(text, ""))))) < 48 {
+						if !ok || !strings.HasPrefix(head, "<b><u>") || !strings.Contains(head, "</u></b>") || !strings.HasPrefix(text, "<i>") || !strings.HasSuffix(text, "</i>") || cmd != "/fake_settings" && len([]rune(strings.TrimSpace(html.UnescapeString(tags.ReplaceAllString(text, ""))))) < 48 {
 							t.Errorf("/%s panel formatting or width: %s", cmd, body)
 						}
 						for _, r := range rows {

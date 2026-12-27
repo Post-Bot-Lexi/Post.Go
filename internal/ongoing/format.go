@@ -18,7 +18,7 @@ type Template struct {
 	Entities []bson.M
 }
 
-var Variables = [][2]string{{"name", "Anime title"}, {"season", "Season number, including leading zeros"}, {"episode", "Episode number and any extra text on that line"}, {"audio", "Audio language and tags such as #Official"}, {"quality", "All qualities in their original order"}, {"divider", "Original divider at its original length"}, {"branding", "Channel username or link from the post"}}
+var Variables = [][2]string{{"name", "Anime title"}, {"season", "Season number or label, including leading zeros"}, {"episode", "Episode number and any extra text on that line"}, {"audio", "Audio language and tags such as #Official"}, {"quality", "All listed qualities, in the original order"}, {"divider", "The original divider, including its length"}, {"branding", "Channel username or link from the post"}}
 var token = regexp.MustCompile(`\{ong_([a-zA-Z0-9_]+)\}`)
 var brand = regexp.MustCompile(`(?i)(?:https?://|tg://|(?:www\.)?(?:t\.me|telegram\.me)/)[^\s<>]+|\B@[a-zA-Z0-9_]{3,32}`)
 var sep = regexp.MustCompile(`[:：︰﹕]|\s+[-–—]\s+|[-–—][\s0-9]`)
