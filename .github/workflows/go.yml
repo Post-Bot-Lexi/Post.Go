@@ -69,6 +69,43 @@ jobs:
       - run: python -m pip install -r staged/requirements.txt pytest && python -m pip check
       - run: cp -R reference/Tests reference/scripts staged/ && cd staged && python -m pytest -q Tests
       - run: go build -trimpath -o bin/postbot ./cmd/postbot
+      - name: Capture current Python command and editor UI
+        run: python scripts/capture_ui.py staged
+      - name: Verify native Go UI against freshly captured Python UI
+        run: go test -count=1 -run '^TestPythonUI      - run: python Tests/runtime.py bin/postbot staged
+      - run: python Tests/runtime.py bin/postbot staged --cancel-queued
+  render-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mongo:
+        image: mongo:7.0.24
+        ports: ['27091:27017']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the native Render image
+        run: docker build --tag postbot-native .
+      - name: Check native startup and webhook authentication
+        run: |
+          set -eu
+          check_startup() {
+            docker run -d --name postbot-test --network host \
+              -e BOT_TOKEN=12:dummy -e OWNER_ID=7 -e PORT=18235 \
+              -e MONGODB_URI=mongodb://127.0.0.1:27091 -e MONGODB_DATABASE=render_smoke \
+              -e WEBHOOK_SECRET_TOKEN=fixture postbot-native "$@"
+            trap 'docker logs postbot-test && docker rm -f postbot-test' EXIT
+            curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:18235/health
+            test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18235/webhook)" = 403
+            docker stop -t 40 postbot-test
+            test "$(docker inspect -f '{{.State.ExitCode}}' postbot-test)" = 0
+            docker rm postbot-test
+            trap - EXIT
+          }
+          check_startup
+          check_startup ./bin/postbot
+ ./internal/server
       - run: python Tests/runtime.py bin/postbot staged
       - run: python Tests/runtime.py bin/postbot staged --cancel-queued
   render-image:
