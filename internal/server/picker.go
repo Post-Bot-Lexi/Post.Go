@@ -67,7 +67,7 @@ const (
 )
 
 func pickerPrompt(uid int64, title, body string) M {
-	return M{"chat_id": uid, "text": "<b><u>" + panelHeading(title) + "</u></b>\n\n<i>" + body + "</i>", "parse_mode": "HTML"}
+	return M{"chat_id": uid, "text": "<i><b><u>" + panelHeading(title) + "</u></b></i>\n\n<i>" + body + "</i>", "parse_mode": "HTML"}
 }
 
 func pickerControls(payload M, labels ...string) M {
