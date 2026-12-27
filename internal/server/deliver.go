@@ -461,7 +461,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			if !x.report(report) {
 				return
 			}
-		else if q.Kind == "edit" && c.Phase == "report" {
+		} else if q.Kind == "edit" && c.Phase == "report" {
 			p := headedPrompt(v.User, "Edit Post", editInstructions+"\n\n"+report)
 			p["message_id"] = x.j.Mid
 			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
