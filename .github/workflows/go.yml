@@ -72,7 +72,8 @@ jobs:
       - name: Capture current Python command and editor UI
         run: python scripts/capture_ui.py staged
       - name: Verify native Go UI against freshly captured Python UI
-        run: go test -count=1 -run '^TestPythonUI      - run: python Tests/runtime.py bin/postbot staged
+        run: go test -count=1 -run TestPythonUI ./internal/server
+      - run: python Tests/runtime.py bin/postbot staged
       - run: python Tests/runtime.py bin/postbot staged --cancel-queued
   render-image:
     runs-on: ubuntu-latest
