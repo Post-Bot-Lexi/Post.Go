@@ -551,6 +551,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		state = "ready"
 		set = p
 	} else if method != "" {
+		linkPrompt, _ := p["_linkPrompt"].(string)
+		delete(p, "_linkPrompt")
 		live, _ := p["_live"].(string)
 		delete(p, "_live")
 		flow, _ := p["_flow"].(conversation)
@@ -660,6 +662,20 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							input = 0
 						}
 						cleanup = append(old.PreviewExtra, old.Mid, old.Preview, input, source)
+					}
+				}
+				if e == nil && linkPrompt != "" {
+					// A link prompt occupies the same page-scoped slot as a draft preview.
+					prompt := autoPrompt(v.User, linkPrompt)
+					sent, _, ok := deliveryReceipt(s.nested(ctx, "sendMessage", prompt), prompt)
+					if !ok {
+						e = errors.New("link prompt unconfirmed")
+					} else {
+						r, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": key["_id"], "mid": m.ID}, M{"$set": M{"preview": sent.ID}})
+						if err != nil || r.MatchedCount != 1 {
+							s.cleanAuto(ctx, v.User, m.ID, sent.ID)
+							e = errors.New("link panel changed")
+						}
 					}
 				}
 				if e == nil && live != "" {

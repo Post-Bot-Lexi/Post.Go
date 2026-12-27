@@ -262,7 +262,7 @@ func TestNativePublish(t *testing.T) {
 			}
 		}
 		save("Original version")
-		h.harness.tap("review:" + id)
+		h.legacyReview(id)
 		save("Changed version")
 		if unknown {
 			orig := h.Client.Transport
@@ -776,4 +776,19 @@ func TestPickerUsesOnlyReplyButtons(t *testing.T) {
 	}
 	h.command("/copy_messages")
 	verify("ᴄᴏɴғɪʀᴍ")
+}
+
+// Simulate a Review callback issued before the builder switched to direct Publish.
+// Only the persisted old keyboard may authorize this action.
+func (h *nativeTest) legacyReview(id string) {
+	h.t.Helper()
+	ui := h.ui()
+	action := fmt.Sprintf("%d:review:%s", h.seq, id)
+	key := h.taskKey(7)
+	key["mid"] = ui.Mid
+	r, err := h.DB.Collection("go_panels_v1").UpdateOne(h.t.Context(), key, M{"$set": M{"actions": []string{action}}})
+	if err != nil || r.MatchedCount != 1 {
+		h.t.Fatal(err)
+	}
+	h.harness.tap("review:" + id)
 }

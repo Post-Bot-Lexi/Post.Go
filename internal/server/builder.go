@@ -27,7 +27,6 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 		{btn("ᴍᴇᴅɪᴀ", "media"), button("ɪᴍᴘᴏʀᴛ", "capture:"+id)},
 		{button("ʙᴜᴛᴛᴏɴꜱ", "lay:main:"+id), btn("ʟɪɴᴋꜱ", "links")},
 		{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+id), styledButton("Publish", "sendnow:"+id, "success")},
-		{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)},
 	}
 	media := d.Data.Single
 	if len(d.Data.Items) == 1 {
@@ -35,6 +34,9 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 	}
 	if len(d.Data.Items) <= 1 && media != nil && media.Type == "video" {
 		rows = slices.Insert(rows, 2, []M{btn("Cover", "cover")})
+	}
+	if !strings.HasPrefix(parent, "drafts:") {
+		parent = "drafts:0"
 	}
 	rows = append(rows, []M{styledButton("Delete Draft", "postop:delete:"+id, "danger"), styledButton("Back", parent, "primary")})
 	p := panel(uid, "Post Builder", notice+builderDescription(d.Data.Name, destinationLabels(d)), rows...)

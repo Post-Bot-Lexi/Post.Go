@@ -1056,5 +1056,91 @@
         ]
       ]
     ]
+  },
+  "draft_builder": {
+    "text": "Pᴏsᴛ ʙᴜɪʟᴅᴇʀ\n\nName: Case Sensitive\nDestination: Not set\n\nReview the title, media and buttons before publishing this post.",
+    "rows": [
+      [
+        [
+          "ɴᴀᴍᴇ",
+          ""
+        ],
+        [
+          "ᴛɪᴛʟᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴛᴇᴍᴘʟᴀᴛᴇꜱ",
+          ""
+        ],
+        [
+          "ᴅᴜᴘʟɪᴄᴀᴛᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴍᴇᴅɪᴀ",
+          ""
+        ],
+        [
+          "ɪᴍᴘᴏʀᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʙᴜᴛᴛᴏɴꜱ",
+          ""
+        ],
+        [
+          "ʟɪɴᴋꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ",
+          ""
+        ],
+        [
+          "ᴘᴜʙʟɪꜱʜ",
+          "success"
+        ]
+      ],
+      [
+        [
+          "ᴅᴇʟᴇᴛᴇ ᴅʀᴀғᴛ",
+          "danger"
+        ],
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "draft_p_btn_links": {
+    "text": "Bᴜᴛᴛᴏɴ ʟɪɴᴋs\n\nSend a new URL for each of 1 buttons; other settings stay unchanged.",
+    "rows": [
+      [
+        [
+          "ᴄᴀɴᴄᴇʟ",
+          "danger"
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "draft_empty_links": {
+    "text": "No buttons are added to this Post yet.",
+    "rows": []
   }
 }

@@ -27,7 +27,7 @@ for action in ("post_import", "post_drafts"):
     cases[action] = ("post", action)
 
 dynamic = ("p_name", "p_title_menu", "p_buttons", "p_btn_edit", "p_btn_color",
-           "p_all_color", "p_btn_text", "p_btn_link", "p_btn_copy", "p_media", "p_title", "p_rich_post")
+           "p_all_color", "p_btn_text", "p_btn_link", "p_btn_copy", "p_media", "p_title", "p_rich_post", "builder", "p_btn_links", "empty_links")
 for action in dynamic:
     cases["draft_" + action] = ("post", action)
 
@@ -55,8 +55,15 @@ for name, (cmd, action) in cases.items():
                     h.stack.enter_context(patch.object(bot, "draft_load", return_value=draft))
                     h.stack.enter_context(patch.object(bot, "_builder_preview_refresh"))
                     action += ":DEMO:i:0" if action.startswith("p_btn_") else ":DEMO"
-                h.tap(401, action)
+                if name == "draft_builder":
+                    bot.builder(h.uid, 401, draft)
+                elif name == "draft_empty_links":
+                    draft["button_items"] = []
+                    h.tap(401, "p_btn_links:DEMO")
+                else:
+                    h.tap(401, action)
         panel = next(p for method, p in h.calls if method in ("sendMessage", "editMessageText")
+                     and (name != "draft_p_btn_links" or method == "editMessageText")
                      and not (p.get("reply_markup") or {}).get("remove_keyboard"))
         rows = (panel.get("reply_markup") or {}).get("inline_keyboard", [])
         snapshots[name] = {

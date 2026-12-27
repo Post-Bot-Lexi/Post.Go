@@ -48,13 +48,13 @@ func TestTelegramPublication(t *testing.T) {
 				}
 				t.Fatal(h.calls)
 			}
-			h.harness.tap("preview:" + pid)
+			h.harness.tap("postop:name:" + pid)
+			h.harness.tap("draft:" + pid)
 			verify(7)
 			if h.ui().Mid != mid {
 				t.Fatal("preview replaced editor")
 			}
-			h.harness.tap("review:" + pid)
-			h.harness.tap("publish:" + pid)
+			h.harness.tap("sendnow:" + pid)
 			verify(-100111)
 			h.advance()
 		})
@@ -89,12 +89,13 @@ func TestLegacyAlbumPublication(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	h.harness.tap("preview:" + id)
+	h.harness.tap("postop:name:" + id)
+	h.harness.tap("draft:" + id)
 	ui := h.ui()
 	if ui.Mid != mid || ui.Preview <= 0 || len(ui.PreviewExtra) != 1 {
 		t.Fatal(h.calls)
 	}
-	h.harness.tap("review:" + id)
+	h.legacyReview(id)
 	if h.ui().Preview != 0 || len(h.ui().PreviewExtra) != 0 {
 		t.Fatal("stale preview")
 	}

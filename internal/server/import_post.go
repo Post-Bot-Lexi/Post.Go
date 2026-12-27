@@ -202,31 +202,33 @@ func (s *Server) linkMenu(ctx context.Context, uid, mid int64, id string, index 
 		return "", nil, err
 	}
 	items, _ := draftLabels(d)
-	rows := [][]M{}
-	body := "Choose a button to replace its link."
 	if len(items) == 0 {
-		body = "Add a button first."
-		rows = append(rows, []M{button("✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ", "lay:add:"+id)})
-	}
-	for i, b := range items {
-		if b.Kind == "url" && b.URL == "" && index < 0 {
-			return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id}, nil)
+		p, e := s.builder(ctx, uid, id, "drafts:0", "")
+		if e != nil {
+			return "", nil, e
 		}
-		rows = append(rows, []M{{"text": b.Text, "callback_data": fmt.Sprintf("setlink:%d:%s", i, id)}})
+		delete(p, "_live")
+		p["_linkPrompt"] = "No buttons are added to this Post yet."
+		p["message_id"] = mid
+		return "editMessageText", p, nil
 	}
-	if index < 0 && len(items) > 0 {
+	if index < 0 {
+		for _, b := range items {
+			if b.Kind == "url" && b.URL == "" {
+				return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id}, nil)
+			}
+		}
 		index = 0
 	}
-	if index >= 0 && index < len(items) {
-		body = fmt.Sprintf("Send the URL for button %d/%d · %s", index+1, len(items), html.EscapeString(items[index].Text))
-		if index > 0 {
-			rows = nil
-		}
+	if index >= len(items) {
+		return "", nil, nil
 	}
-	p := panel(uid, "Links", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})...)
-	if index >= 0 && index < len(items) {
-		p["_flow"] = conversation{Step: "replace_link", Link: id, LinkIndex: index}
-	}
+	back := button("Back", "draft:"+id)
+	delete(back, "style")
+	p := settingsPanel(uid, "Button Links", fmt.Sprintf("Send a new URL for each of %d buttons; other settings stay unchanged.", len(items)), []M{styledButton("Cancel", "draft:"+id, "danger")}, []M{back})
+	p["_flow"] = conversation{Step: "replace_link", Link: id, LinkIndex: index}
+	label := []rune(items[index].Text)
+	p["_linkPrompt"] = fmt.Sprintf("Set new link for Button %d: %s\nSend a URL (https://, http://, or tg://).", index+1, html.EscapeString(string(label[:min(len(label), 80)])))
 	p["message_id"] = mid
 	return "editMessageText", p, nil
 }
@@ -236,7 +238,7 @@ func (s *Server) updateLink(ctx context.Context, uid, mid int64, f conversation,
 	if !validPostLink(value) {
 		method, p, e := s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex)
 		if e == nil && p != nil {
-			p["text"] = strings.Replace(fmt.Sprint(p["text"]), "<i>", "<i>Invalid URL. Send a valid web or Telegram link.\n", 1)
+			p["_linkPrompt"] = fmt.Sprintf("Invalid URL for Button %d. Send http://, https://, or tg:// link; this button is still waiting.", f.LinkIndex+1)
 		}
 		return method, p, e
 	}
@@ -257,13 +259,9 @@ func (s *Server) updateLink(ctx context.Context, uid, mid int64, f conversation,
 		return "", nil, err
 	}
 	if f.LinkIndex+1 < len(items) {
-		method, p, err := s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex+1)
-		if err == nil {
-			p["_live"] = f.Link
-		}
-		return method, p, err
+		return s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex+1)
 	}
-	p, err := s.builder(ctx, uid, f.Link, "post", "✨ Link updated. ")
+	p, err := s.builder(ctx, uid, f.Link, "post", "")
 	if err != nil {
 		return "", nil, err
 	}

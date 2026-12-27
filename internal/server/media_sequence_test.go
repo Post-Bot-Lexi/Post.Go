@@ -20,11 +20,12 @@ func TestMediaSequenceCheckpoints(t *testing.T) {
 	if _, e := h.DB.Collection("drafts").UpdateOne(ctx, h.scope(7, id), M{"$set": M{"data.title": "Original", "data.media_items": items, "data.media_layout": "separate"}}); e != nil {
 		t.Fatal(e)
 	}
-	h.harness.tap("preview:" + id)
+	h.harness.tap("postop:name:" + id)
+	h.harness.tap("draft:" + id)
 	if len(h.ui().PreviewExtra) != 1 {
 		t.Fatal(h.calls)
 	}
-	h.harness.tap("review:" + id)
+	h.legacyReview(id)
 	h.videos = 0
 	h.failAt = 2
 	h.failure = `{"ok":false,"parameters":{"retry_after":99}}`

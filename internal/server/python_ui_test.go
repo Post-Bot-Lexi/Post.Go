@@ -23,7 +23,7 @@ func TestPythonUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases map[string]snapshot
-	if err = json.Unmarshal(data, &cases); err != nil || len(cases) < 50 {
+	if err = json.Unmarshal(data, &cases); err != nil || len(cases) < 53 {
 		t.Fatal(len(cases), err)
 	}
 	tags := regexp.MustCompile("<[^>]+>")
@@ -43,6 +43,9 @@ func TestPythonUI(t *testing.T) {
 				id := fmt.Sprintf("go_12_%d", h.seq)
 				h.command("Case Sensitive")
 				switch name {
+				case "draft_builder":
+				case "draft_empty_links":
+					h.harness.tap("postop:links:" + id)
 				case "draft_p_title", "draft_p_rich_post":
 					h.harness.tap("postop:title:" + id)
 					h.harness.tap("postop:" + map[string]string{"draft_p_title": "normal_title", "draft_p_rich_post": "virtual"}[name] + ":" + id)
@@ -54,7 +57,10 @@ func TestPythonUI(t *testing.T) {
 					tap("main")
 					tap("add")
 					h.command("Open - https://example.org")
-					if name == "draft_p_all_color" {
+					if name == "draft_p_btn_links" {
+						h.harness.tap("draft:" + id)
+						h.harness.tap("postop:links:" + id)
+					} else if name == "draft_p_all_color" {
 						tap("style")
 					} else if name != "draft_p_buttons" {
 						tap("one-0-menu")
@@ -110,7 +116,7 @@ func TestPythonUI(t *testing.T) {
 				if err = json.Unmarshal(raw, &p); err != nil {
 					t.Fatal(err)
 				}
-				if p.Markup.Remove {
+				if p.Markup.Remove || name == "draft_empty_links" && c.Method != "sendMessage" {
 					continue
 				}
 				got := snapshot{html.UnescapeString(tags.ReplaceAllString(p.Text, "")), make([][][2]string, len(p.Markup.Rows))}
@@ -133,4 +139,54 @@ func TestPythonUI(t *testing.T) {
 			t.Fatal("no panel or prompt", h.calls)
 		})
 	}
+}
+
+func TestButtonLinkPromptLifetime(t *testing.T) {
+	h := newNative(t)
+	h.command("/post")
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	h.command("Post")
+	mid := h.ui().Mid
+	h.harness.tap("lay:main:" + id)
+	for _, label := range []string{"Open", "Next"} {
+		h.harness.tap("lay:add:" + id)
+		h.command(label + " - https://example.org")
+	}
+	h.harness.tap("draft:" + id)
+	h.harness.tap("postop:links:" + id)
+	var previous int64
+	check := func(index int, body string) {
+		t.Helper()
+		ui := h.ui()
+		if ui.Mid != mid || ui.Flow.LinkIndex != index || !strings.Contains(fmt.Sprint(h.calls), body) {
+			t.Fatal(ui, h.calls)
+		}
+		if previous != 0 {
+			deleted := false
+			for _, c := range h.calls {
+				if c.Method == "deleteMessages" {
+					for _, v := range c.Body["message_ids"].([]any) {
+						if v == float64(previous) {
+							deleted = true
+						}
+					}
+				}
+			}
+			if !deleted {
+				t.Fatal("stale link prompt", previous, h.calls)
+			}
+		}
+		previous = ui.Preview
+		if body != "" && previous == 0 {
+			t.Fatal("untracked prompt")
+		}
+	}
+	check(0, "Set new link for Button 1: Open")
+	h.command("bad url")
+	check(0, "Invalid URL for Button 1.")
+	h.command("https://example.org/one")
+	check(1, "Set new link for Button 2: Next")
+	h.harness.tap("draft:" + id)
+	check(0, "")
 }
