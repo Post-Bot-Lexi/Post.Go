@@ -44,7 +44,7 @@ func TestNativeOwnerGrant(t *testing.T) {
 	h.command("test-secret")
 	h.harness.tap("owner:write")
 	h.command("Access is restricted.")
-	if got := h.visitor(t.Context(), 44); got["text"] != "Access is restricted." {
+	if got := h.visitor(t.Context(), 44, false); got["text"] != "Access is restricted." {
 		d, _ := h.general(t.Context())
 		t.Fatalf("%v type=%T calls=%v", d, d["non_user_message"], h.calls)
 	}

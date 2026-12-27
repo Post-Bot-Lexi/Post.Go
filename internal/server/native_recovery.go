@@ -119,7 +119,7 @@ func (s *Server) ownerHome(uid int64) M {
 		{button("ᴀʟʟ ᴘʀᴏᴍᴏ", "allpromo"), button("ꜰᴏɴᴛ ᴄʜᴀɴɢᴇʀ", "font_menu")},
 		{button("ꜱᴇᴛᴛɪɴɢꜱ", "settings")},
 	}
-	return s.homepageHeading(panel(uid, "Post Builder", "Create or edit posts, manage episode deliveries and configure your publishing settings.", rows...))
+	return s.profilePanel(uid, "Manage Bot", startGuide, rows...)
 }
 
 func (s *Server) returnHome(ctx context.Context, v Entry, mid int64, q *workQueue) {

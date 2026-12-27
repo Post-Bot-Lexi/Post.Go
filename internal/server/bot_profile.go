@@ -6,7 +6,6 @@ import (
 	"html"
 	"log"
 	"regexp"
-	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -32,13 +31,13 @@ func (s *Server) botMention() string {
 	p := s.profile
 	s.profileMu.RUnlock()
 	if !s.validBotProfile(p) {
-		return "<b><i>Bot</i></b>"
+		return "Bot"
 	}
 	name := p.FirstName
 	if p.LastName != "" {
 		name += " " + p.LastName
 	}
-	return "<b><i><a href=\"https://t.me/" + p.Username + "\">" + html.EscapeString(name) + "</a></i></b>"
+	return "<a href=\"https://t.me/" + p.Username + "\">" + html.EscapeString(name) + "</a>"
 }
 
 func (s *Server) refreshBotProfile(ctx context.Context) {
@@ -106,9 +105,13 @@ func (s *Server) dailyBotProfile(ctx context.Context) {
 	}
 }
 
-// Use the existing panel builder; only the root heading receives the mention.
-func (s *Server) homepageHeading(p M) M {
-	p["text"] = strings.Replace(p["text"].(string), "</u></b>", "</u></b> "+s.botMention(), 1)
+const startGuide = "Start Using Bot Features Using the Buttons Below."
+
+func (s *Server) profilePanel(uid int64, title, guide string, rows ...[]M) M {
+	p := panel(uid, title, "✰ ɴᴀᴍᴇ: "+s.botMention()+"</i>\n\n<i>"+guide, rows...)
+	if len(rows) == 0 {
+		delete(p, "reply_markup")
+	}
 	p["link_preview_options"] = M{"is_disabled": true}
 	return p
 }

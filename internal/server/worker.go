@@ -67,12 +67,31 @@ func button(text, data string) M {
 	}
 	return M{"text": text, "callback_data": data}
 }
+func panelHeading(title string) string {
+	const caps = "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ"
+	table := []rune(caps)
+	first := true
+	return strings.Map(func(c rune) rune {
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c < 'A' || c > 'Z' {
+			return c
+		}
+		if first {
+			first = false
+			return c
+		}
+		return table[c-'A']
+	}, strings.TrimSpace(title))
+}
+
 func panel(uid int64, title, body string, rows ...[]M) M {
-	return M{"chat_id": uid, "text": "<b><u>" + strings.ToUpper(strings.TrimSpace(title)) + "</u></b>\n\n<i>" + strings.TrimSpace(body) + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
+	return M{"chat_id": uid, "text": "<b><u>" + panelHeading(title) + "</u></b>\n\n<i>" + strings.TrimSpace(body) + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
 }
 func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
 	if !s.Owners[v.User] {
-		return "sendMessage", s.visitor(ctx, v.User), nil
+		return "sendMessage", s.visitor(ctx, v.User, u.Message != nil && u.Message.Text == "/start"), nil
 	}
 	action := ""
 	mid := int64(0)
@@ -241,7 +260,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "anime", "edit", "change", "copy_message", "copy_messages":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
-		p = panel(v.User, "Settings", "Select a feature to manage its destinations and publishing preferences.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, []M{button("ᴀᴜᴛᴏ", "auto_settings"), button("ᴀɴɪᴍᴇ", "anime_settings")}, []M{button("ᴄʜᴀɴɢᴇ", "change_settings"), button("ᴄᴀᴘᴛɪᴏɴ", "caption_settings")}, []M{button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_settings"), button("ғɪʟᴇ ʙᴏᴛs", "file_bots_settings")}, []M{button("ᴍᴛᴘʀᴏᴛᴏ", "mtproto_settings")}, back)
+		p = s.profilePanel(v.User, "Settings", "Configure Bot Settings Using the Buttons Below.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, []M{button("ᴀᴜᴛᴏ", "auto_settings"), button("ᴀɴɪᴍᴇ", "anime_settings")}, []M{button("ᴄʜᴀɴɢᴇ", "change_settings"), button("ᴄᴀᴘᴛɪᴏɴ", "caption_settings")}, []M{button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_settings"), button("ғɪʟᴇ ʙᴏᴛs", "file_bots_settings")}, []M{button("ᴍᴛᴘʀᴏᴛᴏ", "mtproto_settings")}, back)
 	case "post_settings", "remove_targets":
 		if action == "remove_targets" && mid > 0 {
 			if e := s.changeDefaults(ctx, []int64{}); e != nil {

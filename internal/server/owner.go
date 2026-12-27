@@ -64,13 +64,17 @@ func (s *Server) setGeneral(ctx context.Context, k string, val any) error {
 	_, e := s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "general"}, M{"$set": M{k: val}}, options.UpdateOne().SetUpsert(true))
 	return e
 }
-func (s *Server) visitor(ctx context.Context, uid int64) M {
+
+func (s *Server) visitor(ctx context.Context, uid int64, start bool) M {
 	deny := denial(uid)
 	doc, e := s.general(ctx)
 	if e != nil {
 		return deny
 	}
 	if doc["public_mode"] == true || s.DB.Collection("bot_users").FindOne(ctx, M{"telegram_id": uid, "active": true, "$or": bson.A{M{"expires_at": nil}, M{"expires_at": M{"$gt": time.Now().UTC().Format(time.RFC3339Nano)}}}}).Err() == nil {
+		if start {
+			return s.profilePanel(uid, "Manage Bot", startGuide)
+		}
 		return autoPrompt(uid, "Your account has access. Only the owner can manage this bot.")
 	}
 	if raw, ok := doc["non_user_message"].(bson.D); ok {

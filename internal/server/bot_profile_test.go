@@ -55,7 +55,7 @@ func TestBotProfileCacheAndHomepage(t *testing.T) {
 	if err != nil || method != "sendMessage" {
 		t.Fatal(method, err)
 	}
-	const heading = `<b><u>POST BUILDER</u></b> <b><i><a href="https://t.me/LexiMixBot">Lexi &amp; &lt;Mix&gt; ✨ Bot</a></i></b>`
+	const heading = "<b><u>Mᴀɴᴀɢᴇ ʙᴏᴛ</u></b>\n\n<i>✰ ɴᴀᴍᴇ: " + `<a href="https://t.me/LexiMixBot">Lexi &amp; &lt;Mix&gt; ✨ Bot</a></i>`
 	if !strings.HasPrefix(initial["text"].(string), heading+"\n\n") || initial["link_preview_options"].(M)["is_disabled"] != true {
 		t.Fatal(initial)
 	}
@@ -114,5 +114,14 @@ func TestRegistrationReusesBotProfile(t *testing.T) {
 	}
 	if !s.ensureBotProfile(ctx) {
 		t.Fatal("profile not initialized")
+	}
+}
+
+func TestProfilePanelStyle(t *testing.T) {
+	s := &Server{Config: Config{Bot: 12}, profile: botProfile{ID: 12, IsBot: true, FirstName: "A & B", Username: "SampleBot"}}
+	p := s.profilePanel(7, "Settings", "Configure Bot Settings Using the Buttons Below.")
+	want := "<b><u>Sᴇᴛᴛɪɴɢs</u></b>\n\n<i>✰ ɴᴀᴍᴇ: " + `<a href="https://t.me/SampleBot">A &amp; B</a></i>` + "\n\n<i>Configure Bot Settings Using the Buttons Below.</i>"
+	if p["text"] != want || p["link_preview_options"].(M)["is_disabled"] != true || p["reply_markup"] != nil {
+		t.Fatal(p)
 	}
 }

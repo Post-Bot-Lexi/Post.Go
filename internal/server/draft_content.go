@@ -265,7 +265,7 @@ func (s *Server) captureDraft(ctx context.Context, uid, mid int64, id string, m 
 	}
 	item, ok := extraFromMessage(m)
 	if !ok || item.Kind == "sticker" || item.Kind == "video_note" || m.Album != "" {
-		p["text"] = "<b><u>TELEGRAM POST</u></b>\n\n<i>Send text, a photo, a video, an animation, a voice message, audio or a document.</i>"
+		p["text"] = "<b><u>Tᴇʟᴇɢʀᴀᴍ ᴘᴏsᴛ</u></b>\n\n<i>Send text, a photo, a video, an animation, a voice message, audio or a document.</i>"
 		return "editMessageText", p, nil
 	}
 	var media []M

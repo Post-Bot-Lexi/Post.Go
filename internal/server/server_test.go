@@ -134,7 +134,7 @@ func TestMongo(t *testing.T) {
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":true}`))}, nil
 		}
-		if !bytes.Contains(data, []byte("POST BUILDER")) || !strings.HasSuffix(r.URL.Path, "/sendMessage") {
+		if !bytes.Contains(data, []byte("Mᴀɴᴀɢᴇ ʙᴏᴛ")) || !strings.HasSuffix(r.URL.Path, "/sendMessage") {
 			t.Error("payload")
 		}
 		calls.Add(1)

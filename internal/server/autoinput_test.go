@@ -124,7 +124,7 @@ func TestRepeatAuto(t *testing.T) {
 		if len(h.calls) != 2 || h.calls[0].Method != "sendMessage" || !strings.Contains(fmt.Sprint(h.calls[0].Body["text"]), "STEP 1/3") || h.calls[1].Method != "deleteMessages" || fmt.Sprint(h.calls[1].Body["message_ids"]) != fmt.Sprintf("[%d %d]", old.Panel, h.seq) {
 			t.Fatal("send before cleanup", h.calls)
 		}
-		if d.Panel == old.Panel || d.Step != "first" || d.Draft.ID != old.Draft.ID || d.Draft.Chat != 0 || d.Draft.First != 0 || d.Draft.Last != 0 || strings.Contains(fmt.Sprint(h.calls), "RECOVERY") {
+		if d.Panel == old.Panel || d.Step != "first" || d.Draft.ID != old.Draft.ID || d.Draft.Chat != 0 || d.Draft.First != 0 || d.Draft.Last != 0 || strings.Contains(fmt.Sprint(h.calls), "ʀᴇᴄᴏᴠᴇʀʏ") {
 			t.Fatal("reset", d)
 		}
 	}
@@ -151,7 +151,7 @@ func TestAutoQueueRepeat(t *testing.T) {
 	h.queue()
 	saved := h.state().Queue
 	h.command("/auto")
-	if h.state().Step != "queued" || strings.Contains(fmt.Sprint(h.calls), "RECOVERY") {
+	if h.state().Step != "queued" || strings.Contains(fmt.Sprint(h.calls), "ʀᴇᴄᴏᴠᴇʀʏ") {
 		t.Fatal(h.calls)
 	}
 	h.forward(20)
@@ -174,7 +174,7 @@ func TestAutoBoot(t *testing.T) {
 	h.Boot = "restart"
 	h.RecoverAuto(ctx)
 	d := h.state()
-	if d.Draft.First != 15 || d.Step != "last" || !strings.Contains(fmt.Sprint(h.calls), "AUTO · RECOVERY") {
+	if d.Draft.First != 15 || d.Step != "last" || !strings.Contains(fmt.Sprint(h.calls), "Aᴜᴛᴏ · ʀᴇᴄᴏᴠᴇʀʏ") {
 		t.Fatal(h.calls, d)
 	}
 	h.calls = nil
@@ -275,7 +275,7 @@ func TestAutoLegacyUncertain(t *testing.T) {
 		t.Fatal(e)
 	}
 	h.command("/auto")
-	if h.state().Revision != 0 || strings.Contains(fmt.Sprint(h.calls), "RECOVERY") || !strings.Contains(fmt.Sprint(h.calls), "TASK STATUS") {
+	if h.state().Revision != 0 || strings.Contains(fmt.Sprint(h.calls), "ʀᴇᴄᴏᴠᴇʀʏ") || !strings.Contains(fmt.Sprint(h.calls), "TASK STATUS") {
 		t.Fatal(h.calls)
 	}
 	if col.FindOne(t.Context(), M{"_id": id, "step": "delivery_uncertain", "delivery_cursor": 19}).Err() != nil {

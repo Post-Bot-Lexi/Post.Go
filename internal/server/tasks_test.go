@@ -749,7 +749,7 @@ func TestPickerUsesOnlyReplyButtons(t *testing.T) {
 	h.harness.tap("pick")
 	verify(pickerBack)
 	h.command(pickerBack)
-	if !strings.Contains(fmt.Sprint(h.calls), "POST SETTINGS") {
+	if !strings.Contains(fmt.Sprint(h.calls), "Pᴏsᴛ sᴇᴛᴛɪɴɢs") {
 		t.Fatal(h.calls)
 	}
 	h.command("/copy_messages")

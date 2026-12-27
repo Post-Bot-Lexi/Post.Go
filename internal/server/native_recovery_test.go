@@ -81,7 +81,7 @@ func TestNativeHomeLaunch(t *testing.T) {
 				t.Fatal(h.calls)
 			}
 			h.tap("home")
-			if h.ui().Mid != mid || h.ui().Queue != nil || !strings.Contains(fmt.Sprint(h.calls), "POST BUILDER") {
+			if h.ui().Mid != mid || h.ui().Queue != nil || !strings.Contains(fmt.Sprint(h.calls), "Mᴀɴᴀɢᴇ ʙᴏᴛ") {
 				t.Fatal(h.calls)
 			}
 		})

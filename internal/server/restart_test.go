@@ -34,7 +34,7 @@ func TestAutoProcessRestart(t *testing.T) {
 		s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(r.URL.Path, "/sendMessage") {
 				b, _ := io.ReadAll(r.Body)
-				if !strings.Contains(string(b), "AUTO · RECOVERY") {
+				if !strings.Contains(string(b), "Aᴜᴛᴏ · ʀᴇᴄᴏᴠᴇʀʏ") {
 					t.Fatal("unexpected message")
 				}
 				sends++
