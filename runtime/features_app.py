@@ -11,7 +11,7 @@ app = bot.app
 def initialize():
     if not bot.supabase or not bot.OWNER_IDS:
         raise RuntimeError("Storage or owner configuration unavailable")
-    for feature in ("anime", "auto", "forward", "change", "fake", "ongoing", "addadmin", "scan", "allpromo"):
+    for feature in ("anime", "auto", "forward", "change", "fake", "ongoing", "scan", "allpromo"):
         if not getattr(bot, "_" + feature + "_feature", None):
             raise RuntimeError(f"Failed to load {feature}")
     if not bot._ensure_aiogram_transport():
