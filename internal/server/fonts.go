@@ -96,9 +96,11 @@ func smallLabel(label string) string {
 	}, strings.ToLower(label))
 }
 
+var fontSamples = map[string]string{"26": "ʙᴏʟᴅ", "1": "𝐒𝐞𝐫𝐢𝐟 𝐁𝐨𝐥𝐝", "2": "𝑆𝑒𝑟𝑖𝑓 𝐼𝑡𝑎𝑙𝑖𝑐", "3": "𝖲𝖺𝗇𝗌", "4": "𝔻𝕠𝕦𝕓𝕝𝕖-𝕊𝕥ℝ𝕦ℂ𝕜", "5": "ꜱᴍᴀʟʟ ᴄᴀᴘꜱ", "6": "ꜱᴜᴘᴇʀꜱᴄʀɪᴘᴛ", "7": "ꜱᴜʙꜱᴄʀɪᴘᴛ", "8": "『ᴅᴏᴜʙʟᴇ ʙʀᴀᴄᴋᴇᴛ』", "9": "【ʙʟᴀᴄᴋ ʙʀᴀᴄᴋᴇᴛ】", "10": "〈ᴀɴɢʟᴇ ʙʀᴀᴄᴋᴇᴛ〉", "11": "·ᴅᴏᴛ ᴇɴᴄʟᴏꜱᴇᴅ·", "12": "»ᴀʀʀᴏᴡ ᴇɴᴄʟᴏꜱᴇᴅ«", "13": "◆ᴅɪᴀᴍᴏɴᴅ ᴇɴᴄʟᴏꜱᴇᴅ◆", "14": "ɪƥɑ / ƥɦɵɴɛʈɪɔ", "15": "𝔅𝔩𝔞𝔠𝔨𝔩𝔢𝔱𝔱𝔢𝔯 / 𝔊𝔬𝔱𝔥𝔦𝔠", "16": "≡ᴛʀɪᴘʟᴇ ᴍᴀʀᴋ≡", "17": "⌬ʜᴇˣ ᴍᴀʀᴋ⌬", "18": "𝙼𝚘𝚗𝚘𝚜𝚙𝚊𝚌𝚎", "19": "𝒮𝒸𝓇𝒾𝓅𝓉", "20": "𝓑𝓸𝓵𝓭 𝓢𝓬𝓻𝓲𝓹𝓽", "21": "𝕭𝖔𝖑𝖉 𝕱𝖗𝖆𝖐𝖙𝖚𝖗", "22": "𝗦𝗮𝗻𝘀 𝗕𝗼𝗹𝗱", "23": "𝘚𝘢𝘯𝘴 𝘐𝘵𝘢𝘭𝘪𝘤", "24": "𝙎𝙖𝙣𝙨 𝘽𝙤𝙡𝙙 𝙄𝙩𝙖𝙡𝙞𝙘", "25": "Ｆｕｌｌｗｉｄｔｈ"}
+
 func (s *Server) fontFlow(ctx context.Context, v Entry, mid int64, action string, m *Message) (string, M, error) {
 	show := func(text, step string, rows ...[]M) (string, M, error) {
-		p := panel(v.User, "Font changer", text, rows...)
+		p := panel(v.User, "Font", text, rows...)
 		p["_flow"] = conversation{Step: step}
 		if mid > 0 {
 			p["message_id"] = mid
@@ -116,7 +118,10 @@ func (s *Server) fontFlow(ctx context.Context, v Entry, mid int64, action string
 			if action == "font_menu" {
 				target += ":menu"
 			}
-			b := button(smallLabel(style.label), target)
+			b := button(style.label, target)
+			if sample := fontSamples[style.id]; sample != "" {
+				b["text"] = sample
+			}
 			if style.emoji != "" {
 				b["icon_custom_emoji_id"] = style.emoji
 			}
@@ -125,7 +130,7 @@ func (s *Server) fontFlow(ctx context.Context, v Entry, mid int64, action string
 		if action == "font_menu" {
 			rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
 		}
-		return show("Choose one of 26 styles to convert text while keeping custom emoji and placeholders intact.", "", rows...)
+		return show("26 FONT STYLES\n\nSelect a font style to apply to the text you send next.", "", rows...)
 	}
 	parent := "font_changer"
 	if strings.HasSuffix(action, ":menu") {

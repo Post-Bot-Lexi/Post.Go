@@ -183,8 +183,7 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var row Draft
-	q := s.scope(uid, b.ID)
-	drafts := s.DB.Collection("drafts")
+	drafts, q := s.editorStore(uid, b.ID)
 	if b.ID == "" || len(b.ID) > 80 || drafts.FindOne(r.Context(), q).Decode(&row) != nil {
 		fail(w, 404, "Draft unavailable.")
 		return

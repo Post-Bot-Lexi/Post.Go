@@ -61,7 +61,7 @@ func (s *Server) removeNative(ctx context.Context, uid int64, q *workQueue) bool
 	key := s.taskKey(uid)
 	key["queue.revision"] = q.Revision
 	key["queue.step"] = "resume"
-	r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$unset": M{"queue": "", "mid": ""}})
+	r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$unset": M{"data": "", "queue": "", "mid": ""}})
 	if e != nil || r.ModifiedCount != 1 {
 		return false
 	}
@@ -79,7 +79,7 @@ func (s *Server) removeNative(ctx context.Context, uid int64, q *workQueue) bool
 }
 
 func (q *workQueue) restartDraft(old *workQueue) {
-	if old == nil || old.Kind != q.Kind || old.Active != 0 || len(old.Jobs) == 0 {
+	if q.Kind == "edit" || old == nil || old.Kind != q.Kind || old.Active != 0 || len(old.Jobs) == 0 {
 		return
 	}
 	step := old.Step
@@ -135,7 +135,7 @@ func (s *Server) returnHome(ctx context.Context, v Entry, mid int64, q *workQueu
 	}
 	key := s.taskKey(v.User)
 	key["queue.revision"] = q.Revision
-	r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$unset": M{"queue": ""}, "$set": M{"actions": actions}})
+	r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$unset": M{"data": "", "queue": ""}, "$set": M{"actions": actions}})
 	if e == nil && r.ModifiedCount == 1 {
 		state = "done"
 	}

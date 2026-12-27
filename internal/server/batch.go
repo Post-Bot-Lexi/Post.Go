@@ -203,13 +203,13 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		json.Unmarshal(raw, &rows)
 		clean, e := keyboard(rows)
 		if e != nil {
-			return settings("")
+			return show("Fake buttons settings", setupNotice+"Button layout · Not set", []M{button("Add button layout", "fake_layout")}, []M{button("Back", "settings")})
 		}
 		f = conversation{Step: "batch_collect", Batch: editBatch{Kind: action, Rows: clean}}
 		return show("Fake buttons", "Forward the channel posts where you want to replace the buttons.", back)
 	case "replace_media":
 		f = conversation{Step: "batch_media", Batch: editBatch{Kind: action}}
-		return show("Replace media", "Send replacement media. A photo replaces photos and changes only the cover of videos.", back)
+		return show("Replace media", "Send one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.", back)
 	}
 	b := &f.Batch
 	if action == "batch_apply" && f.Step == "batch_collect" && len(b.Posts) > 0 {

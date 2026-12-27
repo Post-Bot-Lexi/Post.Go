@@ -110,7 +110,11 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		if len(rows) > 0 {
 			p = panel(uid, title, body, rows...)
 		} else {
-			p = autoPrompt(uid, body)
+			if title != "" {
+				p = headedPrompt(uid, title, body)
+			} else {
+				p = autoPrompt(uid, body)
+			}
 		}
 		p["_flow"] = f
 		if mid > 0 {
@@ -150,7 +154,7 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		}
 		if !s.trustedPass {
 			if m == nil {
-				return show("", "Send your password within two minutes or use /cancel.")
+				return show("Password required", "Send the password within two minutes or use /cancel.")
 			}
 			if m.OriginID != 0 || m.Text == "" || !s.matchesPassword(m.Text) {
 				recent = append(recent, now)

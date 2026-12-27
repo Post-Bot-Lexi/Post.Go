@@ -46,7 +46,8 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var d Draft
-	if s.DB.Collection("drafts").FindOne(r.Context(), s.scope(uid, p[1])).Decode(&d) != nil {
+	store, key := s.editorStore(uid, p[1])
+	if store.FindOne(r.Context(), key).Decode(&d) != nil {
 		w.WriteHeader(404)
 		return
 	}
@@ -104,8 +105,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pid := r.PostFormValue("draft_id")
-	q := s.scope(uid, pid)
-	drafts := s.DB.Collection("drafts")
+	drafts, q := s.editorStore(uid, pid)
 	if drafts.FindOne(r.Context(), q).Err() != nil {
 		w.WriteHeader(404)
 		return

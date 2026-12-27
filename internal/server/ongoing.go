@@ -71,8 +71,17 @@ func ongHome(uid int64, c ongConfig, notice string) M {
 	if notice != "" {
 		notice += "\n"
 	}
-	body := fmt.Sprintf("%sDestinations · %d of 10\nButton · %s\nCaption format · %s\nChoose a setting to update your ongoing posts.", notice, len(c.Destinations), html.EscapeString(label), format)
-	return panel(uid, "Ongoing settings", body, []M{button("ᴅᴇsᴛɪɴᴀᴛɪᴏɴs", "ong_targets")}, []M{button("ʙᴜᴛᴛᴏɴ", "ong_button"), button("ᴄᴀᴘᴛɪᴏɴ ғᴏʀᴍᴀᴛ", "ong_format")}, []M{button("ʀᴇᴍᴏᴠᴇ ғᴏʀᴍᴀᴛ", "ong_clear"), button("ʀᴇᴍᴏᴠᴇ ʙᴜᴛᴛᴏɴ", "ong_unset")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+	body := fmt.Sprintf("%sDestinations: %d\nButton: %s\nCaption Format: %s", notice, len(c.Destinations), html.EscapeString(label), format)
+	rows := [][]M{{button("Destination", "ong_targets")}, {button("Button", "ong_button")}, {button("Caption Format", "ong_format")}}
+	rows[0][0]["style"] = "primary"
+	rows[1][0]["style"] = "success"
+	if c.Template.Text != "" {
+		rows = append(rows, []M{button("Remove format", "ong_clear")})
+	}
+	if len(c.Button) > 0 {
+		rows = append(rows, []M{button("Remove button", "ong_unset")})
+	}
+	return panel(uid, "Ongoing settings", body, append(rows, []M{button("Back", "settings")})...)
 }
 func ongLink(m *Message) string {
 	var entities []M
@@ -203,7 +212,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 			return "", nil, e
 		}
 		if len(c.Destinations) == 0 || c.Button["text"] == nil {
-			return home("Set a destination and a button before publishing.")
+			return home("")
 		}
 		f = conversation{Step: "publish", Config: c}
 		return prompt("Send the post and the button link in either order.")

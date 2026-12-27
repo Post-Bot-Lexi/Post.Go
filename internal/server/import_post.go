@@ -17,7 +17,7 @@ func (m *Message) privateForward() bool {
 }
 
 func importPrompt(uid int64, notice string) M {
-	p := panel(uid, "Import Existing Post", notice+"Forward the original post to import its text, media, and supported buttons.", []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+	p := panel(uid, "Import Existing Post", notice+"Forward the original post to import its text, media, and supported buttons.", []M{styledButton("Cancel", "post", "danger")}, []M{button("Back", "post")})
 	p["_flow"] = conversation{Step: "post_import"}
 	return p
 }
@@ -163,9 +163,9 @@ func destinationLabels(d Draft) string {
 		names = append(names, name)
 	}
 	if len(names) == 0 {
-		return "None"
+		return "Not set"
 	}
-	return strings.Join(names, ", ")
+	return strings.Join(names, " / ")
 }
 
 func draftLabels(d Draft) ([]publishedButton, []int) {

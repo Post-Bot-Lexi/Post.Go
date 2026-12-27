@@ -1,0 +1,790 @@
+{
+  "start": {
+    "text": "Mᴀɴᴀɢᴇ ʙᴏᴛ\n\n✰ ɴᴀᴍᴇ: @DemoBot\n\nStart Using Bot Features Using the Buttons Below.",
+    "rows": [
+      [
+        [
+          "ᴘᴏꜱᴛ",
+          ""
+        ],
+        [
+          "ᴇᴅɪᴛ ᴘᴏꜱᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴀᴜᴛᴏ",
+          ""
+        ],
+        [
+          "ᴀɴɪᴍᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴄʜᴀɴɢᴇ",
+          ""
+        ],
+        [
+          "ᴏɴɢᴏɪɴɢ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴄᴏᴘʏ ᴍᴇꜱꜱᴀɢᴇꜱ",
+          ""
+        ],
+        [
+          "ᴄᴀᴘᴛɪᴏɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ғᴀᴋᴇ ʙᴜᴛᴛᴏɴꜱ",
+          ""
+        ],
+        [
+          "ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴀʟʟ ᴘʀᴏᴍᴏ",
+          ""
+        ],
+        [
+          "ғᴏɴᴛ ᴄʜᴀɴɢᴇʀ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "settings": {
+    "text": "Sᴇᴛᴛɪɴɢs\n\n✰ ɴᴀᴍᴇ: @DemoBot\n\nConfigure Bot Settings Using the Buttons Below.",
+    "rows": [
+      [
+        [
+          "ᴘᴏꜱᴛ",
+          ""
+        ],
+        [
+          "ᴀᴜᴛᴏ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴀɴɪᴍᴇ",
+          ""
+        ],
+        [
+          "ᴄʜᴀɴɢᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴏɴɢᴏɪɴɢ",
+          ""
+        ],
+        [
+          "ᴄᴀᴘᴛɪᴏɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ғᴀᴋᴇ ʙᴜᴛᴛᴏɴꜱ",
+          ""
+        ],
+        [
+          "ᴍᴛᴘʀᴏᴛᴏ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ғɪʟᴇ ʙᴏᴛꜱ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "post": {
+    "text": "Pᴏsᴛ\n\nCreate a post, edit a saved draft, or preview it before publishing.",
+    "rows": [
+      [
+        [
+          "ɴᴇᴡ ᴘᴏꜱᴛ",
+          ""
+        ],
+        [
+          "ɪᴍᴘᴏʀᴛ ᴘᴏꜱᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴅʀᴀғᴛꜱ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "edit": {
+    "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
+    "rows": []
+  },
+  "anime": {
+    "text": "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ\n\nMissing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.",
+    "rows": [
+      [
+        [
+          "ᴜꜱᴇ ᴇˣɪꜱᴛɪɴɢ ꜱᴇꜱꜱɪᴏɴ",
+          ""
+        ],
+        [
+          "ɴᴇᴡ ʟᴏɢɪɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇᴘʟᴀᴄᴇ ᴀᴄᴄᴏᴜɴᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴀɴɪᴍᴇ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "change": {
+    "text": "Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs\n\nComplete setup, then reopen this feature.\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴘʀᴏᴄᴇꜱꜱɪɴɢ ᴄʜᴀᴛꜱ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "auto": {
+    "text": "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ\n\nMissing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.",
+    "rows": [
+      [
+        [
+          "ᴜꜱᴇ ᴇˣɪꜱᴛɪɴɢ ꜱᴇꜱꜱɪᴏɴ",
+          ""
+        ],
+        [
+          "ɴᴇᴡ ʟᴏɢɪɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇᴘʟᴀᴄᴇ ᴀᴄᴄᴏᴜɴᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴀɴɪᴍᴇ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "copy_message": {
+    "text": "🎯 Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
+    "rows": []
+  },
+  "copy_messages": {
+    "text": "🎯 Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
+    "rows": []
+  },
+  "caption": {
+    "text": "Cᴀᴘᴛɪᴏɴ sᴇᴛᴛɪɴɢs\n\nComplete setup, then reopen this feature.\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nCaption destination · 0/1\nAudio · Not set\nBranding · Not set\nQuality button URL · Not set",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴄᴀᴘᴛɪᴏɴ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ᴀᴜᴅɪᴏ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ʙʀᴀɴᴅɪɴɢ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ǫᴜᴀʟɪᴛʏ ʙᴜᴛᴛᴏɴ ᴜʀʟ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "fake_buttons": {
+    "text": "Fᴀᴋᴇ ʙᴜᴛᴛᴏɴs sᴇᴛᴛɪɴɢs\n\nComplete setup, then reopen this feature.\nButton layout · Not set",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "replace_media": {
+    "text": "Rᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ\n\nSend one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.",
+    "rows": []
+  },
+  "ongoing": {
+    "text": "Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs\n\nDestinations: 0\nButton: Not configured\nCaption Format: Off",
+    "rows": [
+      [
+        [
+          "ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ",
+          "primary"
+        ]
+      ],
+      [
+        [
+          "ʙᴜᴛᴛᴏɴ",
+          "success"
+        ]
+      ],
+      [
+        [
+          "ᴄᴀᴘᴛɪᴏɴ ғᴏʀᴍᴀᴛ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "allpromo": {
+    "text": "Send all destination chat IDs separated by commas. Positive and negative numeric IDs are accepted. There is no configured chat-count limit.",
+    "rows": []
+  },
+  "font_changer": {
+    "text": "Fᴏɴᴛ\n\n26 FONT STYLES\n\nSelect a font style to apply to the text you send next.",
+    "rows": [
+      [
+        [
+          "ʙᴏʟᴅ",
+          ""
+        ],
+        [
+          "𝐒𝐞𝐫𝐢𝐟 𝐁𝐨𝐥𝐝",
+          ""
+        ]
+      ],
+      [
+        [
+          "𝑆𝑒𝑟𝑖𝑓 𝐼𝑡𝑎𝑙𝑖𝑐",
+          ""
+        ],
+        [
+          "𝖲𝖺𝗇𝗌",
+          ""
+        ]
+      ],
+      [
+        [
+          "𝔻𝕠𝕦𝕓𝕝𝕖-𝕊𝕥ℝ𝕦ℂ𝕜",
+          ""
+        ],
+        [
+          "ꜱᴍᴀʟʟ ᴄᴀᴘꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ꜱᴜᴘᴇʀꜱᴄʀɪᴘᴛ",
+          ""
+        ],
+        [
+          "ꜱᴜʙꜱᴄʀɪᴘᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "『ᴅᴏᴜʙʟᴇ ʙʀᴀᴄᴋᴇᴛ』",
+          ""
+        ],
+        [
+          "【ʙʟᴀᴄᴋ ʙʀᴀᴄᴋᴇᴛ】",
+          ""
+        ]
+      ],
+      [
+        [
+          "〈ᴀɴɢʟᴇ ʙʀᴀᴄᴋᴇᴛ〉",
+          ""
+        ],
+        [
+          "·ᴅᴏᴛ ᴇɴᴄʟᴏꜱᴇᴅ·",
+          ""
+        ]
+      ],
+      [
+        [
+          "»ᴀʀʀᴏᴡ ᴇɴᴄʟᴏꜱᴇᴅ«",
+          ""
+        ],
+        [
+          "◆ᴅɪᴀᴍᴏɴᴅ ᴇɴᴄʟᴏꜱᴇᴅ◆",
+          ""
+        ]
+      ],
+      [
+        [
+          "ɪƥɑ / ƥɦɵɴɛʈɪɔ",
+          ""
+        ],
+        [
+          "𝔅𝔩𝔞𝔠𝔨𝔩𝔢𝔱𝔱𝔢𝔯 / 𝔊𝔬𝔱𝔥𝔦𝔠",
+          ""
+        ]
+      ],
+      [
+        [
+          "≡ᴛʀɪᴘʟᴇ ᴍᴀʀᴋ≡",
+          ""
+        ],
+        [
+          "⌬ʜᴇˣ ᴍᴀʀᴋ⌬",
+          ""
+        ]
+      ],
+      [
+        [
+          "𝙼𝚘𝚗𝚘𝚜𝚙𝚊𝚌𝚎",
+          ""
+        ],
+        [
+          "𝒮𝒸𝓇𝒾𝓅𝓉",
+          ""
+        ]
+      ],
+      [
+        [
+          "𝓑𝓸𝓵𝓭 𝓢𝓬𝓻𝓲𝓹𝓽",
+          ""
+        ],
+        [
+          "𝕭𝖔𝖑𝖉 𝕱𝖗𝖆𝖐𝖙𝖚𝖗",
+          ""
+        ]
+      ],
+      [
+        [
+          "𝗦𝗮𝗻𝘀 𝗕𝗼𝗹𝗱",
+          ""
+        ],
+        [
+          "𝘚𝘢𝘯𝘴 𝘐𝘵𝘢𝘭𝘪𝘤",
+          ""
+        ]
+      ],
+      [
+        [
+          "𝙎𝙖𝙣𝙨 𝘽𝙤𝙡𝙙 𝙄𝙩𝙖𝙡𝙞𝙘",
+          ""
+        ],
+        [
+          "Ｆｕｌｌｗｉｄｔｈ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "details": {
+    "text": "Cʜᴀᴛ ᴅᴇᴛᴀɪʟs\n\nChoose a channel or group, forward a post, or send a chat link or ID.",
+    "rows": []
+  },
+  "post_settings": {
+    "text": "Pᴏsᴛ sᴇᴛᴛɪɴɢs\n\nApplies only to new drafts. Remove or change the destination in each draft.\nDefault channels · 0/3",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴅᴇғᴀᴜʟᴛ ᴄʜᴀɴɴᴇʟꜱ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "auto_settings": {
+    "text": "Aᴜᴛᴏ sᴇᴛᴛɪɴɢs\n\nComplete shared defaults first. Auto uses reverse processing order initially. Saved Auto revisions remain independent.\nProcessing chats · 0/3\nDelivery chats · 0/8\nLinks channel · 0/1\nFile Bots · Not set\nAudio · Not set\nBranding · Not set",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴘʀᴏᴄᴇꜱꜱɪɴɢ ᴄʜᴀᴛꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ᴅᴇʟɪᴠᴇʀʏ ᴄʜᴀᴛꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ʟɪɴᴋꜱ ᴄʜᴀɴɴᴇʟ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ғɪʟᴇ ʙᴏᴛꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ᴀᴜᴅɪᴏ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ʙʀᴀɴᴅɪɴɢ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴍᴛᴘʀᴏᴛᴏ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "anime_settings": {
+    "text": "Aɴɪᴍᴇ sᴇᴛᴛɪɴɢs\n\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nVerify the MTProto account first.",
+    "rows": [
+      [
+        [
+          "ᴍᴛᴘʀᴏᴛᴏ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "change_settings": {
+    "text": "Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs\n\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴘʀᴏᴄᴇꜱꜱɪɴɢ ᴄʜᴀᴛꜱ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "mtproto_settings": {
+    "text": "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ\n\nMissing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.",
+    "rows": [
+      [
+        [
+          "ᴜꜱᴇ ᴇˣɪꜱᴛɪɴɢ ꜱᴇꜱꜱɪᴏɴ",
+          ""
+        ],
+        [
+          "ɴᴇᴡ ʟᴏɢɪɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇᴘʟᴀᴄᴇ ᴀᴄᴄᴏᴜɴᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴀɴɪᴍᴇ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "file_bots_settings": {
+    "text": "Fɪʟᴇ ʙᴏᴛs\n\nStart each compatible File Bot with the connected account. Give it access to the source and links channel.\nVerify the MTProto account first.",
+    "rows": [
+      [
+        [
+          "ᴍᴛᴘʀᴏᴛᴏ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "ong_settings": {
+    "text": "Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs\n\nDestinations: 0\nButton: Not configured\nCaption Format: Off",
+    "rows": [
+      [
+        [
+          "ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ",
+          "primary"
+        ]
+      ],
+      [
+        [
+          "ʙᴜᴛᴛᴏɴ",
+          "success"
+        ]
+      ],
+      [
+        [
+          "ᴄᴀᴘᴛɪᴏɴ ғᴏʀᴍᴀᴛ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "access_settings": {
+    "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
+    "rows": []
+  },
+  "nonuser_message_settings": {
+    "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
+    "rows": []
+  },
+  "export": {
+    "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
+    "rows": []
+  },
+  "replace_links": {
+    "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
+    "rows": []
+  },
+  "add_admin": {
+    "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
+    "rows": []
+  },
+  "cancel": {
+    "text": "✨ Process cancelled.",
+    "rows": []
+  },
+  "edit_open": {
+    "text": "Pᴏsᴛ ʙᴜɪʟᴅᴇʀ\n\nNᴀᴍᴇ: Edit Post\nDᴇsᴛɪɴᴀᴛɪᴏɴ: -10019\n\n──────────────────────",
+    "rows": [
+      [
+        [
+          "ᴛɪᴛʟᴇ",
+          ""
+        ],
+        [
+          "ᴍᴇᴅɪᴀ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʙᴜᴛᴛᴏɴꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʟɪɴᴋꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ꜱᴀᴠᴇ ᴇᴅɪᴛ",
+          "success"
+        ]
+      ],
+      [
+        [
+          "ᴄᴀɴᴄᴇʟ ᴇᴅɪᴛ",
+          "danger"
+        ],
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "p_buttons": {
+    "text": "Bᴜᴛᴛᴏɴs\n\nRows: 1 | Buttons: 0\n\nAdd, edit, arrange, or remove buttons.\n\nMode: Inline\nTap Inline Buttons to place buttons inside the post.",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ",
+          ""
+        ],
+        [
+          "ɪᴍᴘᴏʀᴛ ʙᴜᴛᴛᴏɴꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ",
+          "primary"
+        ]
+      ],
+      [
+        [
+          "ꜱᴛʏʟᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "p_btn_add": {
+    "text": "Bᴜᴛᴛᴏɴ ᴛᴇxᴛ\n\nSend button text; premium emoji is optional.\n\nTap Back to return to the previous page without making further changes.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "p_title_menu": {
+    "text": "Tɪᴛʟᴇ\n\nThe Virtual Editor secure HTTPS URL is not configured.",
+    "rows": [
+      [
+        [
+          "ɴᴏʀᴍᴀʟ ᴛɪᴛʟᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "p_title": {
+    "text": "Tɪᴛʟᴇ\n\nSend the title exactly as it should appear on the post.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "p_media": {
+    "text": "Mᴇᴅɪᴀ\n\nNormal attaches a file. Embed places an image or video from a URL in your post.",
+    "rows": [
+      [
+        [
+          "ɴᴏʀᴍᴀʟ",
+          ""
+        ],
+        [
+          "ᴇᴍʙᴇᴅ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "p_edit_back": {
+    "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
+    "rows": []
+  },
+  "p_edit_cancel": {
+    "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
+    "rows": []
+  },
+  "p_edit_cover": {
+    "text": "Cʜᴀɴɢᴇ ᴠɪᴅᴇᴏ ᴄᴏᴠᴇʀ\n\nSend a photo or image file. Choose Save Edit to change just the cover without editing the caption.",
+    "rows": [
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "post_import": {
+    "text": "Iᴍᴘᴏʀᴛ ᴇxɪsᴛɪɴɢ ᴘᴏsᴛ\n\nForward the original post to import its text, media, and supported buttons.",
+    "rows": [
+      [
+        [
+          "ᴄᴀɴᴄᴇʟ",
+          "danger"
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          ""
+        ]
+      ]
+    ]
+  },
+  "post_drafts": {
+    "text": "Dʀᴀғᴛs\n\nSaved drafts: 0. Open a draft to continue editing your post.",
+    "rows": [
+      [
+        [
+          "ɴᴇᴡ ᴘᴏꜱᴛ",
+          ""
+        ],
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  }
+}

@@ -65,7 +65,7 @@ const (
 )
 
 func pickerPrompt(uid int64, title, body string) M {
-	return autoPrompt(uid, strings.ToUpper(title)+"\n\n"+body)
+	return headedPrompt(uid, title, body)
 }
 
 func pickerControls(payload M, labels ...string) M {
@@ -135,8 +135,8 @@ func (s *Server) dismiss(ctx context.Context, p Picker) bool {
 	remove := func(text string) reply {
 		return s.nested(ctx, "sendMessage", M{"chat_id": p.User, "text": text, "reply_markup": M{"remove_keyboard": true}})
 	}
-	// If Telegram cannot delete the reset message, leave a readable status.
-	out := remove("Keyboard closed.")
+	// Reset the keyboard invisibly and delete the helper immediately.
+	out := remove("\u2063")
 	if !out.OK && (strings.Contains(strings.ToLower(out.Description), "text is empty") || strings.Contains(strings.ToLower(out.Description), "text must be non-empty") || strings.Contains(strings.ToLower(out.Description), "message_text_empty")) {
 		out = remove("...")
 	}

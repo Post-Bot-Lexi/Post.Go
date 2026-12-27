@@ -20,6 +20,17 @@ type publishedButton struct {
 	Copy                         any    `bson:"copy_text"`
 }
 
+func (b publishedButton) copyValue() string {
+	value, ok := b.Copy.(string)
+	if !ok {
+		var c struct{ Text string }
+		raw, _ := json.Marshal(b.Copy)
+		_ = json.Unmarshal(raw, &c)
+		value = c.Text
+	}
+	return value
+}
+
 func (b publishedButton) render() (M, string, bool) {
 	if b.Text == "" || len([]rune(b.Text)) > 64 {
 		return nil, "", false
@@ -44,13 +55,7 @@ func (b publishedButton) render() (M, string, bool) {
 		item["url"] = b.URL
 		attrs = `type="url" url="` + html.EscapeString(b.URL) + `"`
 	case b.Copy != nil:
-		value, ok := b.Copy.(string)
-		if !ok {
-			var c struct{ Text string }
-			raw, _ := json.Marshal(b.Copy)
-			_ = json.Unmarshal(raw, &c)
-			value = c.Text
-		}
+		value := b.copyValue()
 		if value == "" || len([]rune(value)) > 256 {
 			return nil, "", false
 		}
@@ -151,8 +156,10 @@ func (d Draft) buttons() ([][]M, string, bool) {
 	return rows, "", true
 }
 
+const invalidDraftText = "Check the draft content, buttons and media before previewing."
+
 func invalidDraft(uid int64) (string, M, error) {
-	return "sendMessage", autoPrompt(uid, "Check the draft content, buttons and media before previewing."), nil
+	return "sendMessage", autoPrompt(uid, invalidDraftText), nil
 }
 func deliveryMethod(p M) string {
 	if p["sequence"] != nil {

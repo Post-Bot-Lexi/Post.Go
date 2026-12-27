@@ -59,6 +59,9 @@ func (s *Server) saveInputs(ctx context.Context, d inputs) error {
 	return nil
 }
 func draftStep(step string) bool { return step == "first" || step == "last" || step == "details" }
+func headedPrompt(uid int64, title, body string) M {
+	return autoPrompt(uid, "<b><u>"+panelHeading(title)+"</u></b>\n\n"+body)
+}
 func autoPrompt(uid int64, body string) M {
 	return M{"chat_id": uid, "text": "<i>" + body + "</i>", "parse_mode": "HTML"}
 }

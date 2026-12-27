@@ -257,7 +257,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if p.Page == "details" {
 		limit = 1
 		title = "Chat details"
-		notice = "Choose a channel or group, forward a post or send a chat link or ID."
+		notice = "Choose a channel or group, forward a post, or send a chat link or ID."
 	}
 	if p.Ongoing {
 		limit = 10
@@ -401,5 +401,9 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	return "editMessageText", result, true, nil
 }
 func postSettings(uid int64, body string) M {
-	return panel(uid, "Post settings", body, []M{button("✚ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "pick"), button("ʀᴇᴍᴏᴠᴇ", "remove_targets")}, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
+	row := []M{button("Add default channels", "pick")}
+	if !strings.Contains(body, "Default channels · 0/3") && !strings.HasPrefix(body, "✨ Default destinations removed") {
+		row = []M{button("Replace default channels", "pick"), button("Remove", "remove_targets")}
+	}
+	return panel(uid, "Post settings", body, row, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
 }

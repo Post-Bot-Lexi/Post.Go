@@ -4,8 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
-	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +25,7 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 		{btn("ᴛᴇᴍᴘʟᴀᴛᴇꜱ", "templates"), btn("ᴅᴜᴘʟɪᴄᴀᴛᴇ", "copy")},
 		{btn("ᴍᴇᴅɪᴀ", "media"), button("ɪᴍᴘᴏʀᴛ", "capture:"+id)},
 		{button("ʙᴜᴛᴛᴏɴꜱ", "lay:main:"+id), btn("ʟɪɴᴋꜱ", "links")},
-		{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+id), button("ᴘᴜʙʟɪꜱʜ", "sendnow:"+id)},
+		{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+id), styledButton("Publish", "sendnow:"+id, "success")},
 		{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)},
 	}
 	media := d.Data.Single
@@ -34,10 +33,10 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 		media = &d.Data.Items[0]
 	}
 	if len(d.Data.Items) <= 1 && media != nil && media.Type == "video" {
-		rows = append(rows, []M{btn("ᴄʜᴀɴɢᴇ ᴄᴏᴠᴇʀ", "cover")})
+		rows = slices.Insert(rows, 2, []M{btn("Cover", "cover")})
 	}
-	rows = append(rows, []M{btn("ᴅᴇʟᴇᴛᴇ ᴅʀᴀꜰᴛ", "delete")}, []M{button("❮❮ ʙᴀᴄᴋ", parent)})
-	p := panel(uid, "Post Builder", notice+"Post Name · "+html.EscapeString(d.Data.Name)+"\nDestination · "+html.EscapeString(destinationLabels(d)), rows...)
+	rows = append(rows, []M{styledButton("Delete Draft", "postop:delete:"+id, "danger"), styledButton("Back", parent, "primary")})
+	p := panel(uid, "Post Builder", notice+builderDescription(d.Data.Name, destinationLabels(d)), rows...)
 	if d.Data.Title != "" || d.Data.Body != "" || d.Data.Heading != "" || len(d.Data.Items) > 0 || d.Data.Single != nil {
 		p["_live"] = id
 	}
@@ -55,7 +54,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 	if e := col.FindOne(ctx, key).Decode(&row); e != nil {
 		return "", nil, e
 	}
-	back := []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)}
+	back := []M{styledButton("Back", "draft:"+id, "primary")}
 	show := func(p M, e error) (string, M, error) {
 		if e != nil {
 			return "", nil, e
@@ -85,13 +84,13 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		set["data.name_entities"] = item.Entities
 	case "title", "normal_title":
 		if m == nil && op == "title" {
-			link := strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id=" + url.QueryEscape(id)
-			p := panel(uid, "Post Title", "Choose a title format or send formatted text.", []M{button("ɴᴏʀᴍᴀʟ ᴛɪᴛʟᴇ", "postop:normal_title:"+id)}, []M{{"text": "ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ", "web_app": M{"url": link}}}, back)
+			virtual, description := editorButton(&postEdit{Space: id, EditorURL: s.editorURL()}, func(label, action string) M { return button(label, "postop:title:"+id) })
+			p := panel(uid, "Title", description, []M{button("Normal Title", "postop:normal_title:"+id)}, []M{virtual}, back)
 			p["_flow"] = conversation{Step: "postop:title", Link: id}
 			return show(p, nil)
 		}
 		if m == nil || m.Text == "" {
-			return ask("Post title", "Send the formatted text for the post title or media caption.")
+			return ask("Title", "Send the title exactly as it should appear on the post.")
 		}
 		item, ok := extraFromMessage(m)
 		if !ok || item.Kind != "text" {

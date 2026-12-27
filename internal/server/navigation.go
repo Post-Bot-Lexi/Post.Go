@@ -41,7 +41,11 @@ func (s *Server) rootPage(ctx context.Context, uid int64, u Update, p M) (string
 		rows = rows[:len(rows)-1]
 		kb["inline_keyboard"] = rows
 		if len(rows) == 0 {
-			p["text"] = body
+			if heading == "<b><u>"+panelHeading("Replace media")+"</u></b>" {
+				p["text"] = heading + "\n\n" + body
+			} else {
+				p["text"] = body
+			}
 			if fresh {
 				delete(p, "reply_markup")
 			}

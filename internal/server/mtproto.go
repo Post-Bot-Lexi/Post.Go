@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type mtIdentity struct {
@@ -37,7 +38,7 @@ func (s *Server) linkedAccount(ctx context.Context) (int64, error) {
 }
 func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string) (string, M, error) {
 	show := func(body string, rows ...[]M) (string, M, error) {
-		p := panel(uid, "MTProto settings", body, rows...)
+		p := panel(uid, "MTProto setup", body, rows...)
 		if mid > 0 {
 			p["message_id"] = mid
 			return "editMessageText", p, nil
@@ -46,10 +47,15 @@ func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string
 	}
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "mtproto_settings")}
 	key := s.Account.Identity()
-	message := "Configure API_ID, API_HASH and MT_SESSION in the hosting environment. Keep all credentials out of chat."
-	if key != "" {
-		message = "A session is configured. Verify it before using account features."
+	missing := s.MissingAccount
+	if len(missing) == 0 && key == "" {
+		missing = []string{"API_ID", "API_HASH", "MT_SESSION"}
 	}
+	message := "MT_SESSION configured. Use Existing Session to verify the account without requesting a login code."
+	if len(missing) > 0 {
+		message = "Missing in hosting · " + strings.Join(missing, ", ")
+	}
+	message += "\nKeep session keys and login codes out of chat."
 	switch action {
 	case "mt_login":
 		return show("On a trusted computer, set API_ID and API_HASH. Run go run ./cmd/mtproto-auth in the project folder. Save the result as MT_SESSION in your hosting environment, restart and verify here.", back)
@@ -81,12 +87,11 @@ func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string
 	if e != nil {
 		return "", nil, e
 	}
-	rows := [][]M{{button("ᴜsᴇ ᴇxɪsᴛɪɴɢ sᴇssɪᴏɴ", "mt_verify"), button("ɴᴇᴡ ʟᴏɢɪɴ", "mt_login")}, {button("ʀᴇᴘʟᴀᴄᴇ ᴀᴄᴄᴏᴜɴᴛ", "mt_replace")}}
+	rows := [][]M{{button("Use Existing Session", "mt_verify"), button("New Login", "mt_login")}}
 	if id > 0 {
-		if action == "mtproto_settings" {
-			message = fmt.Sprintf("Account %d is verified. Replace the account or disconnect it here.", id)
-		}
-		rows[1] = append(rows[1], button("ᴅɪsᴄᴏɴɴᴇᴄᴛ", "mt_disconnect"))
+		message += fmt.Sprintf("\nVerified account · %d", id)
+		rows = append(rows, []M{button("Disconnect", "mt_disconnect")})
 	}
-	return show(message, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})...)
+	rows = append(rows, []M{button("Replace account", "mt_replace")}, []M{button("Anime setup", "anime_settings")}, []M{button("Back", "settings")})
+	return show(message, rows...)
 }

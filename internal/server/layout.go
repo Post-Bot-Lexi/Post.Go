@@ -14,8 +14,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		return "", nil, nil
 	}
 	var d Draft
-	col := s.DB.Collection("drafts")
-	key := s.scope(uid, id)
+	col, key := s.editorStore(uid, id)
 	if err := col.FindOne(ctx, key).Decode(&d); err != nil {
 		return "", nil, err
 	}
@@ -29,7 +28,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	hasButtons := len(x.Buttons) > 0 || len(x.ButtonItems) > 0
 	hasMedia := len(x.Items) > 0 || x.Single != nil && x.Single.File != ""
 	btn := func(label, a string) M { return button(label, "lay:"+a+":"+id) }
-	back := func(a string) []M { return []M{btn("❮❮ ʙᴀᴄᴋ", a)} }
+	back := func(a string) []M { return []M{styledButton("Back", "lay:"+a+":"+id, "primary")} }
 	show := func(title, body string, rows ...[]M) (string, M, error) {
 		p := panel(uid, title, body, rows...)
 		p["message_id"] = mid
@@ -38,6 +37,13 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	set := M{}
 	notice := ""
 	page := "main"
+	if !hasButtons && (action == "rows" || action == "style" || action == "mode") && strings.HasPrefix(id, "edit_") {
+		return show("Buttons", "Add or import a button before changing its layout, style or mode.", []M{btn("Add button", "add")}, back("main"))
+	}
+	rowAction := action
+	if strings.HasPrefix(action, "row-") {
+		action = "rows"
+	}
 	switch action {
 	case "import":
 		if m != nil && len(m.Markup.Rows) == 0 && m.OriginID < 0 && m.OriginMessage > 0 {
@@ -57,6 +63,9 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		if _, err := col.UpdateOne(ctx, key, M{"$set": fields}); err != nil {
 			return "", nil, err
 		}
+		if strings.HasPrefix(id, "edit_") {
+			return s.layout(ctx, uid, mid, id, "main", nil)
+		}
 		return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id, LinkIndex: len(previous), ButtonOnly: true}, nil)
 	case "rows", "style", "primary", "danger", "success", "default":
 		if !hasButtons {
@@ -74,9 +83,20 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			return show("Button style", "Choose the color to apply to all buttons in this draft.", []M{btn("ᴘʀɪᴍᴀʀʏ", "primary"), btn("ꜱᴜᴄᴄᴇꜱꜱ", "success")}, []M{btn("ᴅᴀɴɢᴇʀ", "danger"), btn("ᴅᴇꜰᴀᴜʟᴛ", "default")}, back("main"))
 		}
 		if action == "rows" {
-			var sizes []int
-			total := 0
-			if m != nil {
+			if m == nil {
+				body, controls, updated := rowControls(rowAction, x.RowSizes, len(items), btn)
+				if updated == nil {
+					_, p, _ := show("Button Row", body, controls...)
+					if rowAction == "rows" {
+						p["_flow"] = conversation{Step: "layout_rows", Link: id}
+					}
+					return "editMessageText", p, nil
+				}
+				x.RowSizes = updated
+				page = "rows"
+			} else {
+				var sizes []int
+				total := 0
 				for _, token := range strings.Fields(strings.ReplaceAll(m.Text, ",", " ")) {
 					n, e := strconv.Atoi(token)
 					if e != nil || n < 1 || n > 8 {
@@ -86,13 +106,13 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 					total += n
 					sizes = append(sizes, n)
 				}
+				if total != len(items) {
+					_, p, _ := show("Button layout", "Send the number of buttons in each row, separated by spaces. Total buttons · "+strconv.Itoa(len(items)), back("main"))
+					p["_flow"] = conversation{Step: "layout_rows", Link: id}
+					return "editMessageText", p, nil
+				}
+				x.RowSizes = sizes
 			}
-			if total != len(items) {
-				_, p, _ := show("Button layout", "Send the number of buttons in each row, separated by spaces. Total buttons · "+strconv.Itoa(len(items)), back("main"))
-				p["_flow"] = conversation{Step: "layout_rows", Link: id}
-				return "editMessageText", p, nil
-			}
-			x.RowSizes = sizes
 		} else {
 			if action == "default" {
 				action = ""
@@ -130,7 +150,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 				break
 			}
 		}
-		_, p, _ := show("Add button", "Send the button name. Set its URL later in Links, or send Name - https://example.org", back("main"))
+		_, p, _ := show("Button text", "Send button text; premium emoji is optional.\n\nTap Back to return to the previous page without making further changes.", back("main"))
 		p["_flow"] = conversation{Step: "layout_add", Link: id}
 		return "editMessageText", p, nil
 	case "undo":
@@ -260,9 +280,30 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	var rows [][]M
 	title, body := "Post layout", "Choose how media and buttons appear in the published post."
 	switch page {
+	case "rows":
+		title = "Button Row"
+		body, rows, _ = rowControls("rows", x.RowSizes, len(x.ButtonItems), btn)
+		notice = ""
 	case "rich":
-		title = "Rich buttons"
-		body = "Set the button width, alignment and position relative to the post."
+		title = "Rich Button Settings"
+		size := map[string]string{"full": "Full Width", "fill": "Fill Row"}[x.Width]
+		if size == "" {
+			size = "Compact · " + map[string]string{"left": "Left", "center": "Center", "right": "Right"}[defaultAlign(x.Align)]
+		}
+		pos := "Bottom"
+		switch x.ButtonPosition {
+		case "top":
+			pos = "Top"
+		case "before":
+			pos = "Before image"
+		case "after":
+			pos = "After image"
+		default:
+			if n := linePosition(x.ButtonPosition); n > 0 {
+				pos = "After line " + strconv.Itoa(n)
+			}
+		}
+		body = "Width: <b>" + size + "</b>\nPosition: <b>" + pos + "</b>\n\nFill Row keeps your layout. Full Width puts each button on a separate row."
 		option := func(label, op string, selected bool) M {
 			b := btn(label, op)
 			b["style"] = "primary"
@@ -279,10 +320,10 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		}
 		rows = append(rows, []M{option("Top", "top", x.ButtonPosition == "top"), option("Bottom", "bottom", x.ButtonPosition == nil || x.ButtonPosition == "" || x.ButtonPosition == "bottom")})
 		if x.Format == "" && strings.Contains(x.Title, "\n") {
-			rows = append(rows, []M{btn("↑ ᴍᴏᴠᴇ ᴜᴘ", "move"), btn("↓ ᴍᴏᴠᴇ ᴅᴏᴡɴ", "down")})
+			rows = append(rows, []M{option("Move Up", "move", false), option("Move Down", "down", false)})
 		}
 		if x.Embed != "" {
-			rows = append(rows, []M{btn("ʙᴇꜰᴏʀᴇ ᴍᴇᴅɪᴀ", "before"), btn("ᴀꜰᴛᴇʀ ᴍᴇᴅɪᴀ", "after")})
+			rows = append(rows, []M{option("Before Image", "before", x.ButtonPosition == "before"), option("After Image", "after", x.ButtonPosition == "after")})
 		}
 		rows = append(rows, back("main"))
 	case "embed":
@@ -302,6 +343,9 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		}
 		rows = append(rows, []M{btn("ʀᴇᴘʟᴀᴄᴇ", "url"), btn("ʀᴇᴍᴏᴠᴇ", "remove")}, back("main"))
 	default:
+		title = "Buttons"
+		itemsForDisplay, sizesForDisplay := draftLabels(d)
+		body = "Rows: " + strconv.Itoa(max(1, len(sizesForDisplay))) + " | Buttons: " + strconv.Itoa(len(itemsForDisplay)) + "\n\nAdd, edit, arrange, or remove buttons.\n\nMode: "
 		rows = append(rows, []M{btn("✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ", "add"), btn("ɪᴍᴘᴏʀᴛ ʙᴜᴛᴛᴏɴꜱ", "import")})
 		if hasButtons {
 			items, _ := draftLabels(d)
@@ -318,27 +362,45 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 				}
 				rows[len(rows)-1] = append(rows[len(rows)-1], control)
 			}
-			rows = append(rows, []M{button("Links", "postop:links:"+id)})
-			rows = append(rows, []M{btn("ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ", "rows"), btn("ꜱᴛʏʟᴇ", "style")}, []M{btn("ʀᴇᴍᴏᴠᴇ ʟᴀꜱᴛ ʙᴜᴛᴛᴏɴ", "undo")})
+			rows = append(rows, []M{btn("Button Layout", "rows")})
 			label := "ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ"
-			body = "Tap Inline Buttons to switch to Rich Buttons."
+			hint := "Inline\nTap Inline Buttons to place buttons inside the post."
 			if x.Mode == "rich" {
 				label = "ʀɪᴄʜ ʙᴜᴛᴛᴏɴꜱ"
-				body = "Tap Rich Buttons to switch to Inline Buttons."
+				hint = "Rich\nTap Rich Buttons to switch to Inline."
 			}
-			rows = append(rows, []M{btn(label, "mode")})
+			body += hint
+			toggle := btn(label, "mode")
+			toggle["style"] = "primary"
+			if x.Mode == "rich" {
+				toggle["style"] = "success"
+			}
+			rows = append(rows, []M{toggle})
 			if x.Mode == "rich" {
 				rows = append(rows, []M{btn("ʀɪᴄʜ ʙᴜᴛᴛᴏɴ ꜱᴇᴛᴛɪɴɢꜱ", "rich")})
 			}
 		}
-		if x.Embed != "" {
+		if hasButtons {
+			rows = append(rows, []M{btn("Style", "style")})
+		}
+		if !hasButtons {
+			body += "Inline\nTap Inline Buttons to place buttons inside the post."
+			if strings.HasPrefix(id, "edit_") {
+				rows = append(rows, []M{btn("Button Layout", "rows")}, []M{btn("Inline Buttons", "mode")}, []M{btn("Style", "style")})
+				rows[len(rows)-2][0]["style"] = "primary"
+			}
+		}
+		if !strings.HasPrefix(id, "edit_") && x.Embed != "" {
 			rows = append(rows, []M{btn("ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "embed")})
-		} else if !hasMedia {
+		} else if !hasMedia && !strings.HasPrefix(id, "edit_") {
 			rows = append(rows, []M{btn("✚ ᴇᴍʙᴇᴅ ᴍᴇᴅɪᴀ", "url")})
 		}
-		rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
+		rows = append(rows, []M{styledButton("Back", "draft:"+id, "primary")})
 	}
 	method, p, e := show(title, notice+body, rows...)
+	if strings.HasPrefix(id, "edit_") && len(set) > 0 {
+		p["_changed"] = true
+	}
 	if len(set) > 0 || action == "main" {
 		p["_live"] = id
 	}

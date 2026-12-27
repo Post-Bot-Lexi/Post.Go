@@ -96,7 +96,17 @@ func (s *Server) readUI(ctx context.Context, uid int64) (taskUI, error) {
 func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
 	q.Boot = s.Boot
 	mid := q.Jobs[len(q.Jobs)-1].Mid
-	_, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$set": M{"queue": q, "mid": mid}, "$unset": M{"preview": "", "previewextra": "", "actions": "", "flow": ""}}, options.UpdateOne().SetUpsert(true))
+	set := M{"queue": q, "mid": mid}
+	unset := M{"actions": "", "flow": ""}
+	if q.Kind != "edit" || q.Jobs[0].Edit == nil {
+		unset["data"] = ""
+		unset["preview"] = ""
+		unset["previewextra"] = ""
+	} else if q.Jobs[0].Edit.Space == fmt.Sprintf("edit_%d_%d", uid, q.Revision) && q.Step == "replacement" {
+		set["data"] = q.Jobs[0].editData()
+		unset["previewextra"] = ""
+	}
+	_, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$set": set, "$unset": unset}, options.UpdateOne().SetUpsert(true))
 	return err
 }
 func taskStart(k string) string {
@@ -169,6 +179,10 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "choose", "choose_final":
 		title = "Select destination"
 		body = "Choose up to ten channels or groups, then confirm your selection."
+		if strings.HasPrefix(q.Kind, "copy_") {
+			title = "🎯 Destination selection"
+			body = "Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination."
+		}
 		for _, id := range q.Setup.Selected {
 			body += fmt.Sprintf("\n%d", id)
 		}
@@ -211,7 +225,13 @@ func (q *workQueue) view(uid int64, note string) M {
 		add("ᴅᴏɴᴇ", "done")
 		back()
 	case "edit_target":
-		body = "Forward the post to edit or send its Telegram message link."
+		title = "Edit Post"
+		body = editInstructions
+		if !q.Home && note == "" {
+			return headedPrompt(uid, title, body)
+		}
+	case "edit_content":
+		return autoPrompt(uid, strings.TrimSpace(note+"\nChannel post link received. Now send the post text/caption or forward the same post so I can load its content."))
 	case "video_cover":
 		body = "Send a photo to replace the video cover. The video and caption will stay unchanged."
 		back()
@@ -316,6 +336,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		return true
 	}
 	q := ui.Queue
+	if q == nil && ui.Flow.Step == "edit_again" && cmd == "" && m != nil && ui.Mid > 0 {
+		q = &workQueue{Kind: "edit", Step: "edit_target", Jobs: []jobInput{{Mid: ui.Mid}}}
+	}
 	if home {
 		cb := u.Callback
 		key := s.taskKey(uid)
@@ -336,7 +359,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	}
 	if cmd == "cancel" && q != nil {
 		// Cancel before acknowledging, even when Telegram rejects the response.
-		update := M{"$unset": M{"queue": ""}}
+		update := M{"$unset": M{"data": "", "queue": ""}}
 		// Fence cancellation immediately but retire the keyboard only after
 		// Telegram confirms the fresh response, including across a FloodWait.
 		if q.Setup.Opening > 0 {
@@ -380,6 +403,12 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		if e != nil {
 			finish("review")
 			return true
+		}
+		if cmd == "change" && !hasSetting(d["change_chats"]) && ui.Queue == nil {
+			return false
+		}
+		if (cmd == "anime" || cmd == "auto") && !hasSetting(d["helpers"]) && s.Account.Identity() == "" && ui.Queue == nil {
+			return false
 		}
 		raw, _ := json.Marshal(d)
 		q = &workQueue{Kind: cmd, Home: home}
@@ -427,6 +456,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	}
 	j := &q.Jobs[len(q.Jobs)-1]
 	keep := false
+	var alternate M
+	var editNotice string
 	if !newCommand {
 		if q.picking() && m != nil && m.OriginID == 0 && m.Text == pickerBack {
 			action = q.pickerParent()
@@ -458,10 +489,69 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				return true
 			}
 		case q.Kind == "edit" && j.Edit != nil && action == "edit_cancel":
-			s.returnHome(ctx, v, ui.Mid, q)
-			return true
+			*j = jobInput{Mid: j.Mid}
+			q.Step = "edit_target"
+			editNotice = "Edit cancelled. The original post was not changed."
+		case q.Kind == "edit" && j.Edit != nil && j.Edit.Space != "" && (action == "edit_buttons" || strings.HasPrefix(action, "layout:") || (action == "" && q.Step == "edit_layout")):
+			alternate, err = s.editLayout(ctx, uid, q, j, action, m, v.Seq)
+			if err != nil {
+				finish("review")
+				return true
+			}
+		case q.Kind == "edit" && j.Edit != nil && j.Edit.Space != "" && action == "start" && q.Step != "ready" && q.Step != "replacement":
+			note = "Return to the builder before saving your edit."
+		case q.Kind == "edit" && j.Edit != nil && action == "start" && q.Step != "ready" && j.Edit.Space == "":
+			note = "Choose a change before saving. The original post is unchanged."
 		case q.Kind == "edit" && j.Edit != nil && action != "start":
+			if j.Edit.Space != "" && j.Edit.LayoutChanged && action == "edit_links" {
+				d, e := s.editSnapshot(ctx, uid, j)
+				if e != nil {
+					finish("review")
+					return true
+				}
+				var current Message
+				for _, b := range d.Data.ButtonItems {
+					current.Markup.Rows = append(current.Markup.Rows, []M{{"text": b.Text, "url": b.URL}})
+				}
+				j.Edit.Buttons = taskBody(&current)
+			}
+			prev := q.Step
 			note = q.editInput(j, action, m)
+			if j.Edit != nil && j.Edit.Space != "" && m != nil && q.Step == "ready" && strings.HasPrefix(note, "✨") {
+				data := j.editData()
+				fields := M{}
+				switch prev {
+				case "edit_url":
+					path := fmt.Sprintf("data.button_items.%d.", j.Edit.Index)
+					fields[path+"url"] = strings.TrimSpace(m.Text)
+					fields[path+"kind"] = "url"
+					fields[path+"copy_text"] = nil
+					fields[path+"callback_data"] = ""
+					j.Edit.LayoutChanged = true
+				case "edit_embed":
+					fields["data.embed_url"] = j.Edit.Embed
+					fields["data.embed_style"] = "link"
+				case "video_cover":
+					fields["data.video_cover_id"] = j.Edit.Cover
+				default:
+					for _, k := range []string{"title", "title_entities", "media_items"} {
+						fields["data."+k] = data[k]
+					}
+					fields["data.rich_title_format"] = ""
+					fields["data.rich_title_content"] = ""
+					fields["data.rich_title_title_html"] = ""
+					if len(j.Edit.Media) > 0 {
+						fields["data.embed_url"] = ""
+					}
+				}
+				if len(fields) > 0 {
+					col, key := s.editorStore(uid, j.Edit.Space)
+					if r, e := col.UpdateOne(ctx, key, M{"$set": fields}); e != nil || r.MatchedCount != 1 {
+						finish("review")
+						return true
+					}
+				}
+			}
 		case action == "reuse" && q.Step == "reuse":
 			q.Setup.Selected = slices.Clone(j.Final)
 			q.Step = "first"
@@ -473,7 +563,22 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		case action == "takeover" && q.Step == "import" && len(q.Pending) > 0:
 			s.startImported(ctx, v, q, ui.Mid)
 			return true
-		case action == "start" && q.Step == "ready":
+		case action == "start" && (q.Step == "ready" || q.Kind == "edit" && j.Edit != nil && q.Step == "replacement"):
+			if q.Kind == "edit" && j.Edit != nil && j.Edit.Space != "" {
+				d, e := s.editSnapshot(ctx, uid, j)
+				if e != nil {
+					finish("review")
+					return true
+				}
+				if q.Step != "ready" && !j.Edit.LayoutChanged && d.Data.Format == "" && d.Data.Embed == "" {
+					note = "Original post already has these exact contents; no changes were needed."
+					break
+				}
+				if e = s.prepareEdit(ctx, uid, j, d); e != nil {
+					note = e.Error()
+					break
+				}
+			}
 			for _, job := range q.Jobs {
 				if len(job.Manual) > 0 {
 					if _, e := job.orderedLinks(); e != nil {
@@ -528,7 +633,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				finish("review")
 				return true
 			}
-			if _, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$unset": M{"queue": "", "mid": ""}}); e != nil {
+			if _, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$unset": M{"data": "", "queue": "", "mid": ""}}); e != nil {
 				finish("review")
 				return true
 			}
@@ -757,7 +862,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			case "cover":
 				j.Cover = taskBody(m)
 				q.Step = "first"
-			case "reuse", "first", "edit_target", "stream":
+			case "edit_target", "edit_content":
+				q.Revision = v.Seq
+				note = s.openEdit(ctx, uid, q, j, m)
+			case "reuse", "first", "stream":
 				chat, id := s.bounds(ctx, m)
 				if q.Kind == "change" && (q.Step == "stream" || chat == 0 && m.OriginID == 0 && replacement(m) != nil) {
 					if len(j.Processing) == 0 && len(q.Config.Processing) == 0 {
@@ -789,13 +897,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					j.First = id
 					j.FirstButtons = taskBody(m)
 					q.Step = "last"
-					if q.Kind == "edit" {
-						src := s.editSource(ctx, uid, chat, id, m)
-						j.FirstButtons = taskBody(&src)
-						j.Edit = &postEdit{}
-						q.Step = "replacement"
-						j.Last = id
-					}
+
 				} else if strings.HasPrefix(q.Kind, "copy_") && m.OriginID == 0 {
 					j.Chat = uid
 					j.Posts = append(j.Posts, taskBody(m))
@@ -843,7 +945,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	}
 	j = &q.Jobs[len(q.Jobs)-1]
 	q.Revision = v.Seq
-	p := q.view(uid, html.EscapeString(note))
+	p := alternate
+	if p == nil {
+		p = q.view(uid, html.EscapeString(note))
+	}
 	method := "sendMessage"
 	if j.Mid > 0 {
 		method = "editMessageText"
@@ -905,11 +1010,34 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 		q.Setup.Opening = helper.ID
 	}
+
 	if s.saveQueue(ctx, uid, q) != nil {
 		finish("review")
 		return true
 	}
 	var remove []int64
+	if editNotice != "" {
+		result := s.nested(ctx, "sendMessage", autoPrompt(uid, editNotice))
+		var prompt Message
+		if result.OK && json.Unmarshal(result.Result, &prompt) == nil && prompt.ID > 0 {
+			key := s.taskKey(uid)
+			key["queue.revision"] = q.Revision
+			r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": M{"previewextra": []int64{prompt.ID}}})
+			if e != nil || r.MatchedCount != 1 {
+				remove = append(remove, prompt.ID)
+			}
+		}
+	}
+	if !newCommand && q.Kind == "edit" && (j.Edit == nil || q.Step == "replacement") {
+		remove = append(remove, ui.PreviewExtra...)
+	}
+	if q.Kind == "edit" && j.Edit != nil && j.Edit.Space != "" && (q.Step == "replacement" || q.Step == "ready" || q.Step == "edit_layout") {
+		if m != nil || action == "edit_back" || action == "edit_reset" || strings.HasPrefix(action, "layout:") {
+			s.refreshEditPreview(ctx, uid, j, ui.Preview)
+		}
+	} else if q.Kind == "edit" && j.Edit == nil && !newCommand {
+		remove = append(remove, ui.Preview)
+	}
 	if newCommand {
 		remove = append(remove, ui.PreviewExtra...)
 		remove = append(remove, ui.Preview)

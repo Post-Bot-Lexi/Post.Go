@@ -141,7 +141,7 @@ func TestPickerCleanupRetriesResetID(t *testing.T) {
 		result := []string{`{"ok":true,"result":{"message_id":555}}`, `{"ok":false,"description":"delete failed"}`, `{"ok":true,"result":true}`}[len(calls)-1]
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(result))}, nil
 	})}
-	if !s.dismiss(t.Context(), p) || len(calls) != 3 || !strings.Contains(calls[0], `"text":"Keyboard closed."`) || !strings.Contains(calls[0], `"remove_keyboard":true`) || !strings.Contains(calls[1], `"message_id":555`) || !strings.Contains(calls[2], `"message_ids":[33,555]`) {
+	if !s.dismiss(t.Context(), p) || len(calls) != 3 || !strings.Contains(calls[0], "\"text\":\"\u2063\"") || !strings.Contains(calls[0], `"remove_keyboard":true`) || !strings.Contains(calls[1], `"message_id":555`) || !strings.Contains(calls[2], `"message_ids":[33,555]`) {
 		t.Fatal(calls)
 	}
 }

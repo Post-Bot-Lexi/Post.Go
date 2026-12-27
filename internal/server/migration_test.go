@@ -38,8 +38,8 @@ func TestCombinedEditAndCancel(t *testing.T) {
 	h.forward(100)
 	h.command("Discard me")
 	h.tap("edit_cancel")
-	if h.ui().Queue != nil {
-		t.Fatal("edit remained active")
+	if q := h.ui().Queue; q == nil || q.Step != "edit_target" || q.Jobs[0].Edit != nil || q.Jobs[0].First != 0 {
+		t.Fatal("cancel must clear the draft and reopen source selection")
 	}
 	for _, c := range h.calls {
 		if c.Body["chat_id"] == float64(-100555) {

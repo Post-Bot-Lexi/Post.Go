@@ -101,7 +101,12 @@ func (s *Server) captionFlow(ctx context.Context, v Entry, mid int64, m *Message
 			return "", nil, e
 		}
 		if _, e := captionPlan(&Message{Text: "Example\nSeason: 01\nEpisodes: 01"}, doc); e != nil {
-			return s.configureFeature(ctx, v.User, mid, "caption_settings", nil)
+			p, err := s.configPanel(ctx, v.User, "caption_settings", setupNotice)
+			if mid > 0 && err == nil {
+				p["message_id"] = mid
+				return "editMessageText", p, nil
+			}
+			return "sendMessage", p, err
 		}
 		f = conversation{Step: "caption", Rendered: doc}
 		for k := range f.Rendered {

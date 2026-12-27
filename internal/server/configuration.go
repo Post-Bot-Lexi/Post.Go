@@ -69,6 +69,19 @@ func parseSetting(field, text string) any {
 	}
 	return nil
 }
+
+const setupNotice = "Complete setup, then reopen this feature.\n"
+
+func hasSetting(v any) bool {
+	switch fmt.Sprint(v) {
+	case "<nil>", "", "0", "[]":
+		return false
+	}
+	return true
+}
+
+var settingNames = map[string]string{"change_chats": "Processing chats", "anime_chats": "Delivery chats", "helpers": "File Bots", "links_chat": "Links channel", "caption_chat": "Caption destination", "audio": "Audio", "branding": "Branding", "button_url": "Quality button URL"}
+
 func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (M, error) {
 	page := pages[key]
 	doc, e := s.installation(ctx)
@@ -89,23 +102,65 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		}
 		doc = M{"audio": c.Audio, "branding": c.Branding, "helpers": c.Helpers, "change_chats": c.Processing, "anime_chats": c.Final, "links_chat": c.Links}
 	}
-	body := note + "Select a setting to update it or remove a saved value."
+	title := page.Title + " settings"
+	body := note
 	rows := [][]M{}
-	for _, k := range page.Fields {
+	keys := page.Fields
+	switch key {
+	case "auto_settings":
+		body += "Complete shared defaults first. Auto uses reverse processing order initially. Saved Auto revisions remain independent."
+		keys = []string{"change_chats", "anime_chats", "links_chat", "helpers", "audio", "branding"}
+	case "file_bots_settings":
+		title = "File Bots"
+		body += "Start each compatible File Bot with the connected account. Give it access to the source and links channel."
+	default:
+		body += "These defaults also seed first-time Auto setup. Review saved Auto routes separately."
+	}
+	if key == "anime_settings" || key == "file_bots_settings" {
+		account, err := s.linkedAccount(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if account == 0 && !hasSetting(doc["helpers"]) && !hasSetting(doc["links_chat"]) {
+			body += "\nVerify the MTProto account first."
+			keys = nil
+		}
+	}
+	for _, k := range keys {
 		f := fields[k]
-		v := fmt.Sprint(doc[k])
-		row := []M{button("✚ "+f.Label, "cfg:"+key+":"+k)}
-		if v != "<nil>" && v != "" && v != "0" && v != "[]" {
-			body += "\n" + strings.Title(strings.ReplaceAll(k, "_", " ")) + " · " + html.EscapeString(v)
-			row = append(row, button("ʀᴇᴍᴏᴠᴇ", "clr:"+key+":"+k))
+		name := settingNames[k]
+		current := doc[k]
+		exists := hasSetting(current)
+		value := "Not set"
+		row := []M{button("Add "+name, "cfg:"+key+":"+k)}
+		if exists {
+			value = strings.Trim(fmt.Sprint(current), "[]")
+			row = []M{button("Replace "+name, "cfg:"+key+":"+k), button("Remove", "clr:"+key+":"+k)}
+		}
+		if f.Limit > 0 {
+			n := 0
+			if exists {
+				n = len(strings.Fields(value))
+			}
+			body += fmt.Sprintf("\n%s · %d/%d", name, n, f.Limit)
+			if exists {
+				for i, id := range strings.Fields(value) {
+					body += fmt.Sprintf("\n%d. %s", i+1, html.EscapeString(id))
+				}
+			}
+		} else {
+			body += "\n" + name + " · " + html.EscapeString(value)
 		}
 		rows = append(rows, row)
 	}
-	if key == "auto_settings" && s.NativeQueues {
-		rows = append(rows, []M{button("ᴛᴇᴍᴘʟᴀᴛᴇꜱ ᴀɴᴅ ᴍᴇᴅɪᴀ", "fmt:home")}, []M{button("ᴇxᴘᴏʀᴛ", "backup:save"), button("ɪᴍᴘᴏʀᴛ", "backup:load"), button("ᴘʀᴇᴠɪᴏᴜꜱ", "backup:previous")})
+	if key == "anime_settings" || key == "file_bots_settings" || key == "auto_settings" {
+		rows = append(rows, []M{button("MTProto setup", "mtproto_settings")})
 	}
-	rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "settings")})
-	return panel(uid, page.Title+" settings", body, rows...), nil
+	if key == "auto_settings" && s.NativeQueues && (hasSetting(doc["change_chats"]) || hasSetting(doc["anime_chats"]) || hasSetting(doc["helpers"])) {
+		rows = append(rows, []M{button("Templates and media", "fmt:home")}, []M{button("Export", "backup:save"), button("Import", "backup:load"), button("Previous", "backup:previous")})
+	}
+	rows = append(rows, []M{button("Back", "settings")})
+	return panel(uid, title, body, rows...), nil
 }
 func (s *Server) configureFeature(ctx context.Context, uid, mid int64, action string, m *Message) (string, M, error) {
 	key, k, mode := action, "", ""

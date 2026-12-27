@@ -10,11 +10,13 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -58,16 +60,24 @@ func denial(uid int64) M {
 
 // This builder is for internal controls only. Published keyboards retain
 // their owner-defined text, styles and custom emoji.
+var labelVariants = strings.NewReplacer("ꜰ", "ғ", "x", "ˣ")
+
 func button(text, data string) M {
-	text = smallLabel(text)
+	text = labelVariants.Replace(smallLabel(text))
 	if text == "ᴀᴅᴅ" || strings.HasPrefix(text, "ᴀᴅᴅ ") {
 		text = "✚ " + text
 	}
-	if text == "ʙᴀᴄᴋ" {
+	if text == "ʙᴀᴄᴋ" || strings.HasPrefix(text, "ʙᴀᴄᴋ ") {
 		text = "❮❮ " + text
 	}
 	return M{"text": text, "callback_data": data}
 }
+func styledButton(label, data, style string) M {
+	b := button(label, data)
+	b["style"] = style
+	return b
+}
+
 func panelHeading(title string) string {
 	const caps = "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ"
 	table := []rune(caps)
@@ -87,7 +97,41 @@ func panelHeading(title string) string {
 	}, strings.TrimSpace(title))
 }
 
+var panelTags = regexp.MustCompile("<[^>]+>")
+
+func shortPanelHint(title string, rows [][]M) string {
+	var labels []string
+	for _, row := range rows {
+		for _, b := range row {
+			if b["copy_text"] != nil {
+				return "Tap a copy button to save its value to your clipboard."
+			}
+			if label, ok := b["text"].(string); ok && b["callback_data"] != nil {
+				labels = append(labels, label)
+			}
+		}
+	}
+	actions := strings.Join(labels, " ")
+	for _, hint := range []struct{ action, text string }{
+		{"ꜱᴛᴀʀᴛ", "Review the saved tasks before tapping Start to process the queue."},
+		{"ʀᴇᴍᴏᴠᴇ", "Select the item you want to remove from this list."},
+		{"ᴄᴏɴғɪʀᴍ", "Review the details above before confirming this action."},
+		{"ᴘʀᴇᴠɪᴇᴡ", "Open the preview to check the formatting before saving."},
+		{"ʀᴇᴛʀʏ", "Check the details above and retry the failed operation."},
+		{"✚ ᴀᴅᴅ", "Use the Add button to include another item in this list."},
+		{"❮❮", "Tap Back to return to the previous page without making further changes."},
+	} {
+		if strings.Contains(actions, hint.action) {
+			return hint.text
+		}
+	}
+	return "Select one of the options below to continue with " + strings.ToLower(panelTags.ReplaceAllString(title, "")) + "."
+}
+
 func panel(uid int64, title, body string, rows ...[]M) M {
+	if len(rows) > 0 && utf8.RuneCountInString(strings.TrimSpace(html.UnescapeString(panelTags.ReplaceAllString(body, "")))) < 48 {
+		body = strings.TrimSpace(body) + "\n\n" + shortPanelHint(title, rows)
+	}
 	return M{"chat_id": uid, "text": "<b><u>" + panelHeading(title) + "</u></b>\n\n<i>" + strings.TrimSpace(body) + "</i>", "parse_mode": "HTML", "reply_markup": M{"inline_keyboard": rows}}
 }
 func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, error) {
@@ -220,6 +264,19 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if action == "caption" {
 		return s.captionFlow(ctx, v, mid, u.Message, conversation{}, action)
 	}
+	if s.NativeQueues && s.Owners[v.User] {
+		switch strings.TrimPrefix(action, "launch:") {
+		case "change":
+			p, e := s.configPanel(ctx, v.User, "change_settings", setupNotice)
+			if mid > 0 && e == nil {
+				p["message_id"] = mid
+				return "editMessageText", p, nil
+			}
+			return "sendMessage", p, e
+		case "auto", "anime":
+			action = "mtproto_settings"
+		}
+	}
 	if action == "mtproto_settings" || mid > 0 && strings.HasPrefix(action, "mt_") {
 		return s.accountPanel(ctx, v.User, mid, action)
 	}
@@ -266,7 +323,12 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "anime", "edit", "change", "copy_message", "copy_messages":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
-		p = s.profilePanel(v.User, "Settings", "Configure Bot Settings Using the Buttons Below.", []M{button("ᴘᴏꜱᴛ", "post_settings"), button("ᴏɴɢᴏɪɴɢ", "ong_settings")}, []M{button("ᴀᴜᴛᴏ", "auto_settings"), button("ᴀɴɪᴍᴇ", "anime_settings")}, []M{button("ᴄʜᴀɴɢᴇ", "change_settings"), button("ᴄᴀᴘᴛɪᴏɴ", "caption_settings")}, []M{button("ғᴀᴋᴇ ʙᴜᴛᴛᴏɴs", "fake_settings"), button("ғɪʟᴇ ʙᴏᴛs", "file_bots_settings")}, []M{button("ᴍᴛᴘʀᴏᴛᴏ", "mtproto_settings")}, back)
+		p = s.profilePanel(v.User, "Settings", "Configure Bot Settings Using the Buttons Below.",
+			[]M{button("Post", "post_settings"), button("Auto", "auto_settings")},
+			[]M{button("Anime", "anime_settings"), button("Change", "change_settings")},
+			[]M{button("Ongoing", "ong_settings"), button("Caption", "caption_settings")},
+			[]M{button("Fake Buttons", "fake_settings"), button("MTProto", "mtproto_settings")},
+			[]M{button("File Bots", "file_bots_settings")}, back)
 	case "post_settings", "remove_targets":
 		if action == "remove_targets" && mid > 0 {
 			if e := s.changeDefaults(ctx, []int64{}); e != nil {
@@ -277,7 +339,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if e != nil {
 			return "", nil, e
 		}
-		body := "Choose up to three default destinations for new drafts."
+		body := fmt.Sprintf("Applies only to new drafts. Remove or change the destination in each draft.\nDefault channels · %d/3", len(targets))
 		for _, target := range targets {
 			body += "\n" + html.EscapeString(fmt.Sprint(target["id"]))
 		}
@@ -288,7 +350,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	case "pick":
 		p = pickerPrompt(v.User, "Default channels", "Select up to three chats you manage, then confirm your destinations.")
 	case "cancel":
-		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Selection cancelled.</i>"}
+		p = M{"chat_id": v.User, "parse_mode": "HTML", "text": "<i>✨ Process cancelled.</i>"}
 	case "root", "start":
 		if s.Owners[v.User] {
 			p = s.ownerHome(v.User)
@@ -296,11 +358,11 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			p = memberHome(v.User, s)
 		}
 	case "post":
-		rows := [][]M{{button("✚ ɴᴇᴡ ᴘᴏꜱᴛ", "new"), button("ɪᴍᴘᴏʀᴛ ᴘᴏꜱᴛꜱ", "post_import")}, {button("ᴅʀᴀꜰᴛꜱ", "drafts")}}
+		rows := [][]M{{button("New Post", "new"), button("Import Post", "post_import")}, {button("ᴅʀᴀꜰᴛꜱ", "drafts")}}
 		if mid > 0 {
 			rows = append(rows, back)
 		}
-		p = panel(v.User, "Post", "Create a new post, import an existing post or open a saved draft.", rows...)
+		p = panel(v.User, "Post", "Create a post, edit a saved draft, or preview it before publishing.", rows...)
 	case "post_import":
 		if mid == 0 {
 			return "", nil, nil
@@ -335,7 +397,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, err
 		}
 	case "details":
-		p = pickerPrompt(v.User, "Chat details", "Choose a channel or group, forward a post or send a chat link or ID.")
+		p = pickerPrompt(v.User, "Chat details", "Choose a channel or group, forward a post, or send a chat link or ID.")
 		p["_details"] = "details"
 	case "accounts":
 		p = pickerPrompt(v.User, "Account details", "Choose a Telegram user or bot to view the account name and ID.")
@@ -389,9 +451,11 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		if s.NativeQueues && u.Callback == nil && s.queueUpdate(ctx, v, u) {
 			return
 		}
-		if handled, state, set := s.autoInput(ctx, v, u); handled {
-			s.finish(ctx, v, state, set)
-			return
+		if !s.NativeQueues {
+			if handled, state, set := s.autoInput(ctx, v, u); handled {
+				s.finish(ctx, v, state, set)
+				return
+			}
 		}
 	}
 	method, p, e := s.payload(ctx, v, u)
@@ -483,7 +547,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					if u.Message != nil && u.Message.OriginID == 0 && !u.Message.privateForward() && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root
 					}
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "previewextra": "", "queue": "", "closing": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "previewextra": "", "queue": "", "data": "", "closing": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 					if errors.Is(e, mongo.ErrNoDocuments) {
 						e = nil
 					}

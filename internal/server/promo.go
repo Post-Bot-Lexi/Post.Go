@@ -54,7 +54,7 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 		return "sendMessage", p, nil
 	}
 	if f.Step == "" {
-		return show("Send the destination chat IDs separated by commas. Each chat receives one copy.", conversation{Step: "promo_ids"})
+		return show("Send all destination chat IDs separated by commas. Positive and negative numeric IDs are accepted. There is no configured chat-count limit.", conversation{Step: "promo_ids"})
 	}
 	if m == nil {
 		return "", nil, nil

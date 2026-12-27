@@ -45,6 +45,17 @@ func (x *execution) call(method string, p M) (Message, bool) {
 		if strings.HasPrefix(method, "editMessage") && strings.Contains(out.Description, "message is not modified") {
 			return msg, true
 		}
+		if x.q.Kind == "edit" && x.j.Edit != nil && x.c.Phase == "deliver" && (out.Code == 400 || out.Code == 403) {
+			x.q.Step = "ready"
+			x.q.Active = 0
+			x.q.Revision = x.v.Seq
+			p := x.q.editPanel(x.v.User, "Telegram rejected the edit. Check the post and channel permissions. Your changes are still in the draft.")
+			p["message_id"] = x.j.Mid
+			if x.s.nested(x.ctx, "editMessageText", p).OK && x.s.saveQueue(x.ctx, x.v.User, x.q) == nil {
+				x.s.finish(x.ctx, x.v, "done", M{})
+				return msg, false
+			}
+		}
 		if method == "deleteMessage" && strings.Contains(out.Description, "message to delete not found") {
 			return msg, true
 		}
@@ -120,7 +131,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 				c.Phase = "helpers"
 			}
 		}
-		if x.j.First > 0 {
+		if q.Kind == "edit" && x.j.Edit != nil && x.j.Edit.Space != "" && len(x.j.FirstButtons) > 0 {
+			c.Probe = x.j.FirstButtons
+		} else if x.j.First > 0 {
 			c.Phase = "probe"
 		}
 	case "scan_progress":
@@ -239,6 +252,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 	case "report", "skipped":
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
+		if q.Kind == "edit" {
+			report = "✨ Original post edited successfully."
+		}
 		if c.Phase == "skipped" {
 			report = "Task skipped by the owner. Confirmed deliveries were kept."
 		}
@@ -250,7 +266,10 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		// Retire the completed jobs atomically with their action list. The
 		// next copy starts empty and inherits only the last destination IDs.
-		finished := M{"$unset": M{"queue": "", "mid": ""}}
+		finished := M{"$unset": M{"data": "", "queue": "", "mid": "", "preview": ""}}
+		if q.Kind == "edit" && c.Phase == "report" {
+			finished = M{"$unset": M{"data": "", "queue": "", "preview": ""}, "$set": M{"flow": conversation{Step: "edit_again"}, "mid": x.j.Mid}}
+		}
 		if c.Job+1 == len(q.Jobs) && strings.HasPrefix(q.Kind, "copy_") && len(x.j.Final) > 0 && c.Phase == "report" {
 			body := fmt.Sprintf("Task %d of %d\n%s\nLast destinations · %v\nReuse these destinations or choose new ones for your next task.", c.Job+1, len(q.Jobs), report, x.j.Final)
 			p := panel(v.User, "Copy messages", body, []M{button("ᴜꜱᴇ ʟᴀꜱᴛ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_last")}, []M{button("✚ ɴᴇᴡ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "launch:copy_messages")}, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
@@ -259,7 +278,17 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			if _, ok := x.call("editMessageText", p); !ok {
 				return
 			}
-			finished = M{"$unset": M{"queue": ""}, "$set": M{"mid": x.j.Mid, "actions": actions, "flow": conversation{Step: "copy_complete", Recipients: x.j.Final}}}
+			finished = M{"$unset": M{"data": "", "queue": ""}, "$set": M{"mid": x.j.Mid, "actions": actions, "flow": conversation{Step: "copy_complete", Recipients: x.j.Final}}}
+		} else if q.Kind == "edit" && c.Phase == "report" {
+			p := headedPrompt(v.User, "Edit Post", editInstructions+"\n\n"+report)
+			p["message_id"] = x.j.Mid
+			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
+			if _, ok := x.call("editMessageText", p); !ok {
+				return
+			}
+			if ui, err := s.readUI(ctx, v.User); err == nil {
+				s.cleanAuto(ctx, v.User, x.j.Mid, ui.Preview)
+			}
 		} else if !x.report(report) {
 			return
 		}

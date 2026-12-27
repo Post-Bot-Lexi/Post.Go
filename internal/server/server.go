@@ -27,6 +27,7 @@ import (
 )
 
 type Config struct {
+	MissingAccount                           []string
 	RegisterOnStart                          bool
 	actionPassword                           string
 	trustedPass                              bool
@@ -63,6 +64,11 @@ func Configure(env []string) (Config, error) {
 	c.Defaults = envSettings(values)
 	c.actionPassword = values["OWNER_ACTION_PASSWORD"]
 	c.trustedPass = legacyPassword(values["PASS"])
+	for _, k := range []string{"API_ID", "API_HASH", "MT_SESSION"} {
+		if values[k] == "" {
+			c.MissingAccount = append(c.MissingAccount, k)
+		}
+	}
 	c.Account = session.New(values["API_ID"], values["API_HASH"], values["MT_SESSION"])
 	c.PostDefault = values["POST_DESTINATION_ID"]
 	c.Token = values["BOT_TOKEN"]
@@ -151,6 +157,7 @@ type Message struct {
 		Photo []fileInfo `json:"photo"`
 	} `json:"live_photo,omitempty"`
 
+	LinkPreview  M               `json:"link_preview_options,omitempty"`
 	TextEntities json.RawMessage `json:"entities,omitempty"`
 	Markup       struct {
 		Rows [][]M `json:"inline_keyboard"`

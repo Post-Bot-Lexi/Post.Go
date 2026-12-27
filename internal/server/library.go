@@ -36,10 +36,10 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 		return nil, e
 	}
 	rows := [][]M{}
-	title := "Saved drafts"
+	title := "Drafts"
 	body := "Choose a saved draft to review the post or continue editing it."
 	if len(docs) == 0 {
-		body = "There are no drafts on this page. Return to Post to create a draft."
+		body = "Saved drafts: 0. Open a draft to continue editing your post."
 	}
 	for i, d := range docs[:min(size, len(docs))] {
 		label := strings.TrimSpace(d.Data.Name)
@@ -76,6 +76,6 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 	if len(nav) > 0 {
 		rows = append(rows, nav)
 	}
-	rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "post")})
+	rows = append(rows, []M{button("New Post", "new"), styledButton("Back", "post", "primary")})
 	return panel(uid, title, body, rows...), nil
 }

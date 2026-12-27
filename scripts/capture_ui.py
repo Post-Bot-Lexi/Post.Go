@@ -1,0 +1,58 @@
+"""Run with a PostBot.py checkout path and its test dependencies installed."""
+import html
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from unittest.mock import patch
+
+checkout = Path(sys.argv[1]).resolve()
+sys.path[:0] = [str(checkout), str(checkout / "Tests")]
+os.environ.clear()
+from test_installation import Installation
+import bot
+
+commands = """
+start settings post edit anime change auto copy_message copy_messages caption
+fake_buttons replace_media ongoing allpromo font_changer details post_settings
+auto_settings anime_settings change_settings mtproto_settings file_bots_settings
+ong_settings access_settings nonuser_message_settings export replace_links add_admin cancel
+""".split()
+cases = {cmd: (cmd, "") for cmd in commands}
+cases["edit_open"] = ("edit", "")
+for action in ("p_buttons", "p_btn_add", "p_title_menu", "p_title", "p_media", "p_edit_back", "p_edit_cancel", "p_edit_cover"):
+    cases[action] = ("edit", action)
+for action in ("post_import", "post_drafts"):
+    cases[action] = ("post", action)
+
+snapshots = {}
+for name, (cmd, action) in cases.items():
+    h = Installation()
+    h.setUp()
+    try:
+        h.stack.enter_context(patch("features.copy_queue.clear"))
+        h.message(1, text="/" + cmd)
+        if name != cmd:
+            h.calls.clear()
+            if cmd == "edit":
+                with patch.object(bot, "_edit_source_permission", return_value=(True, "")):
+                    media = {"video": {"file_id": "file100"}} if name == "p_edit_cover" else {}
+                    h.forward(2, 100, **media)
+                if action:
+                    action += ":" + list(bot.EDIT_DRAFTS)[-1][1]
+            if action:
+                h.calls.clear()
+                h.tap(401, action)
+        panel = next(p for method, p in h.calls if method in ("sendMessage", "editMessageText")
+                     and not (p.get("reply_markup") or {}).get("remove_keyboard"))
+        rows = (panel.get("reply_markup") or {}).get("inline_keyboard", [])
+        snapshots[name] = {
+            "text": html.unescape(re.sub("<[^>]+>", "", panel["text"])),
+            "rows": [[[b["text"], b.get("style", "")] for b in row] for row in rows],
+        }
+    finally:
+        h.doCleanups()
+
+target = Path(__file__).resolve().parents[1] / "internal/server/testdata/python_ui.json"
+target.write_text(json.dumps(snapshots, ensure_ascii=False, indent=2) + "\n", encoding="utf8")

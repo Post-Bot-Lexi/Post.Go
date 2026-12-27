@@ -24,6 +24,7 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		return button(label, fmt.Sprintf("lay:one-%d-%s:%s", i, op, id))
 	}
 	back := []M{btn("❮❮ ʙᴀᴄᴋ", "menu")}
+	back[0]["style"] = "primary"
 	show := func(text string, rows ...[]M) (string, M, error) {
 		p := panel(uid, "Button Settings", text, rows...)
 		p["message_id"] = mid
@@ -34,7 +35,7 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 	case "menu":
 		value := b.URL
 		if b.Copy != nil {
-			value = fmt.Sprint(b.Copy)
+			value = b.copyValue()
 		}
 		kind := "Link"
 		if b.Copy != nil {
@@ -48,7 +49,9 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 			style = "normal"
 		}
 		body := html.EscapeString("Text: " + b.Text + "\n" + kind + ": " + value + "\nStyle: " + style)
-		return show(body, []M{btn("ᴛᴇxᴛ", "text")}, []M{btn("ʟɪɴᴋ", "url"), btn("ᴄᴏᴘʏ", "copy")}, []M{btn("ꜱᴛʏʟᴇ", "style")}, []M{btn("ʀᴇᴍᴏᴠᴇ", "remove")}, []M{button("❮❮ ʙᴀᴄᴋ", "lay:main:"+id)})
+		remove := btn("Remove", "remove")
+		remove["style"] = "danger"
+		return show(body, []M{btn("ᴛᴇxᴛ", "text")}, []M{btn("ʟɪɴᴋ", "url"), btn("ᴄᴏᴘʏ", "copy")}, []M{btn("ꜱᴛʏʟᴇ", "style")}, []M{remove}, []M{styledButton("Back", "lay:main:"+id, "primary")})
 	case "style":
 		return show("Choose a style for this button.", []M{btn("ᴘʀɪᴍᴀʀʏ", "primary"), btn("ꜱᴜᴄᴄᴇꜱꜱ", "success")}, []M{btn("ᴅᴀɴɢᴇʀ", "danger"), btn("ᴅᴇꜰᴀᴜʟᴛ", "default")}, back)
 	case "primary", "success", "danger", "default":
@@ -100,12 +103,16 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 	if len(items) == 0 {
 		fields["data.buttons_mode"] = "inline"
 	}
-	if _, err := s.DB.Collection("drafts").UpdateOne(ctx, s.scope(uid, id), M{"$set": fields}); err != nil {
+	store, key := s.editorStore(uid, id)
+	if _, err := store.UpdateOne(ctx, key, M{"$set": fields}); err != nil {
 		return "", nil, err
 	}
 	method, p, err := s.layout(ctx, uid, mid, id, "main", nil)
 	if err == nil {
 		p["_live"] = id
+		if strings.HasPrefix(id, "edit_") {
+			p["_changed"] = true
+		}
 	}
 	return method, p, err
 }

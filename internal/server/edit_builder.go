@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html"
 	"strconv"
@@ -12,29 +13,82 @@ import (
 // Keep unsaved edits in the durable job. The delivery probe supplies any
 // fields the user did not explicitly change.
 type postEdit struct {
-	Title, Media, Buttons []byte
-	Cover                 string
-	Index                 int
+	Title, Media, Buttons   []byte
+	Cover                   string
+	Embed                   string
+	Destination             string
+	Index                   int
+	Space, EditorURL, Input string
+	LayoutChanged           bool
+	Rendered                []byte
 }
 
-func (s *Server) editSource(ctx context.Context, uid, chat, id int64, m *Message) Message {
+const editInstructions = "Forward the original post directly from its source channel. The bot needs Edit Messages permission in that channel."
+
+func (s *Server) openEdit(ctx context.Context, uid int64, q *workQueue, j *jobInput, m *Message) string {
+	chat, id := s.bounds(ctx, m)
+	if q.Step == "edit_content" {
+		if m.OriginID != 0 && (chat != j.Chat || id != j.First) {
+			return "Forward the same post that you selected with the link."
+		}
+		chat, id = j.Chat, j.First
+	} else if chat < 0 && id > 0 && m.OriginID == 0 && replacement(m) == nil {
+		j.Chat, j.First = chat, id
+		q.Step = "edit_content"
+		return ""
+	}
+	if chat >= 0 || id <= 0 {
+		return "I could not identify the source channel post. Send a valid channel post link together with its content, or forward the original post directly from the source channel."
+	}
+	var info struct {
+		ID          int64
+		Type, Title string
+	}
+	out := s.nested(ctx, "getChat", M{"chat_id": chat})
+	if !out.OK || json.Unmarshal(out.Result, &info) != nil || info.ID != chat || info.Type != "channel" {
+		return "In-place editing requires an accessible source channel."
+	}
+	var member struct {
+		Status  string
+		CanEdit bool `json:"can_edit_messages"`
+	}
+	out = s.nested(ctx, "getChatMember", M{"chat_id": chat, "user_id": s.Bot})
+	if !out.OK || json.Unmarshal(out.Result, &member) != nil || (member.Status != "creator" && (member.Status != "administrator" || !member.CanEdit)) {
+		return "The bot needs Edit Messages permission in the source channel."
+	}
 	src := *m
-	if m.OriginID == 0 || len(m.Markup.Rows) == 0 {
-		result := s.nested(ctx, "forwardMessage", M{"chat_id": uid, "from_chat_id": chat, "message_id": id, "disable_notification": true})
-		if result.OK {
-			probe := decodePost(result.Result)
-			if probe.ID > 0 {
-				s.cleanAuto(ctx, uid, 0, probe.ID)
-				if m.OriginID == 0 || len(probe.Markup.Rows) > 0 {
-					src = probe
+	if len(src.Markup.Rows) == 0 {
+		rows, found := s.buttons.lookup(chat, id)
+		if found {
+			src.Markup.Rows = rows
+		}
+		if !found || (src.Text == "" && replacement(&src) == nil) {
+			probe := s.nested(ctx, "forwardMessage", M{"chat_id": uid, "from_chat_id": chat, "message_id": id, "disable_notification": true})
+			if probe.OK {
+				original := decodePost(probe.Result)
+				if original.ID > 0 {
+					s.cleanAuto(ctx, uid, 0, original.ID)
+					if src.Text == "" && replacement(&src) == nil || src.Caption == "" && original.Caption != "" && replacement(&src) != nil && replacement(&original) != nil && replacement(&src)["media"] == replacement(&original)["media"] {
+						src = original
+					} else {
+						src.Markup.Rows = original.Markup.Rows
+					}
 				}
 			}
 		}
 	}
-	if len(src.Markup.Rows) == 0 {
-		src.Markup.Rows, _ = s.buttons.lookup(chat, id)
+	if strings.TrimSpace(src.Text) == "" && replacement(&src) == nil {
+		return "Send the original post text, caption or supported media."
 	}
-	return src
+	if info.Title == "" {
+		info.Title = strconv.FormatInt(chat, 10)
+	}
+	j.Chat, j.First, j.Last = chat, id, id
+	j.FirstButtons = taskBody(&src)
+	j.Edit = &postEdit{Destination: info.Title, Space: fmt.Sprintf("edit_%d_%d", uid, q.Revision)}
+	j.Edit.EditorURL = s.editorURL()
+	q.Step = "replacement"
+	return ""
 }
 
 func (j jobInput) editRows() [][]M {
@@ -57,19 +111,39 @@ func (q *workQueue) editPanel(uid int64, note string) M {
 		return button(label, fmt.Sprintf("job:%d:%s", q.Revision, action))
 	}
 	back := []M{btn("❮❮ ʙᴀᴄᴋ", "edit_back")}
+	back[0]["style"] = "primary"
 	show := func(title, body string, rows ...[]M) M {
-		return panel(uid, title, note+"\n"+body, rows...)
+		return panel(uid, title, strings.TrimSpace(note+"\n"+body), rows...)
 	}
 	switch q.Step {
 	case "edit_title":
-		return show("Title", "Send the new formatted text or caption.", back)
+		virtual, description := editorButton(j.Edit, btn)
+		src := decodePost(j.FirstButtons)
+		if replacement(&src) != nil || len(j.Edit.Media) > 0 {
+			virtual = btn("Virtual Editor", "edit_virtual")
+			description = "Remove the attached media before opening the Virtual Editor."
+		}
+		return show("Title", description, []M{btn("Normal Title", "edit_normal")}, []M{virtual}, back)
+	case "edit_normal":
+		return show("Title", "Send the title exactly as it should appear on the post.", back)
 	case "edit_media":
-		return show("Media", "Send a replacement photo, video, animation, document or audio file.", back)
+		src := decodePost(j.FirstButtons)
+		if replacement(&src) != nil || len(j.Edit.Media) > 0 {
+			return show("Media", "Attached file\n\nSelect Replace to change the media while keeping the post.", []M{btn("Replace", "edit_replace")}, back)
+		}
+		return show("Media", "Normal attaches a file. Embed places an image or video from a URL in your post.", []M{btn("Normal", "edit_replace"), btn("Embed", "edit_embed")}, back)
+	case "edit_replace":
+		return show("Replace Media", "Upload a photo, video or file to replace the media in this post.", []M{btn("Back", "edit_media")})
+	case "edit_embed":
+		return show("Add Media", "Paste a public HTTP(S) image or video URL to embed in this post.", []M{btn("Back", "edit_media")})
 	case "video_cover":
-		return show("Change Cover", "Send a photo for the video cover.", back)
+		return show("Change Video Cover", "Send a photo or image file. Choose Save Edit to change just the cover without editing the caption.", back)
 	case "edit_buttons":
 		return show("Buttons", "Forward a keyboard or send a new button as Label - https://example.org", []M{btn("ʀᴇᴍᴏᴠᴇ ʙᴜᴛᴛᴏɴꜱ", "edit_clear")}, back)
 	case "edit_links":
+		if len(j.editRows()) == 0 {
+			return show("Links", "Add or import a button before assigning a link to this post.", []M{btn("Add Button", "layout:add")}, back)
+		}
 		var rows [][]M
 		i := 0
 		for _, group := range j.editRows() {
@@ -78,19 +152,22 @@ func (q *workQueue) editPanel(uid int64, note string) M {
 				i++
 			}
 		}
-		return show("Links", "Choose a button to change its URL.", append(rows, back)...)
+		return show("Links", "Choose a button to update its link in the current post.", append(rows, back)...)
 	case "edit_url":
-		return show("Button Link", "Send the new URL for the selected button.", back)
+		return show("Button Link", "Send the new URL to apply to the selected button in this post.", []M{btn("Back", "edit_links")})
 	}
-	rows := [][]M{{btn("ᴛɪᴛʟᴇ", "edit_title"), btn("ᴍᴇᴅɪᴀ", "edit_media")}, {btn("ʙᴜᴛᴛᴏɴꜱ", "edit_buttons"), btn("ʟɪɴᴋꜱ", "edit_links")}}
+	rows := [][]M{{btn("Title", "edit_title"), btn("Media", "edit_media")}, {btn("Buttons", "edit_buttons")}}
 	if j.editVideo() {
-		rows = append(rows, []M{btn("ᴄʜᴀɴɢᴇ ᴄᴏᴠᴇʀ", "video_cover")})
+		rows = append(rows, []M{btn("Change Cover", "video_cover")})
 	}
-	if q.Step == "ready" {
-		rows = append(rows, []M{btn("ꜱᴀᴠᴇ ᴇᴅɪᴛ", "start")})
+	save, cancel, reset := btn("Save Edit", "start"), btn("Cancel Edit", "edit_cancel"), btn("Back", "edit_reset")
+	save["style"], cancel["style"], reset["style"] = "success", "danger", "primary"
+	rows = append(rows, []M{btn("Links", "edit_links")}, []M{save}, []M{cancel, reset})
+	body := builderDescription("Edit Post", j.Edit.Destination)
+	if j.Edit.Cover != "" {
+		body += "\n\nNew cover selected. Tap Save Edit to apply."
 	}
-	rows = append(rows, []M{btn("ᴄᴀɴᴄᴇʟ ᴇᴅɪᴛ", "edit_cancel"), btn("❮❮ ʙᴀᴄᴋ", "edit_reset")})
-	return show("Edit Post", fmt.Sprintf("Message · %d\nChoose what to edit. Changes apply only after Save Edit.", j.First), rows...)
+	return show("Post Builder", body, rows...)
 }
 
 func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
@@ -99,16 +176,19 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 		return "Select the original post again."
 	}
 	switch action {
-	case "edit_title", "edit_buttons", "edit_media", "edit_links", "video_cover":
+	case "edit_title", "edit_normal", "edit_replace", "edit_embed", "edit_buttons", "edit_media", "edit_links", "video_cover":
 		q.Step = action
 		return ""
+	case "edit_virtual":
+		q.Step = "edit_title"
+		return "Virtual Editor requires a text post and a secure HTTPS URL."
 	case "edit_reset":
 		*j = jobInput{Mid: j.Mid}
 		q.Step = "edit_target"
 		return ""
 	case "edit_back":
 		q.Step = "replacement"
-		if len(e.Media) > 0 || len(e.Buttons) > 0 || len(e.Title) > 0 || e.Cover != "" {
+		if len(e.Media) > 0 || len(e.Buttons) > 0 || len(e.Title) > 0 || e.Cover != "" || e.Embed != "" {
 			q.Step = "ready"
 		}
 		return ""
@@ -117,7 +197,11 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 	default:
 		if raw, ok := strings.CutPrefix(action, "edit_link:"); ok && q.Step == "edit_links" {
 			i, err := strconv.Atoi(raw)
-			if err == nil && i >= 0 {
+			n := 0
+			for _, row := range j.editRows() {
+				n += len(row)
+			}
+			if err == nil && i >= 0 && i < n {
 				e.Index = i
 				q.Step = "edit_url"
 			}
@@ -165,12 +249,23 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 			buttons.Markup.Rows = rows
 			e.Buttons = taskBody(&buttons)
 		case "video_cover":
+			if j.editVideo() && m.Document != nil && strings.HasPrefix(m.Document.Mime, "image/") && m.Document.ID != "" {
+				e.Cover = m.Document.ID
+				break
+			}
 			if len(m.Photo) == 0 || !j.editVideo() {
 				return "Choose a video and send a cover photo."
 			}
 			e.Cover = m.Photo[len(m.Photo)-1].ID
 		default:
-			if replacement(m) != nil && q.Step != "edit_title" {
+			if q.Step == "edit_embed" {
+				src := decodePost(j.FirstButtons)
+				if replacement(&src) != nil || len(e.Media) > 0 || !webURL(strings.TrimSpace(m.Text)) {
+					return "Paste a public image or video URL for a text post."
+				}
+				e.Embed = strings.TrimSpace(m.Text)
+			} else if replacement(m) != nil && q.Step != "edit_title" && q.Step != "edit_normal" {
+				e.Embed = ""
 				e.Media = taskBody(m)
 				e.Cover = ""
 				if m.Caption != "" {
@@ -182,7 +277,7 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 				if replacement(&src) != nil || len(e.Media) > 0 {
 					limit = 1024
 				}
-				if q.Step == "edit_media" || strings.TrimSpace(m.Text) == "" || len(utf16.Encode([]rune(m.Text))) > limit {
+				if q.Step == "edit_media" || q.Step == "edit_replace" || strings.TrimSpace(m.Text) == "" || len(utf16.Encode([]rune(m.Text))) > limit {
 					return "Send supported media or text within the Telegram limit."
 				}
 				e.Title = taskBody(m)
@@ -195,6 +290,12 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 
 func (e *postEdit) request(src Message, chat, id int64) (string, M) {
 	p := M{"chat_id": chat, "message_id": id}
+	if len(e.Rendered) > 0 {
+		if json.Unmarshal(e.Rendered, &p) != nil {
+			return "", nil
+		}
+		return "editMessageText", p
+	}
 	method := "editMessageReplyMarkup"
 	if len(e.Buttons) > 0 {
 		rows := decodePost(e.Buttons).Markup.Rows
@@ -204,6 +305,9 @@ func (e *postEdit) request(src Message, chat, id int64) (string, M) {
 		p["reply_markup"] = M{"inline_keyboard": rows}
 	}
 	text, entities := src.Caption, src.Entities
+	if replacement(&src) == nil {
+		text, entities = src.Text, src.TextEntities
+	}
 	if len(e.Title) > 0 {
 		title := decodePost(e.Title)
 		text, entities = title.Text, title.TextEntities
@@ -232,11 +336,20 @@ func (e *postEdit) request(src Message, chat, id int64) (string, M) {
 		}
 		p["media"] = item
 		method = "editMessageMedia"
-	} else if len(e.Title) > 0 {
+	} else if len(e.Title) > 0 || e.Embed != "" {
 		method = "editMessageText"
 		field, ents := "text", "entities"
 		if replacement(&src) != nil {
 			method, field, ents = "editMessageCaption", "caption", "caption_entities"
+		}
+		if field == "text" {
+			if e.Embed != "" {
+				p["link_preview_options"] = M{"url": e.Embed}
+			} else if len(src.LinkPreview) > 0 {
+				p["link_preview_options"] = src.LinkPreview
+			}
+		} else if src.Above {
+			p["show_caption_above_media"] = true
 		}
 		p[field] = text
 		if len(entities) > 0 {
@@ -244,4 +357,18 @@ func (e *postEdit) request(src Message, chat, id int64) (string, M) {
 		}
 	}
 	return method, p
+}
+
+func builderDescription(name, destination string) string {
+	if name == "" {
+		name = "—"
+	}
+	return "Nᴀᴍᴇ: <code>" + html.EscapeString(name) + "</code>\nDᴇsᴛɪɴᴀᴛɪᴏɴ: <code>" + html.EscapeString(destination) + "</code>\n\n<b>──────────────────────</b>"
+}
+
+func (s *Server) editorURL() string {
+	if strings.HasPrefix(s.Hook, "https://") {
+		return strings.TrimSuffix(s.Hook, "/webhook") + "/post-editor?draft_id="
+	}
+	return ""
 }
