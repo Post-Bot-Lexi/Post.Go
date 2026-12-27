@@ -663,7 +663,7 @@
     ]
   },
   "p_btn_add": {
-    "text": "Bᴜᴛᴛᴏɴ ᴛᴇxᴛ\n\nSend button text; premium emoji is optional.",
+    "text": "Bᴜᴛᴛᴏɴ ᴛᴇxᴛ\n\nEnter the label exactly as it should appear on the published button.",
     "rows": [
       [
         [
@@ -993,7 +993,7 @@
     ]
   },
   "draft_p_btn_link": {
-    "text": "Bᴜᴛᴛᴏɴ ʟɪɴᴋ\n\nSend a URL, or None to remove it.",
+    "text": "Bᴜᴛᴛᴏɴ ʟɪɴᴋ\n\nSend the destination URL for this button, or send None to remove the link.",
     "rows": [
       [
         [
@@ -1004,7 +1004,7 @@
     ]
   },
   "draft_p_btn_copy": {
-    "text": "Bᴜᴛᴛᴏɴ ᴄᴏᴘʏ\n\nSend the exact text to copy (1–256 characters).",
+    "text": "Bᴜᴛᴛᴏɴ ᴄᴏᴘʏ\n\nSend the exact text this button should copy, using 1 to 256 characters.",
     "rows": [
       [
         [
@@ -1047,7 +1047,7 @@
     ]
   },
   "draft_p_rich_post": {
-    "text": "Tʜᴇ ʀᴇɴᴅᴇʀ ʜᴛᴛᴘs ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ғᴏʀ ᴛʜᴇ ᴠɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ.",
+    "text": "Vɪʀᴛᴜᴀʟ Eᴅɪᴛᴏʀ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ\n\nSet the Render HTTPS URL in hosting before opening the editor for this post.",
     "rows": [
       [
         [
