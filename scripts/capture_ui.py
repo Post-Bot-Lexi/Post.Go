@@ -96,6 +96,7 @@ for name, (cmd, action) in cases.items():
         rows = (panel.get("reply_markup") or {}).get("inline_keyboard", [])
         snapshots[name] = {
             "text": html.unescape(re.sub("<[^>]+>", "", panel["text"])),
+            "raw_text": panel["text"],
             "rows": [[[b["text"], b.get("style", "")] for b in row] for row in rows],
             "prompt_italic": not rows and all_text_italic(panel["text"]),
         }
