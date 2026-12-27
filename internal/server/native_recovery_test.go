@@ -429,7 +429,7 @@ func TestCompletedCopyShowsSuccessAndDefaultsLastDestination(t *testing.T) {
 	foundAnother := false
 	for _, row := range rows {
 		for _, button := range row {
-			if button["text"] == "ᴀɴᴏᴛʜᴇʀ ᴅᴇsᴛɪɴᴀᴛɪᴏɴ" {
+			if button["text"] == "ᴀɴᴏᴛʜᴇʀ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ" {
 				foundAnother = true
 			}
 			if button["text"] == "Use Last Destination" || button["text"] == "ᴅᴇsᴛɪɴᴀᴛɪᴏɴs" {
