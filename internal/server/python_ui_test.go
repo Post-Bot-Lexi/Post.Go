@@ -124,7 +124,7 @@ func TestPythonUI(t *testing.T) {
 				if p.Markup.Remove || name == "draft_empty_links" && c.Method != "sendMessage" {
 					continue
 				}
-				got := snapshot{html.UnescapeString(tags.ReplaceAllString(p.Text, "")), make([][][2]string, len(p.Markup.Rows))}
+				got := snapshot{Text: html.UnescapeString(tags.ReplaceAllString(p.Text, "")), Rows: make([][][2]string, len(p.Markup.Rows))}
 				for i, row := range p.Markup.Rows {
 					for _, b := range row {
 						got.Rows[i] = append(got.Rows[i], [2]string{b.Text, b.Style})
