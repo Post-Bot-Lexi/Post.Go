@@ -192,9 +192,14 @@ func (s *Server) linkMenu(ctx context.Context, uid, mid int64, id string, index 
 		}
 		rows = append(rows, []M{{"text": b.Text, "callback_data": fmt.Sprintf("setlink:%d:%s", i, id)}})
 	}
+	if index < 0 && len(items) > 0 {
+		index = 0
+	}
 	if index >= 0 && index < len(items) {
-		body = "Send a new URL for " + html.EscapeString(items[index].Text) + "."
-		rows = nil
+		body = fmt.Sprintf("Send the URL for button %d/%d · %s", index+1, len(items), html.EscapeString(items[index].Text))
+		if index > 0 {
+			rows = nil
+		}
 	}
 	p := panel(uid, "Links", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})...)
 	if index >= 0 && index < len(items) {
@@ -224,6 +229,13 @@ func (s *Server) updateLink(ctx context.Context, uid, mid int64, f conversation,
 	_, err := col.UpdateOne(ctx, key, M{"$set": M{"data.button_items": items, "data.button_row_formats": sizes, "data.buttons": nil, "updated_at": time.Now().UTC()}})
 	if err != nil {
 		return "", nil, err
+	}
+	if f.LinkIndex+1 < len(items) {
+		method, p, err := s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex+1)
+		if err == nil {
+			p["_live"] = f.Link
+		}
+		return method, p, err
 	}
 	p, err := s.builder(ctx, uid, f.Link, "post", "✨ Link updated. ")
 	if err != nil {

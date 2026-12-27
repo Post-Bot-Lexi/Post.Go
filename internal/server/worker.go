@@ -162,6 +162,9 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if pid, ok := strings.CutPrefix(action, "capture:"); ok {
 			return s.captureDraft(ctx, v.User, mid, pid)
 		}
+		if pid, ok := strings.CutPrefix(action, "sendnow:"); ok {
+			return s.publishNow(ctx, v, mid, pid)
+		}
 		if pid, ok := strings.CutPrefix(action, "review:"); ok {
 			return s.reviewDraft(ctx, v.User, mid, pid)
 		}

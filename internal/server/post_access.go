@@ -49,7 +49,7 @@ func memberHome(uid int64, s *Server) M {
 func memberAction(action string) bool {
 	name, _, _ := strings.Cut(action, ":")
 	switch name {
-	case "post", "new", "post_import", "drafts", "draft", "open", "root", "font_menu", "font_style", "setlink", "postop", "apply", "lay", "album_save", "capture", "targets", "review", "publish", "preview":
+	case "post", "new", "post_import", "drafts", "draft", "open", "root", "font_menu", "font_style", "setlink", "postop", "apply", "lay", "album_save", "capture", "targets", "sendnow", "review", "publish", "preview":
 		return true
 	}
 	return false

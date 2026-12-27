@@ -417,7 +417,13 @@ func (x *execution) deliver() bool {
 			}
 		}
 	}
-	if q.Kind == "edit" {
+	if q.Kind == "edit" && j.Edit != nil {
+		method, p = j.Edit.request(src, dest, id)
+		if method == "" {
+			x.hold("Check the selected media and caption length.")
+			return false
+		}
+	} else if q.Kind == "edit" {
 		p = M{"chat_id": dest, "message_id": id}
 		if j.CoverOnly {
 			if src.Video == nil || src.Video.ID == "" || len(cover.Photo) == 0 {
@@ -454,7 +460,9 @@ func (x *execution) deliver() bool {
 			src.Markup = cover.Markup
 		}
 	}
-	markup(p, src)
+	if p["reply_markup"] == nil {
+		markup(p, src)
+	}
 	if p["reply_markup"] == nil && j.First > 0 {
 		if rows, found := x.s.buttons.lookup(j.Chat, id); found {
 			if len(rows) > 0 {

@@ -1,0 +1,105 @@
+package server
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCombinedEditAndCancel(t *testing.T) {
+	h := newNative(t)
+	h.command("/edit")
+	h.forward(100)
+	h.tap("edit_title")
+	h.command("New caption")
+	h.tap("edit_links")
+	h.tap("edit_link:0")
+	h.command("https://new.example")
+	h.tap("video_cover")
+	h.dispatch(M{"photo": []M{{"file_id": "poster"}}})
+	h.tap("start")
+	h.drain()
+	saved := 0
+	for _, c := range h.calls {
+		if c.Method == "editMessageMedia" {
+			saved++
+			for _, want := range []string{"New caption", "file100", "poster", "Original Label", "https://new.example"} {
+				if !strings.Contains(fmt.Sprint(c.Body), want) {
+					t.Fatal(c)
+				}
+			}
+		}
+	}
+	if saved != 1 {
+		t.Fatal(h.calls)
+	}
+	h.command("/edit")
+	h.forward(100)
+	h.command("Discard me")
+	h.tap("edit_cancel")
+	if h.ui().Queue != nil {
+		t.Fatal("edit remained active")
+	}
+	for _, c := range h.calls {
+		if c.Body["chat_id"] == float64(-100555) {
+			t.Fatal("cancel changed the source")
+		}
+	}
+}
+
+func TestScopedPostAccess(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	users := h.DB.Collection("bot_users")
+	if _, err := users.InsertOne(ctx, M{"telegram_id": 44, "active": true, "expires_at": nil}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.changeDefaults(ctx, []int64{-100555}); err != nil {
+		t.Fatal(err)
+	}
+	_, home, err := h.payload(ctx, Entry{User: 44}, Update{Message: &Message{Text: "/start"}})
+	if err != nil || !strings.Contains(fmt.Sprint(home), "font_menu") || !strings.Contains(fmt.Sprint(home), "post") {
+		t.Fatal(home, err)
+	}
+	if dst, err := h.postDefaults(ctx, 44); err != nil || len(dst) != 0 {
+		t.Fatal("owner defaults leaked", dst, err)
+	}
+	for _, command := range []string{"/settings", "/export", "/auto", "/access_settings"} {
+		method, _, err := h.payload(ctx, Entry{User: 44}, Update{Message: &Message{Text: command}})
+		if method != "" || err != nil {
+			t.Fatal("privileged command", command)
+		}
+	}
+	if _, err := users.UpdateOne(ctx, M{"telegram_id": 44}, M{"$set": M{"expires_at": time.Now().Add(-time.Hour).Format(time.RFC3339Nano)}}); err != nil || h.canPost(ctx, 44) {
+		t.Fatal("expired access", err)
+	}
+}
+
+func TestBuilderCounterAndPreview(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	if err := h.changeDefaults(ctx, []int64{-100555, -100666}); err != nil {
+		t.Fatal(err)
+	}
+	h.command("/post")
+	h.harness.tap("new")
+	id := fmt.Sprintf("go_12_%d", h.seq)
+	if h.ui().Flow.Step != "postop:name" {
+		t.Fatal(h.ui())
+	}
+	h.command(strings.Repeat("A", 100))
+	h.harness.tap("postop:title:" + id)
+	h.harness.tap("postop:normal_title:" + id)
+	h.command("Episode {0count}")
+	if h.ui().Preview == 0 || !strings.Contains(fmt.Sprint(h.calls), "Episode 01") {
+		t.Fatal(h.calls)
+	}
+	h.harness.tap("sendnow:" + id)
+	h.advance()
+	h.advance()
+	_, p, err := h.richPreview(ctx, 7, id)
+	if err != nil || p["text"] != "Episode 02" {
+		t.Fatal(err, p)
+	}
+}

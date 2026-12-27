@@ -29,6 +29,7 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
+	Edit                                         *postEdit
 	CoverOnly                                    bool
 	LegacyID                                     string
 	LegacyUpdated                                time.Time
@@ -134,6 +135,9 @@ func (q *workQueue) pickerParent() string {
 }
 func (q *workQueue) view(uid int64, note string) M {
 	j := q.Jobs[len(q.Jobs)-1]
+	if q.Kind == "edit" && j.Edit != nil && q.Step != "resume" && q.Step != "running" {
+		return q.editPanel(uid, note)
+	}
 	title := strings.ReplaceAll(q.Kind, "_", " ")
 	body := ""
 	var rows [][]M
@@ -453,6 +457,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				finish("done")
 				return true
 			}
+		case q.Kind == "edit" && j.Edit != nil && action == "edit_cancel":
+			s.returnHome(ctx, v, ui.Mid, q)
+			return true
+		case q.Kind == "edit" && j.Edit != nil && action != "start":
+			note = q.editInput(j, action, m)
 		case action == "reuse" && q.Step == "reuse":
 			q.Setup.Selected = slices.Clone(j.Final)
 			q.Step = "first"
@@ -781,6 +790,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					j.FirstButtons = taskBody(m)
 					q.Step = "last"
 					if q.Kind == "edit" {
+						src := s.editSource(ctx, uid, chat, id, m)
+						j.FirstButtons = taskBody(&src)
+						j.Edit = &postEdit{}
 						q.Step = "replacement"
 						j.Last = id
 					}

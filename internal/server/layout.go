@@ -20,6 +20,9 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	if err := col.FindOne(ctx, key).Decode(&d); err != nil {
 		return "", nil, err
 	}
+	if strings.HasPrefix(action, "one-") {
+		return s.buttonEditor(ctx, uid, mid, id, action, m, d)
+	}
 	x := &d.Data
 	if len(x.Buttons) == 1 && len(x.Buttons[0]) == 0 {
 		x.Buttons = nil
@@ -283,6 +286,20 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	default:
 		rows = append(rows, []M{btn("✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ", "add"), btn("ɪᴍᴘᴏʀᴛ ʙᴜᴛᴛᴏɴꜱ", "import")})
 		if hasButtons {
+			items, _ := draftLabels(d)
+			for i, b := range items {
+				if i%2 == 0 {
+					rows = append(rows, []M{})
+				}
+				control := M{"text": b.Text, "callback_data": "lay:one-" + strconv.Itoa(i) + "-menu:" + id}
+				if b.Style != "" {
+					control["style"] = b.Style
+				}
+				if b.Icon != "" {
+					control["icon_custom_emoji_id"] = b.Icon
+				}
+				rows[len(rows)-1] = append(rows[len(rows)-1], control)
+			}
 			rows = append(rows, []M{btn("ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ", "rows"), btn("ꜱᴛʏʟᴇ", "style")}, []M{btn("ʀᴇᴍᴏᴠᴇ ʟᴀꜱᴛ ʙᴜᴛᴛᴏɴ", "undo")})
 			label := "ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴꜱ ⇄ ʀɪᴄʜ ʙᴜᴛᴛᴏɴꜱ"
 			if x.Mode == "rich" {
@@ -301,7 +318,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		rows = append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+id)})
 	}
 	method, p, e := show(title, notice+body, rows...)
-	if len(set) > 0 {
+	if len(set) > 0 || action == "main" {
 		p["_live"] = id
 	}
 	return method, p, e

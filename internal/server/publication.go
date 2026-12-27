@@ -66,6 +66,35 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 	panelData["_flow"] = conversation{Step: "publication", Link: pid, Recipients: ids, Rendered: p, CountPost: countTokenInTitle(draft.Data.Title + "\n" + draft.Data.Heading + "\n" + draft.Data.Body)}
 	return method, panelData, err
 }
+// Bind a direct publish to its original update before making any Telegram call.
+func (s *Server) publishNow(ctx context.Context, v Entry, mid int64, pid string) (string, M, error) {
+	key := s.taskKey(v.User)
+	key["mid"] = mid
+	col := s.DB.Collection("go_panels_v1")
+	var ui uiState
+	if err := col.FindOne(ctx, key).Decode(&ui); err != nil {
+		return "", nil, err
+	}
+	if ui.Flow.Step == "publication" {
+		if ui.Flow.Source != v.Seq {
+			return "", nil, errors.New("publication already in progress")
+		}
+	} else {
+		method, p, err := s.reviewDraft(ctx, v.User, mid, pid)
+		f, ok := p["_flow"].(conversation)
+		if err != nil || !ok {
+			return method, p, err
+		}
+		f.Source = v.Seq
+		key["flow.step"] = M{"$ne": "publication"}
+		r, err := col.UpdateOne(ctx, key, M{"$set": M{"flow": f}})
+		if err != nil || r.MatchedCount != 1 {
+			return "", nil, errors.New("publication changed")
+		}
+	}
+	return s.publishDraft(ctx, v, mid, pid)
+}
+
 func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid string) (string, M, error) {
 	var state uiState
 	if err := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&state); err != nil {

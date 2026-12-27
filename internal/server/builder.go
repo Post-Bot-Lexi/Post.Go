@@ -26,8 +26,8 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 		{btn("ᴛᴇᴍᴘʟᴀᴛᴇꜱ", "templates"), btn("ᴅᴜᴘʟɪᴄᴀᴛᴇ", "copy")},
 		{btn("ᴍᴇᴅɪᴀ", "media"), button("ɪᴍᴘᴏʀᴛ", "capture:"+id)},
 		{button("ʙᴜᴛᴛᴏɴꜱ", "lay:main:"+id), btn("ʟɪɴᴋꜱ", "links")},
-		{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+id), button("ᴘᴜʙʟɪꜱʜ", "review:"+id)},
-		{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id)},
+		{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+id), button("ᴘᴜʙʟɪꜱʜ", "sendnow:"+id)},
+		{button("ᴘʀᴇᴠɪᴇᴡ", "preview:"+id), button("ʀᴇᴠɪᴇᴡ", "review:"+id)},
 	}
 	media := d.Data.Single
 	if len(d.Data.Items) == 1 {

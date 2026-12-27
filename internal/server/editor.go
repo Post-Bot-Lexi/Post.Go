@@ -198,6 +198,10 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, M{"ok": true, "name": d.Name, "title": d.Title, "html": d.Body, "title_html": d.Heading, "is_rtl": d.RTL, "embed_url": d.Embed, "embed_style": d.Style, "embed_position": d.Position, "media_preview": previews})
 		return
 	}
+	if len(d.Items) > 0 || d.Single != nil && d.Single.File != "" {
+		fail(w, 400, "Remove normal media before switching to a rich title.")
+		return
+	}
 	if b.Embed != nil {
 		d.Embed = *b.Embed
 		d.Style = "inside"
@@ -229,6 +233,11 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
 	if e != nil || result.MatchedCount != 1 {
 		fail(w, 503, "Draft could not be saved.")
 		return
+	}
+	if ui, err := s.readUI(r.Context(), uid); err == nil && ui.Mid > 0 && ui.Flow.Link == b.ID && ui.Flow.Step == "postop:title" {
+		if err := s.livePreview(r.Context(), uid, ui.Mid, b.ID); err == nil {
+			s.cleanAuto(r.Context(), uid, ui.Mid, append(ui.PreviewExtra, ui.Preview)...)
+		}
 	}
 	respond(w, 200, M{"ok": true, "saved": true})
 }

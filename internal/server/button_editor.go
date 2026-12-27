@@ -1,0 +1,100 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action string, m *Message, d Draft) (string, M, error) {
+	parts := strings.SplitN(action, "-", 3)
+	if len(parts) != 3 {
+		return "", nil, nil
+	}
+	i, err := strconv.Atoi(parts[1])
+	items, sizes := draftLabels(d)
+	if err != nil || i < 0 || i >= len(items) {
+		return s.layout(ctx, uid, mid, id, "main", nil)
+	}
+	b := &items[i]
+	btn := func(label, op string) M {
+		return button(label, fmt.Sprintf("lay:one-%d-%s:%s", i, op, id))
+	}
+	back := []M{btn("❮❮ ʙᴀᴄᴋ", "menu")}
+	show := func(text string, rows ...[]M) (string, M, error) {
+		p := panel(uid, "Button Settings", text, rows...)
+		p["message_id"] = mid
+		return "editMessageText", p, nil
+	}
+	op := parts[2]
+	switch op {
+	case "menu":
+		value := b.URL
+		if b.Copy != nil {
+			value = fmt.Sprint(b.Copy)
+		}
+		body := html.EscapeString(b.Text + "\n" + value)
+		return show(body, []M{btn("ᴛᴇxᴛ", "text"), btn("ʟɪɴᴋ", "url"), btn("ᴄᴏᴘʏ", "copy")}, []M{btn("ꜱᴛʏʟᴇ", "style"), btn("ʀᴇᴍᴏᴠᴇ", "remove")}, []M{button("❮❮ ʙᴀᴄᴋ", "lay:main:"+id)})
+	case "style":
+		return show("Choose a style for this button.", []M{btn("ᴘʀɪᴍᴀʀʏ", "primary"), btn("ꜱᴜᴄᴄᴇꜱꜱ", "success")}, []M{btn("ᴅᴀɴɢᴇʀ", "danger"), btn("ᴅᴇꜰᴀᴜʟᴛ", "default")}, back)
+	case "primary", "success", "danger", "default":
+		b.Style = strings.TrimPrefix(op, "default")
+	case "remove":
+		items = append(items[:i], items[i+1:]...)
+		pos := i
+		for k, n := range sizes {
+			if pos < n {
+				sizes[k]--
+				if sizes[k] == 0 {
+					sizes = append(sizes[:k], sizes[k+1:]...)
+				}
+				break
+			}
+			pos -= n
+		}
+	case "text", "url", "copy":
+		value := ""
+		if m != nil {
+			value = strings.TrimSpace(m.Text)
+		}
+		if value == "" || op == "text" && len([]rune(value)) > 64 || op == "copy" && len([]rune(value)) > 256 || op == "url" && !validPostLink(value) {
+			prompt := map[string]string{"text": "Send a label of up to 64 characters.", "url": "Send a valid URL.", "copy": "Send up to 256 characters to copy."}
+			_, p, _ := show(prompt[op], back)
+			p["_flow"] = conversation{Step: "layout_" + action, Link: id}
+			return "editMessageText", p, nil
+		}
+		switch op {
+		case "text":
+			b.Text = value
+			if item, ok := extraFromMessage(m); ok {
+				for _, entity := range item.Entities {
+					if icon, ok := entity["custom_emoji_id"].(string); ok && icon != "" {
+						b.Icon, b.Icons = icon, nil
+						break
+					}
+				}
+			}
+		case "copy":
+			b.Kind, b.URL, b.Copy, b.Callback, b.Data = "copy", "", value, "", ""
+		case "url":
+			b.Kind, b.URL, b.Copy, b.Callback, b.Data = "url", value, nil, "", ""
+		}
+	default:
+		return "", nil, nil
+	}
+	fields := M{"updated_at": time.Now().UTC(), "data.buttons": nil, "data.button_items": items, "data.button_row_formats": sizes}
+	if len(items) == 0 {
+		fields["data.buttons_mode"] = "inline"
+	}
+	if _, err := s.DB.Collection("drafts").UpdateOne(ctx, s.scope(uid, id), M{"$set": fields}); err != nil {
+		return "", nil, err
+	}
+	method, p, err := s.layout(ctx, uid, mid, id, "main", nil)
+	if err == nil {
+		p["_live"] = id
+	}
+	return method, p, err
+}
