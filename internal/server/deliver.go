@@ -421,18 +421,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			}
 		}
 		if strings.HasPrefix(q.Kind, "copy_") && c.Phase == "report" {
-			n := len(x.j.Posts)
-			if x.j.First > 0 {
-				n = int(x.j.Last - x.j.First + 1)
-			}
-			report = fmt.Sprintf("COPY MESSAGES · TASK %d\n✨ Complete", c.Job+1)
-			for _, destination := range x.j.Final {
-				label := x.q.Config.Titles[fmt.Sprint(destination)]
-				if label == "" {
-					label = "Chat"
-				}
-				report += fmt.Sprintf("\n%s (%d) · %d copied, 0 unavailable, 0 failed", html.EscapeString(label), destination, n)
-			}
+			report = "✨ Copy completed successfully."
 		}
 		if q.Kind == "edit" {
 			report = "✨ Original post edited successfully."
