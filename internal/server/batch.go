@@ -236,7 +236,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		json.Unmarshal(raw, &rows)
 		clean, e := keyboard(rows)
 		if e != nil {
-			return show("Fake buttons settings", setupNotice+"Button layout · Not set", []M{button("Add button layout", "fake_layout")}, []M{button("Back", "settings")})
+			return show("Fake buttons settings", setupNotice+"Forward a post with URL or copy buttons to configure the reusable button layout.\nButton layout · Not set", []M{button("Add button layout", "fake_layout")}, []M{button("Back", "settings")})
 		}
 		f = conversation{Step: "batch_collect", Batch: editBatch{Kind: action, Rows: clean}}
 		return show("Fake buttons", "Forward one or more channel posts here. A confirmation appears 1 second after your latest forwarded post.", back)
