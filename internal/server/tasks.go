@@ -182,6 +182,9 @@ func countLabel(n int, noun string) string {
 	}
 	return fmt.Sprintf("%d %s", n, noun)
 }
+
+const copySourcePrompt = "Send the first source message. Forward the FIRST and LAST posts for a range, or send messages directly and use /done to save."
+
 func (q *workQueue) view(uid int64, note string) M {
 	j := q.Jobs[len(q.Jobs)-1]
 	if q.Kind == "edit" && j.Edit != nil && q.Step != "resume" && q.Step != "running" {
@@ -194,10 +197,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		rows = append(rows, []M{button(label, fmt.Sprintf("job:%d:%s", q.Revision, action))})
 	}
 	back := func() {
-		if strings.HasPrefix(q.Kind, "copy_") {
-			b := button("Back", fmt.Sprintf("job:%d:%s", q.Revision, "back"))
-			delete(b, "style")
-			rows = append(rows, []M{b})
+		if strings.HasPrefix(q.Kind, "copy_") || q.Kind == "auto" && q.Step == "ready" {
 			return
 		}
 		add("❮❮ ʙᴀᴄᴋ", "back")
@@ -219,10 +219,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			add("Remove All Saved Tasks", "discard")
 		}
 	case "reuse":
-		body = "The last destination is already selected. Continue to send the first source message, or choose another destination."
-		add("Continue", "reuse")
-		add("Another Destination", "different")
-		back()
+		body = copySourcePrompt
 	case "import":
 		title = "Saved Auto tasks"
 		body = fmt.Sprintf("Found %d queued tasks. Stop the Python service before importing. Each task will use its saved destinations and original report message. Use /cancel to leave the queue untouched.", len(q.Pending))
@@ -250,11 +247,7 @@ func (q *workQueue) view(uid int64, note string) M {
 	case "first":
 		body = "Forward the first source message or send its Telegram post link."
 		if strings.HasPrefix(q.Kind, "copy_") {
-			body = "Send the first source message. Forward the FIRST and LAST posts for a range, or send messages directly and use /done to save."
-			if len(j.Final) > 0 {
-				add("Another Destination", "another_destination")
-			}
-			back()
+			body = copySourcePrompt
 		}
 		if q.Kind == "change" {
 			title = "Source messages"
@@ -321,8 +314,9 @@ func (q *workQueue) view(uid int64, note string) M {
 		} else {
 			if strings.HasPrefix(q.Kind, "copy_") {
 				body = countLabel(len(j.Posts), "message") + " selected. Send more or use /done to save this task."
+			} else {
+				add("ᴅᴏɴᴇ", "done")
 			}
-			add("ᴅᴏɴᴇ", "done")
 		}
 		back()
 	case "edit_target":
@@ -404,7 +398,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			if len(j.Final) == 1 {
 				destinationWord = "destination"
 			}
-			body = fmt.Sprintf("Saved %d %s for %d %s.\nLast destination selected · %s. Send the next source to add another task, or tap Start to deliver the queue.", n, messageWord, len(j.Final), destinationWord, copyLabels(j.Final, q.Config.Titles))
+			body = fmt.Sprintf("Saved %d %s for %d %s.\nLast destination selected · %s.\nSend the next source to add another task, choose Another Destination to change it, or tap Start to deliver the queue.", n, messageWord, len(j.Final), destinationWord, copyLabels(j.Final, q.Config.Titles))
 			add("Another Destination", "other")
 			add("Start", "start")
 		} else {
@@ -421,7 +415,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			if q.Kind == "anime" {
 				add("No Starters", "no_starters")
 				body = animeProcessDetails(j, len(q.Jobs), "Saved · Waiting") + "\n\nSend the next starter, choose No Starters or tap Start to run the queue."
-			} else if q.Kind != "change" {
+			} else if q.Kind != "change" && q.Kind != "auto" {
 				add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
 			}
 		}
@@ -434,7 +428,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			body = strings.ToUpper(title) + "\n" + body
 		}
 	}
-	if q.Home && len(q.Jobs) == 1 && q.Step == taskStart(q.Kind) {
+	if q.Home && !strings.HasPrefix(q.Kind, "copy_") && len(q.Jobs) == 1 && q.Step == taskStart(q.Kind) {
 		add("❮❮ ʙᴀᴄᴋ", "home")
 	}
 	if note != "" {
@@ -1251,7 +1245,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			return true
 		}
 		payload := q.Setup.keyboard()
-		if q.pickerParent() != "" {
+		if !strings.HasPrefix(q.Kind, "copy_") && q.pickerParent() != "" {
 			pickerControls(payload, pickerBack)
 		}
 		opening := s.nested(ctx, "sendMessage", payload)

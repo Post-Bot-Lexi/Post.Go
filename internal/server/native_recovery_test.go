@@ -14,7 +14,10 @@ func TestNativeDraftResetAndBoot(t *testing.T) {
 	h.command("/auto")
 	h.rangeTask("auto", 100)
 	first := h.ui().Mid
-	h.tap("add")
+	rows := h.ui().Queue.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
+	if len(rows) != 1 || len(rows[0]) != 1 || !strings.HasSuffix(fmt.Sprint(rows[0][0]["callback_data"]), ":start") {
+		t.Fatal(rows)
+	}
 	h.forward(200)
 	h.forward(202)
 	old := h.ui().Mid
@@ -425,29 +428,37 @@ func TestCompletedCopyShowsSuccessAndDefaultsLastDestination(t *testing.T) {
 	if q == nil || q.Step != "first" || fmt.Sprint(q.Jobs[0].Final) != "[-1001234567890]" || h.ui().Mid == mid {
 		t.Fatal(q, h.calls)
 	}
-	rows := q.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
-	foundAnother := false
-	for _, row := range rows {
-		for _, button := range row {
-			if button["text"] == "ᴀɴᴏᴛʜᴇʀ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ" {
-				foundAnother = true
-			}
-			if button["text"] == "Use Last Destination" || button["text"] == "ᴅᴇsᴛɪɴᴀᴛɪᴏɴs" {
-				t.Fatal(rows)
-			}
-			if button["text"] == "ᴀɴᴏᴛʜᴇʀ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ" || button["text"] == "❮❮ ʙᴀᴄᴋ" {
-				if _, styled := button["style"]; styled {
-					t.Fatal("copy panel button style differs from Python", rows)
-				}
-			}
+	checkPrompt := func() {
+		t.Helper()
+		p := h.ui().Queue.view(7, "")
+		if p["reply_markup"] != nil || !strings.HasPrefix(fmt.Sprint(p["text"]), "<i>") {
+			t.Fatal(p)
 		}
 	}
-	if !foundAnother {
+	checkPrompt()
+	h.forward(150)
+	checkPrompt()
+	h.forward(151)
+	q = h.ui().Queue
+	rows := q.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
+	if len(rows) != 2 || !strings.HasSuffix(fmt.Sprint(rows[0][0]["callback_data"]), ":other") || !strings.HasSuffix(fmt.Sprint(rows[1][0]["callback_data"]), ":start") {
 		t.Fatal(rows)
 	}
-	h.tap("another_destination")
-	if h.ui().Queue.Step != "choose" || len(h.ui().Queue.Jobs[0].Final) != 0 {
-		t.Fatal(h.ui())
+	h.tap("other")
+	q = h.ui().Queue
+	if q.Step != "choose" || len(q.Jobs) != 2 || len(q.Jobs[1].Final) != 0 || len(q.Jobs[0].Final) != 1 {
+		t.Fatal(q)
+	}
+	h.command("1234567891")
+	h.command("Confirm")
+	checkPrompt()
+	h.command("direct post")
+	checkPrompt()
+	h.command("/done")
+	h.command("next post")
+	q = h.ui().Queue
+	if len(q.Jobs) != 3 || fmt.Sprint(q.Jobs[2].Final) != "[-1001234567891]" {
+		t.Fatal(q)
 	}
 }
 
