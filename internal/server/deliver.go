@@ -199,7 +199,7 @@ func (x *execution) call(method string, p M) (Message, bool) {
 }
 func (x *execution) report(text string) bool {
 	message := fmt.Sprintf("Task %d of %d\n%s", x.c.Job+1, len(x.q.Jobs), text)
-	if strings.HasPrefix(x.q.Kind, "copy_") || x.q.Kind == "anime" || x.q.Kind == "change" && x.j.First > 0 {
+	if x.q.Kind == "auto" || strings.HasPrefix(x.q.Kind, "copy_") || x.q.Kind == "anime" || x.q.Kind == "change" && x.j.First > 0 {
 		message = text
 	}
 	if x.q.Kind == "change" && x.j.First > 0 {
@@ -236,6 +236,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			if q.Kind == "auto" {
 				stage = "Preparing videos..."
 			}
+		}
+		if q.Kind == "auto" && stage != "" {
+			if c.Phase == "ongoing" {
+				stage = "Delivering messages..."
+			}
+			stage = "AUTO · PROCESSING\n" + stage
 		}
 		if stage != "" && c.Stage != stage {
 			if !x.report(stage) {
@@ -285,6 +291,15 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	switch c.Phase {
 	case "":
 		starting := "Processing the saved messages in delivery order."
+		if q.Kind == "auto" {
+			starting = "AUTO · PROCESSING\nChecking source messages..."
+		} else if strings.HasPrefix(q.Kind, "copy_") {
+			count := len(x.j.Posts)
+			if x.j.First > 0 {
+				count = int(x.j.Last - x.j.First + 1)
+			}
+			starting = fmt.Sprintf("COPY MESSAGES · TASK %d\nCopying %d message(s)…", c.Job+1, count)
+		}
 		if q.Kind == "anime" {
 			starting = animeProcessDetails(x.j, c.Job+1, "Starting...")
 		}
@@ -502,6 +517,16 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 					report += "\nQuality Shift: " + strings.Join(sequence, " → ")
 					report += "\nCurrent Quality Progress: " + strings.Join(stages, " | ")
 				}
+			}
+		}
+		if q.Kind == "auto" && c.Phase == "report" {
+			start := c.Offset + 1
+			end := c.Offset + len(c.Order)/max(1, len(q.Config.Format.Qualities))
+			report = fmt.Sprintf("AUTO · TASK %d\n%s\n✨ Posted episodes %d–%d in order.", c.Job+1, queueName(x.j.Cover, 120, "Auto"), start, end)
+			if remaining := len(q.Jobs) - c.Job - 1; remaining > 0 {
+				report += fmt.Sprintf("\nQueue: %d pending · 0 need attention.", remaining)
+			} else {
+				report += "\nAll tasks in the queue have finished."
 			}
 		}
 		if strings.HasPrefix(q.Kind, "copy_") && c.Phase == "report" {

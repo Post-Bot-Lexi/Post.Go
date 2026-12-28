@@ -1,7 +1,7 @@
 {
-  "commit": "d340e808b488fa19c623ae812cbb84951dde1389",
+  "commit": "af83148c8ebae852895ac02a474ba7c4c1a0d3c9",
   "files": {
-    "bot.py": "d77d865a10b369f4ac4e1186278cf39fce3fef2c99ff95c672ff4d13ef87c272",
+    "bot.py": "b7c37fb13a10f87aa47ddc85bfbb4707295325786238f994c8a312f59957a950",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/delivery_pin.py": "c5ce4817d8e5bd3b40dee568c6b37343ba1b400784d662fbb77b9ca2d2f9d24e",
     "core/media_reuse.py": "1f7b6e5be98ea94c53761d1db3be4e95c3ba88e0f86835a284b7ca03ec850721",

@@ -189,7 +189,7 @@ func TestNativeTaskReports(t *testing.T) {
 					links += strings.Count(fmt.Sprint(call.Body["reply_markup"]), "FileBot?start=")
 				case "editMessageText":
 					text := call.Body["text"].(string)
-					if strings.HasPrefix(k, "copy") && strings.Contains(text, "✨ Copy completed successfully.") || strings.Contains(text, "Delivery complete") || strings.Contains(text, "Range complete") || strings.Contains(text, "✨ Complete") || strings.Contains(text, "Complete ✨") {
+					if k == "auto" && strings.Contains(text, "✨ Posted episodes 1–1 in order.") || strings.HasPrefix(k, "copy") && strings.Contains(text, "✨ Copy completed successfully.") || strings.Contains(text, "Delivery complete") || strings.Contains(text, "Range complete") || strings.Contains(text, "✨ Complete") || strings.Contains(text, "Complete ✨") {
 						reports = append(reports, int64(call.Body["message_id"].(float64)))
 					}
 				}
@@ -540,7 +540,7 @@ func TestRepairPendingAuto(t *testing.T) {
 				if c.Method == "sendDocument" {
 					files = append(files, fmt.Sprint(c.Body["document"]))
 				}
-				if c.Method == "editMessageText" && c.Body["message_id"] == float64(id) && strings.Contains(fmt.Sprint(c.Body["text"]), "Delivery complete") {
+				if c.Method == "editMessageText" && c.Body["message_id"] == float64(id) && strings.Contains(fmt.Sprint(c.Body["text"]), "✨ Posted episodes 1–1 in order.") {
 					reported = true
 				}
 			}
@@ -585,7 +585,7 @@ func TestResolveUnconfirmedGeneration(t *testing.T) {
 		t.Fatal(requests, h.videos)
 	}
 	for _, c := range h.calls {
-		if c.Method == "editMessageText" && c.Body["message_id"] == float64(mid) && strings.Contains(fmt.Sprint(c.Body["text"]), "Delivery complete") {
+		if c.Method == "editMessageText" && c.Body["message_id"] == float64(mid) && strings.Contains(fmt.Sprint(c.Body["text"]), "✨ Posted episodes 1–1 in order.") {
 			return
 		}
 	}

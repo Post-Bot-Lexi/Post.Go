@@ -93,6 +93,14 @@ func (p Picker) keyboard() M {
 	}
 	return M{"chat_id": p.User, "text": "<i>Select a option below.👇</i>", "parse_mode": "HTML", "reply_markup": M{"keyboard": [][]M{{option("Cʜᴀɴɴᴇʟ", p.Channel, true), option("Gʀᴏᴜᴘ", p.Group, false)}, {{"text": "ᴄᴏɴғɪʀᴍ"}}}, "resize_keyboard": true, "is_persistent": true, "one_time_keyboard": false}}
 }
+
+var (
+	errDuplicateDestination = errors.New("duplicate destination")
+	errPickerOwner          = errors.New("owner cannot manage chat")
+	errPickerBot            = errors.New("bot is not an administrator")
+	errPickerPost           = errors.New("bot cannot post")
+)
+
 func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestID int64, ref any, limit int) error {
 	invalid := errors.New("destination unavailable")
 	if p.User != uid || !s.Owners[uid] && (!strings.HasPrefix(p.Page, "targets:") || !s.canPost(ctx, uid)) || ref == nil || len(p.Selected) >= limit || requestID != 0 && requestID != p.Channel && requestID != p.Group {
@@ -103,8 +111,11 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 		Type, Title, Username string
 	}
 	out := s.nested(ctx, "getChat", M{"chat_id": ref})
-	if !out.OK || json.Unmarshal(out.Result, &chat) != nil || chat.ID >= 0 || !slices.Contains([]string{"channel", "group", "supergroup"}, chat.Type) || slices.Contains(p.Selected, chat.ID) {
+	if !out.OK || json.Unmarshal(out.Result, &chat) != nil || chat.ID >= 0 || !slices.Contains([]string{"channel", "group", "supergroup"}, chat.Type) {
 		return invalid
+	}
+	if slices.Contains(p.Selected, chat.ID) {
+		return errDuplicateDestination
 	}
 	if n, ok := ref.(int64); ok && n != chat.ID {
 		return invalid
@@ -126,7 +137,13 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 		}
 		out = s.nested(ctx, "getChatMember", M{"chat_id": chat.ID, "user_id": id})
 		if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.Status != "creator" && (m.Status != "administrator" || !m.Manage || id == s.Bot && chat.Type == "channel" && !m.Post) {
-			return invalid
+			if id == uid {
+				return errPickerOwner
+			}
+			if m.Status == "administrator" && chat.Type == "channel" && !m.Post {
+				return errPickerPost
+			}
+			return errPickerBot
 		}
 	}
 	if p.Titles == nil {

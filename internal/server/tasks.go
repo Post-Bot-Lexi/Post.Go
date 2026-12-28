@@ -183,6 +183,28 @@ func countLabel(n int, noun string) string {
 	return fmt.Sprintf("%d %s", n, noun)
 }
 
+func (q *workQueue) copyPickerPrompt(uid int64, notice string) M {
+	if notice == "" {
+		notice = "Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination."
+		if len(q.Jobs) > 1 {
+			notice = "Select destinations for the next task, then tap Confirm."
+		}
+	}
+	text := "<b><u><i>" + panelHeading("Destination selection") + "</i></u></b>\n\n<i>" + notice + "</i>"
+	if len(q.Setup.Selected) > 0 {
+		text += "\n\n<b><i>Added Destinations:</i></b>"
+		for i, id := range q.Setup.Selected {
+			key := fmt.Sprint(id)
+			name := q.Config.Titles[key]
+			if name == "" {
+				name = key
+			}
+			text += fmt.Sprintf("\n<i>%d. %s</i>", i+1, html.EscapeString(name))
+		}
+	}
+	return M{"chat_id": uid, "text": text, "parse_mode": "HTML"}
+}
+
 const copySourcePrompt = "Send the first source message. Forward the FIRST and LAST posts for a range, or send messages directly and use /done to save."
 
 func (q *workQueue) view(uid int64, note string) M {
@@ -234,8 +256,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		title = "Select destination"
 		body = "Choose up to ten channels or groups, then confirm your selection."
 		if strings.HasPrefix(q.Kind, "copy_") {
-			title = "Destination selection"
-			body = "Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination."
+			return q.copyPickerPrompt(uid, note)
 		}
 		for _, id := range q.Setup.Selected {
 			body += "\n" + chatList([]int64{id}, q.Config.Titles)
@@ -422,14 +443,26 @@ func (q *workQueue) view(uid int64, note string) M {
 		back()
 	}
 	if q.Kind == "auto" && draftStep(q.Step) {
+		if note != "" {
+			return autoPrompt(uid, note)
+		}
+		rows = nil
 		body = autoDraftText(q.Step, j.First)
 		title = fmt.Sprintf("Auto · Step %d/3", map[string]int{"first": 1, "last": 2, "details": 3}[q.Step])
-		if len(rows) == 0 && !q.Home {
+		if !q.Home || q.Step != "first" {
 			body = strings.ToUpper(title) + "\n" + body
 		}
 	}
 	if q.Home && !strings.HasPrefix(q.Kind, "copy_") && len(q.Jobs) == 1 && q.Step == taskStart(q.Kind) {
 		add("❮❮ ʙᴀᴄᴋ", "home")
+	}
+	if strings.HasPrefix(q.Kind, "copy_") && (q.Step == "first" || q.Step == "last" || q.Step == "direct") {
+		if note != "" {
+			return autoPrompt(uid, note)
+		}
+		if q.Step == "last" {
+			return autoPrompt(uid, "✨ "+body)
+		}
 	}
 	if note != "" {
 		body = note + "\n" + body
@@ -924,6 +957,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				if m.OriginID == 0 && (strings.EqualFold(m.Text, "Confirm") || m.Text == "ᴄᴏɴғɪʀᴍ") {
 					if len(q.Setup.Selected) == 0 {
 						note = "Choose at least one destination."
+						if strings.HasPrefix(q.Kind, "copy_") {
+							note = "Please select at least one destination first."
+						}
 					} else if !s.dismiss(ctx, q.Setup) {
 						finish("review")
 						return true
@@ -952,8 +988,24 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					} else if m.OriginID < 0 {
 						ref = m.OriginID
 					}
-					if s.selectDestination(ctx, &q.Setup, uid, request, ref, 10) != nil {
+					if selectionErr := s.selectDestination(ctx, &q.Setup, uid, request, ref, 10); selectionErr != nil {
 						note = "Check the chat, permissions and selection limit."
+						if strings.HasPrefix(q.Kind, "copy_") {
+							switch {
+							case errors.Is(selectionErr, errDuplicateDestination):
+								note = "Destination already added. Select another or tap Confirm."
+							case len(q.Setup.Selected) >= 10:
+								note = "Maximum 10 destinations. Tap Confirm to continue."
+							case errors.Is(selectionErr, errPickerOwner):
+								note = "Cannot verify Can Manage Chat. Select a chat you manage."
+							case errors.Is(selectionErr, errPickerBot):
+								note = "Destination permission failed: Bot must be an administrator in both source and destination chats. Select a channel or group where the bot can post."
+							case errors.Is(selectionErr, errPickerPost):
+								note = "Destination permission failed: Bot needs the Post Messages permission in the destination channel. Select a channel or group where the bot can post."
+							default:
+								note = "Could not verify this channel or group. Check the link or chat ID."
+							}
+						}
 					} else {
 						if q.Config.Titles == nil {
 							q.Config.Titles = map[string]string{}
@@ -1113,11 +1165,32 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					keep = true
 				} else {
 					note = "Choose a message with a visible source."
+					if q.Kind == "auto" {
+						note = "Could not resolve the FIRST source message. Forward it from its original channel or paste its Telegram link."
+					}
 				}
 			case "last":
 				chat, id := s.bounds(ctx, m)
 				if chat != j.Chat || id < j.First || id-j.First >= 10000 {
 					note = "Choose a valid end in the same chat within 10,000 messages."
+					if q.Kind == "auto" {
+						switch {
+						case chat == 0 || id == 0:
+							note = "Could not resolve the LAST source message. Forward it or paste its Telegram link."
+						case chat != j.Chat:
+							note = "FIRST and LAST messages must be from the SAME source channel. Send the correct LAST message."
+						case id < j.First:
+							note = "LAST message ID is earlier than FIRST. Send the correct LAST message."
+						default:
+							note = "Maximum source range is 10,000 message IDs. Select a smaller range."
+						}
+					} else if strings.HasPrefix(q.Kind, "copy_") {
+						if chat != j.Chat || id == 0 {
+							note = "Forward the LAST message from the same source channel/group."
+						} else if id < j.First {
+							note = "Last message ID is earlier than the first. Forward the correct LAST message."
+						}
+					}
 				} else {
 					j.Last = id
 					j.LastButtons = taskBody(m)
@@ -1145,7 +1218,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				}
 			case "details":
 				if _, err := caption.Parse(m.Caption); err != nil || !imageCover(m) {
-					note = "Send a poster with a valid title, season and episode count in its caption."
+					switch {
+					case strings.TrimSpace(m.Caption+m.Text) == "":
+						note = "Season Details post needs its original text/caption. Send the original post with the cover image."
+					case !imageCover(m):
+						note = "The original Season Details post must include its cover as a Telegram Photo or supported image Document. Send it again with the image."
+					default:
+						note = "Season Details could not be read by the current /caption parser:\n" + err.Error()
+					}
 				} else {
 					j.Cover = taskBody(m)
 					q.Step = "ready"

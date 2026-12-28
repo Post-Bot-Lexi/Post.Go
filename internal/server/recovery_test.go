@@ -160,7 +160,7 @@ func TestImportPythonQueued(t *testing.T) {
 			for i := 1; i <= 2; i++ {
 				report, dest := false, false
 				for _, c := range h.calls {
-					if c.Method == "editMessageText" && c.Body["message_id"] == float64(700+i) && strings.Contains(fmt.Sprint(c.Body["text"]), "Delivery complete") {
+					if c.Method == "editMessageText" && c.Body["message_id"] == float64(700+i) && strings.Contains(fmt.Sprint(c.Body["text"]), "✨ Posted episodes 1–1 in order.") {
 						report = true
 					}
 					if c.Method == "sendPhoto" && c.Body["chat_id"] == float64(-100200-i) {
