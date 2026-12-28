@@ -34,19 +34,15 @@
       ],
       [
         [
-          "ғᴀᴋᴇ ʙᴜᴛᴛᴏɴꜱ",
+          "ᴍᴛᴘʀᴏᴛᴏ",
           ""
         ],
         [
-          "ᴍᴛᴘʀᴏᴛᴏ",
+          "ғɪʟᴇ ʙᴏᴛꜱ",
           ""
         ]
       ],
       [
-        [
-          "ғɪʟᴇ ʙᴏᴛꜱ",
-          ""
-        ],
         [
           "ᴄʜᴀᴛꜱ",
           ""
@@ -157,23 +153,6 @@
       ]
     ]
   },
-  "fake": {
-    "text": "Fᴀᴋᴇ ʙᴜᴛᴛᴏɴs sᴇᴛᴛɪɴɢs\n\nForward a post with URL or copy buttons to configure the reusable button layout.\nButton layout · Not set",
-    "rows": [
-      [
-        [
-          "✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ",
-          ""
-        ]
-      ],
-      [
-        [
-          "❮❮ ʙᴀᴄᴋ",
-          "primary"
-        ]
-      ]
-    ]
-  },
   "ongoing": {
     "text": "Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs\n\nDestinations: 0\nButton: Not configured\nCaption Format: Off",
     "rows": [
@@ -198,7 +177,7 @@
       [
         [
           "❮❮ ʙᴀᴄᴋ",
-          ""
+          "primary"
         ]
       ]
     ]

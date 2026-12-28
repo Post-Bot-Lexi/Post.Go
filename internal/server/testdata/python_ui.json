@@ -1,6 +1,7 @@
 {
   "start": {
     "text": "Mᴀɴᴀɢᴇ ʙᴏᴛ\n\nName: @DemoBot\n\nChoose a feature to build, edit or publish a Telegram post.",
+    "raw_text": "<b><u>Mᴀɴᴀɢᴇ ʙᴏᴛ</u></b>\n\n<i>Name: @DemoBot</i>\n\n<i>Choose a feature to build, edit or publish a Telegram post.</i>",
     "rows": [
       [
         [
@@ -44,28 +45,26 @@
       ],
       [
         [
-          "ғᴀᴋᴇ ʙᴜᴛᴛᴏɴꜱ",
+          "ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ",
           ""
         ],
         [
-          "ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ",
+          "ᴀʟʟ ᴘʀᴏᴍᴏ",
           ""
         ]
       ],
       [
         [
-          "ᴀʟʟ ᴘʀᴏᴍᴏ",
-          ""
-        ],
-        [
           "ғᴏɴᴛ ᴄʜᴀɴɢᴇʀ",
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "settings": {
     "text": "Sᴇᴛᴛɪɴɢs\n\nName: @DemoBot\n\nSelect a feature to review its defaults and delivery settings.",
+    "raw_text": "<b><u>Sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Name: @DemoBot</i>\n\n<i>Select a feature to review its defaults and delivery settings.</i>",
     "rows": [
       [
         [
@@ -99,28 +98,26 @@
       ],
       [
         [
-          "ғᴀᴋᴇ ʙᴜᴛᴛᴏɴꜱ",
+          "ᴍᴛᴘʀᴏᴛᴏ",
           ""
         ],
         [
-          "ᴍᴛᴘʀᴏᴛᴏ",
+          "ғɪʟᴇ ʙᴏᴛꜱ",
           ""
         ]
       ],
       [
         [
-          "ғɪʟᴇ ʙᴏᴛꜱ",
-          ""
-        ],
-        [
           "ᴄʜᴀᴛꜱ",
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "post": {
     "text": "Pᴏsᴛ\n\nCreate a post, edit a saved draft, or preview it before publishing.",
+    "raw_text": "<b><u>Pᴏsᴛ</u></b>\n\n<i>Create a post, edit a saved draft, or preview it before publishing.</i>",
     "rows": [
       [
         [
@@ -138,14 +135,18 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "edit": {
     "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
-    "rows": []
+    "raw_text": "<b><u><i>Eᴅɪᴛ ᴘᴏsᴛ</i></u></b>\n\n<i>Forward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "anime": {
     "text": "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ\n\nMissing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.",
+    "raw_text": "<b><u>Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ</u></b>\n\n<i>Missing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.</i>",
     "rows": [
       [
         [
@@ -169,10 +170,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "change": {
     "text": "Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs\n\nComplete setup, then reopen this feature.\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3",
+    "raw_text": "<b><u>Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Complete setup, then reopen this feature.\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3</i>",
     "rows": [
       [
         [
@@ -180,10 +183,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "auto": {
     "text": "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ\n\nMissing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.",
+    "raw_text": "<b><u>Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ</u></b>\n\n<i>Missing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.</i>",
     "rows": [
       [
         [
@@ -207,18 +212,24 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "copy_message": {
     "text": "Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
-    "rows": []
+    "raw_text": "<b><u><i>Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ</i></u></b>\n\n<i>Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "copy_messages": {
     "text": "Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
-    "rows": []
+    "raw_text": "<b><u><i>Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ</i></u></b>\n\n<i>Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "caption": {
     "text": "Cᴀᴘᴛɪᴏɴ sᴇᴛᴛɪɴɢs\n\nComplete setup, then reopen this feature.\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nCaption destination · 0/1\nAudio · Not set\nBranding · Not set\nQuality button URL · Not set",
+    "raw_text": "<b><u>Cᴀᴘᴛɪᴏɴ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Complete setup, then reopen this feature.\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nCaption destination · 0/1\nAudio · Not set\nBranding · Not set\nQuality button URL · Not set</i>",
     "rows": [
       [
         [
@@ -243,26 +254,25 @@
           "✚ ᴀᴅᴅ ǫᴜᴀʟɪᴛʏ ʙᴜᴛᴛᴏɴ ᴜʀʟ",
           ""
         ]
-      ]
-    ]
-  },
-  "fake_buttons": {
-    "text": "Fᴀᴋᴇ ʙᴜᴛᴛᴏɴs sᴇᴛᴛɪɴɢs\n\nComplete setup, then reopen this feature.\nForward a post with URL or copy buttons to configure the reusable button layout.\nButton layout · Not set",
-    "rows": [
+      ],
       [
         [
-          "✚ ᴀᴅᴅ ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ",
-          ""
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "replace_media": {
     "text": "Rᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ\n\nSend one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.",
-    "rows": []
+    "raw_text": "<b><u><i>Rᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ</i></u></b>\n\n<i>Send one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "ongoing": {
     "text": "Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs\n\nDestinations: 0\nButton: Not configured\nCaption Format: Off",
+    "raw_text": "<b><u>Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Destinations: 0</i>\n<i>Button: Not configured</i>\n<i>Caption Format: Off</i>",
     "rows": [
       [
         [
@@ -282,14 +292,18 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "allpromo": {
     "text": "Select channels or groups, forward a post, or send a chat link or comma-separated IDs.",
-    "rows": []
+    "raw_text": "<i>Select channels or groups, forward a post, or send a chat link or comma-separated IDs.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "font_changer": {
     "text": "Fᴏɴᴛ\n\n26 FONT STYLES\n\nSelect a font style to apply to the text you send next.",
+    "raw_text": "<b><u>Fᴏɴᴛ</u></b>\n\n<code>26</code> <i>FONT STYLES\n\nSelect a font style to apply to the text you send next.</i>",
     "rows": [
       [
         [
@@ -421,14 +435,18 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "details": {
     "text": "Cʜᴀᴛ ᴅᴇᴛᴀɪʟs\n\nChoose a channel or group, forward a post, or send a chat link or ID.",
-    "rows": []
+    "raw_text": "<b><u><i>Cʜᴀᴛ ᴅᴇᴛᴀɪʟs</i></u></b>\n\n<i>Choose a channel or group, forward a post, or send a chat link or ID.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "post_settings": {
     "text": "Pᴏsᴛ sᴇᴛᴛɪɴɢs\n\nApplies only to new drafts. Remove or change the destination in each draft.\nDefault channels · 0/3",
+    "raw_text": "<b><u>Pᴏsᴛ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Applies only to new drafts. Remove or change the destination in each draft.\nDefault channels · 0/3</i>",
     "rows": [
       [
         [
@@ -436,10 +454,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "auto_settings": {
     "text": "Aᴜᴛᴏ sᴇᴛᴛɪɴɢs\n\nComplete shared defaults first. Auto uses reverse processing order initially. Saved Auto revisions remain independent.\nProcessing chats · 0/3\nDelivery chats · 0/8\nLinks channel · 0/1\nFile Bots · Not set\nAudio · Not set\nBranding · Not set",
+    "raw_text": "<b><u>Aᴜᴛᴏ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Complete shared defaults first. Auto uses reverse processing order initially. Saved Auto revisions remain independent.\nProcessing chats · 0/3\nDelivery chats · 0/8\nLinks channel · 0/1\nFile Bots · Not set\nAudio · Not set\nBranding · Not set</i>",
     "rows": [
       [
         [
@@ -483,10 +503,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "anime_settings": {
     "text": "Aɴɪᴍᴇ sᴇᴛᴛɪɴɢs\n\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nVerify the MTProto account first.",
+    "raw_text": "<b><u>Aɴɪᴍᴇ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>These defaults also seed first-time Auto setup. Review saved Auto routes separately.\nVerify the MTProto account first.</i>",
     "rows": [
       [
         [
@@ -494,10 +516,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "change_settings": {
     "text": "Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs\n\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3",
+    "raw_text": "<b><u>Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>These defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3</i>",
     "rows": [
       [
         [
@@ -505,10 +529,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "mtproto_settings": {
     "text": "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ\n\nMissing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.",
+    "raw_text": "<b><u>Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ</u></b>\n\n<i>Missing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.</i>",
     "rows": [
       [
         [
@@ -532,10 +558,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "file_bots_settings": {
     "text": "Fɪʟᴇ ʙᴏᴛs\n\nStart each compatible File Bot with the connected account. Give it access to the source and links channel.\nVerify the MTProto account first.",
+    "raw_text": "<b><u>Fɪʟᴇ ʙᴏᴛs</u></b>\n\n<i>Start each compatible File Bot with the connected account. Give it access to the source and links channel.\nVerify the MTProto account first.</i>",
     "rows": [
       [
         [
@@ -543,10 +571,12 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "ong_settings": {
     "text": "Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs\n\nDestinations: 0\nButton: Not configured\nCaption Format: Off",
+    "raw_text": "<b><u>Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Destinations: 0</i>\n<i>Button: Not configured</i>\n<i>Caption Format: Off</i>",
     "rows": [
       [
         [
@@ -566,26 +596,276 @@
           ""
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "nonuser_message_settings": {
     "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
-    "rows": []
+    "raw_text": "<b><u><i>Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ</i></u></b>\n\n<i>Send the password within two minutes or use /cancel.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "export": {
     "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
-    "rows": []
+    "raw_text": "<b><u><i>Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ</i></u></b>\n\n<i>Send the password within two minutes or use /cancel.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "replace_links": {
     "text": "Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ\n\nSend the password within two minutes or use /cancel.",
-    "rows": []
+    "raw_text": "<b><u><i>Pᴀssᴡᴏʀᴅ ʀᴇǫᴜɪʀᴇᴅ</i></u></b>\n\n<i>Send the password within two minutes or use /cancel.</i>",
+    "rows": [],
+    "prompt_italic": true
+  },
+  "done": {
+    "text": "There is no active selection to finish.",
+    "raw_text": "<i>There is no active selection to finish.</i>",
+    "rows": [],
+    "prompt_italic": true
   },
   "cancel": {
     "text": "✨ Process cancelled.",
-    "rows": []
+    "raw_text": "<i>✨ Process cancelled.</i>",
+    "rows": [],
+    "prompt_italic": true
+  },
+  "settings_post": {
+    "text": "Pᴏsᴛ sᴇᴛᴛɪɴɢs\n\nApplies only to new drafts. Remove or change the destination in each draft.\nDefault channels · 0/3",
+    "raw_text": "<b><u>Pᴏsᴛ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Applies only to new drafts. Remove or change the destination in each draft.\nDefault channels · 0/3</i>",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴅᴇғᴀᴜʟᴛ ᴄʜᴀɴɴᴇʟꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
+  },
+  "settings_auto": {
+    "text": "Aᴜᴛᴏ sᴇᴛᴛɪɴɢs\n\nComplete shared defaults first. Auto uses reverse processing order initially. Saved Auto revisions remain independent.\nProcessing chats · 0/3\nDelivery chats · 0/8\nLinks channel · 0/1\nFile Bots · Not set\nAudio · Not set\nBranding · Not set",
+    "raw_text": "<b><u>Aᴜᴛᴏ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Complete shared defaults first. Auto uses reverse processing order initially. Saved Auto revisions remain independent.\nProcessing chats · 0/3\nDelivery chats · 0/8\nLinks channel · 0/1\nFile Bots · Not set\nAudio · Not set\nBranding · Not set</i>",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴘʀᴏᴄᴇꜱꜱɪɴɢ ᴄʜᴀᴛꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ᴅᴇʟɪᴠᴇʀʏ ᴄʜᴀᴛꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ʟɪɴᴋꜱ ᴄʜᴀɴɴᴇʟ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ғɪʟᴇ ʙᴏᴛꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ᴀᴜᴅɪᴏ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ʙʀᴀɴᴅɪɴɢ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴍᴛᴘʀᴏᴛᴏ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
+  },
+  "settings_anime": {
+    "text": "Aɴɪᴍᴇ sᴇᴛᴛɪɴɢs\n\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nVerify the MTProto account first.",
+    "raw_text": "<b><u>Aɴɪᴍᴇ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>These defaults also seed first-time Auto setup. Review saved Auto routes separately.\nVerify the MTProto account first.</i>",
+    "rows": [
+      [
+        [
+          "ᴍᴛᴘʀᴏᴛᴏ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
+  },
+  "settings_change": {
+    "text": "Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs\n\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3",
+    "raw_text": "<b><u>Cʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>These defaults also seed first-time Auto setup. Review saved Auto routes separately.\nProcessing chats · 0/3</i>",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴘʀᴏᴄᴇꜱꜱɪɴɢ ᴄʜᴀᴛꜱ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
+  },
+  "settings_ongoing": {
+    "text": "Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs\n\nDestinations: 0\nButton: Not configured\nCaption Format: Off",
+    "raw_text": "<b><u>Oɴɢᴏɪɴɢ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Destinations: 0</i>\n<i>Button: Not configured</i>\n<i>Caption Format: Off</i>",
+    "rows": [
+      [
+        [
+          "ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ",
+          "primary"
+        ]
+      ],
+      [
+        [
+          "ʙᴜᴛᴛᴏɴ",
+          "success"
+        ]
+      ],
+      [
+        [
+          "ᴄᴀᴘᴛɪᴏɴ ғᴏʀᴍᴀᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
+  },
+  "settings_caption": {
+    "text": "Cᴀᴘᴛɪᴏɴ sᴇᴛᴛɪɴɢs\n\nThese defaults also seed first-time Auto setup. Review saved Auto routes separately.\nCaption destination · 0/1\nAudio · Not set\nBranding · Not set\nQuality button URL · Not set",
+    "raw_text": "<b><u>Cᴀᴘᴛɪᴏɴ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>These defaults also seed first-time Auto setup. Review saved Auto routes separately.\nCaption destination · 0/1\nAudio · Not set\nBranding · Not set\nQuality button URL · Not set</i>",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴄᴀᴘᴛɪᴏɴ ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ᴀᴜᴅɪᴏ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ʙʀᴀɴᴅɪɴɢ",
+          ""
+        ]
+      ],
+      [
+        [
+          "✚ ᴀᴅᴅ ǫᴜᴀʟɪᴛʏ ʙᴜᴛᴛᴏɴ ᴜʀʟ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
+  },
+  "settings_mtproto": {
+    "text": "Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ\n\nMissing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.",
+    "raw_text": "<b><u>Mᴛᴘʀᴏᴛᴏ sᴇᴛᴜᴘ</u></b>\n\n<i>Missing in hosting · API_ID, API_HASH, MT_SESSION\nKeep session keys and login codes out of chat.</i>",
+    "rows": [
+      [
+        [
+          "ᴜꜱᴇ ᴇˣɪꜱᴛɪɴɢ ꜱᴇꜱꜱɪᴏɴ",
+          ""
+        ],
+        [
+          "ɴᴇᴡ ʟᴏɢɪɴ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇᴘʟᴀᴄᴇ ᴀᴄᴄᴏᴜɴᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ᴀɴɪᴍᴇ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
+  },
+  "settings_files": {
+    "text": "Fɪʟᴇ ʙᴏᴛs\n\nStart each compatible File Bot with the connected account. Give it access to the source and links channel.\nVerify the MTProto account first.",
+    "raw_text": "<b><u>Fɪʟᴇ ʙᴏᴛs</u></b>\n\n<i>Start each compatible File Bot with the connected account. Give it access to the source and links channel.\nVerify the MTProto account first.</i>",
+    "rows": [
+      [
+        [
+          "ᴍᴛᴘʀᴏᴛᴏ ꜱᴇᴛᴜᴘ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ],
+    "prompt_italic": false
   },
   "edit_open": {
     "text": "Pᴏsᴛ ʙᴜɪʟᴅᴇʀ\n\nName: Edit Post\nDestination: -10019\n\nReview the title, media and buttons before publishing this post.",
+    "raw_text": "<b><u>Pᴏsᴛ ʙᴜɪʟᴅᴇʀ</u></b>\n\n<i>Name:</i> <code>Edit Post</code>\n<i>Destination:</i> <code>-10019</code>\n\n<i>Review the title, media and buttons before publishing this post.</i>",
     "rows": [
       [
         [
@@ -617,18 +897,16 @@
       ],
       [
         [
-          "ᴄᴀɴᴄᴇʟ ᴇᴅɪᴛ",
-          "danger"
-        ],
-        [
           "❮❮ ʙᴀᴄᴋ",
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_buttons": {
     "text": "Bᴜᴛᴛᴏɴs\n\nRows: 1 | Buttons: 0\n\nAdd, edit, arrange, or remove buttons.\n\nMode: Inline\nTap Inline Buttons to place buttons inside the post.",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴs</u></b>\n\n<i>Rows:</i> <code>1</code> <i>| Buttons:</i> <code>0</code>\n\n<i>Add, edit, arrange, or remove buttons.</i>\n\n<i>Mode:</i> <b><i>Inline</i></b>\n<i>Tap Inline Buttons to place buttons inside the post.</i>",
     "rows": [
       [
         [
@@ -664,10 +942,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_btn_add": {
     "text": "Bᴜᴛᴛᴏɴ ᴛᴇxᴛ\n\nEnter the label exactly as it should appear on the published button.",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴ ᴛᴇxᴛ</u></b>\n\n<i>Enter the label exactly as it should appear on the published button.</i>",
     "rows": [
       [
         [
@@ -675,10 +955,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_title_menu": {
     "text": "Tɪᴛʟᴇ\n\nThe Virtual Editor secure HTTPS URL is not configured.",
+    "raw_text": "<b><u>Tɪᴛʟᴇ</u></b>\n\n<i>The Virtual Editor secure HTTPS URL is not configured.</i>",
     "rows": [
       [
         [
@@ -698,10 +980,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_title": {
     "text": "Tɪᴛʟᴇ\n\nSend the title exactly as it should appear on the post.",
+    "raw_text": "<b><u>Tɪᴛʟᴇ</u></b>\n\n<i>Send the title exactly as it should appear on the post.</i>",
     "rows": [
       [
         [
@@ -709,10 +993,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_media": {
     "text": "Mᴇᴅɪᴀ\n\nNormal attaches a file. Embed places an image or video from a URL in your post.",
+    "raw_text": "<b><u>Mᴇᴅɪᴀ</u></b>\n\n<i>Normal attaches a file. Embed places an image or video from a URL in your post.</i>",
     "rows": [
       [
         [
@@ -730,10 +1016,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_edit_back": {
     "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
+    "raw_text": "<b><u>Eᴅɪᴛ ᴘᴏsᴛ</u></b>\n\n<i>Forward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.</i>",
     "rows": [
       [
         [
@@ -741,10 +1029,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_edit_cancel": {
     "text": "Eᴅɪᴛ ᴘᴏsᴛ\n\nForward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.",
+    "raw_text": "<b><u>Eᴅɪᴛ ᴘᴏsᴛ</u></b>\n\n<i>Forward the original post directly from its source channel. The bot needs Edit Messages permission in that channel.</i>",
     "rows": [
       [
         [
@@ -752,10 +1042,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "p_edit_cover": {
     "text": "Cʜᴀɴɢᴇ ᴠɪᴅᴇᴏ ᴄᴏᴠᴇʀ\n\nSend a photo or image file. Choose Save Edit to change just the cover without editing the caption.",
+    "raw_text": "<b><u>Cʜᴀɴɢᴇ ᴠɪᴅᴇᴏ ᴄᴏᴠᴇʀ</u></b>\n\n<i>Send a photo or image file. Choose Save Edit to change just the cover without editing the caption.</i>",
     "rows": [
       [
         [
@@ -763,27 +1055,25 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "post_import": {
     "text": "Iᴍᴘᴏʀᴛ ᴇxɪsᴛɪɴɢ ᴘᴏsᴛ\n\nForward the original post to import its text, media, and supported buttons.",
+    "raw_text": "<b><u>Iᴍᴘᴏʀᴛ ᴇxɪsᴛɪɴɢ ᴘᴏsᴛ</u></b>\n\n<i>Forward the original post to import its text, media, and supported buttons.</i>",
     "rows": [
       [
         [
-          "ᴄᴀɴᴄᴇʟ",
-          "danger"
-        ]
-      ],
-      [
-        [
           "❮❮ ʙᴀᴄᴋ",
-          ""
+          "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "post_drafts": {
     "text": "Dʀᴀғᴛs\n\nSaved drafts: 0. Open a draft to continue editing your post.",
+    "raw_text": "<b><u>Dʀᴀғᴛs</u></b>\n\n<i>Saved drafts:</i> <code>0</code><i>. Open a draft to continue editing your post.</i>",
     "rows": [
       [
         [
@@ -795,10 +1085,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_name": {
     "text": "Nᴀᴍᴇ\n\nCurrent: Case Sensitive\n\nSend a name to identify this post in your saved drafts.",
+    "raw_text": "<b><u>Nᴀᴍᴇ</u></b>\n\n<i>Current:</i> <code>Case Sensitive</code>\n\n<i>Send a name to identify this post in your saved drafts.</i>",
     "rows": [
       [
         [
@@ -806,10 +1098,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_title_menu": {
     "text": "Tɪᴛʟᴇ\n\nThe Virtual Editor secure HTTPS URL is not configured.",
+    "raw_text": "<b><u>Tɪᴛʟᴇ</u></b>\n\n<i>The Virtual Editor secure HTTPS URL is not configured.</i>",
     "rows": [
       [
         [
@@ -829,10 +1123,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_buttons": {
     "text": "Bᴜᴛᴛᴏɴs\n\nRows: 1 | Buttons: 1\n\nAdd, edit, arrange, or remove buttons.\n\nMode: Inline\nTap Inline Buttons to place buttons inside the post.",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴs</u></b>\n\n<i>Rows:</i> <code>1</code> <i>| Buttons:</i> <code>1</code>\n\n<i>Add, edit, arrange, or remove buttons.</i>\n\n<i>Mode:</i> <b><i>Inline</i></b>\n<i>Tap Inline Buttons to place buttons inside the post.</i>",
     "rows": [
       [
         [
@@ -874,10 +1170,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_btn_edit": {
     "text": "Bᴜᴛᴛᴏɴ sᴇᴛᴛɪɴɢs\n\nText: Open\nLink: https://example.org\nStyle: normal",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴ sᴇᴛᴛɪɴɢs</u></b>\n\n<i>Text: Open\nLink:</i> <code>https://example.org</code>\n<i>Style:</i> <code>normal</code>",
     "rows": [
       [
         [
@@ -913,10 +1211,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_btn_color": {
     "text": "Bᴜᴛᴛᴏɴ sᴛʏʟᴇ\n\nButton: Open\nCurrent: none\n\nChoose how this button should appear on the published post.",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴ sᴛʏʟᴇ</u></b>\n\n<i>Button:</i> <code>Open</code>\n<i>Current:</i> <code>none</code>\n\n<i>Choose how this button should appear on the published post.</i>",
     "rows": [
       [
         [
@@ -948,10 +1248,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_all_color": {
     "text": "Aʟʟ ʙᴜᴛᴛᴏɴ sᴛʏʟᴇ\n\nChoose once to change the style of every button in this post.",
+    "raw_text": "<b><u>Aʟʟ ʙᴜᴛᴛᴏɴ sᴛʏʟᴇ</u></b>\n\n<i>Choose once to change the style of every button in this post.</i>",
     "rows": [
       [
         [
@@ -983,10 +1285,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_btn_text": {
     "text": "Eᴅɪᴛ ʙᴜᴛᴛᴏɴ\n\nCurrent: Open\n\nSend the replacement text for this button on the published post.",
+    "raw_text": "<b><u>Eᴅɪᴛ ʙᴜᴛᴛᴏɴ</u></b>\n\n<i>Current:</i> <code>Open</code>\n\n<i>Send the replacement text for this button on the published post.</i>",
     "rows": [
       [
         [
@@ -994,10 +1298,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_btn_link": {
     "text": "Bᴜᴛᴛᴏɴ ʟɪɴᴋ\n\nSend the destination URL for this button, or send None to remove the link.",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴ ʟɪɴᴋ</u></b>\n\n<i>Send the destination URL for this button, or send None to remove the link.</i>",
     "rows": [
       [
         [
@@ -1005,10 +1311,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_btn_copy": {
     "text": "Bᴜᴛᴛᴏɴ ᴄᴏᴘʏ\n\nSend the exact text this button should copy, using 1 to 256 characters.",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴ ᴄᴏᴘʏ</u></b>\n\n<i>Send the exact text this button should copy, using 1 to 256 characters.</i>",
     "rows": [
       [
         [
@@ -1016,10 +1324,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_media": {
     "text": "Mᴇᴅɪᴀ\n\nNormal attaches a file. Embed places an image or video from a URL in your post.",
+    "raw_text": "<b><u>Mᴇᴅɪᴀ</u></b>\n\n<i>Normal attaches a file. Embed places an image or video from a URL in your post.</i>",
     "rows": [
       [
         [
@@ -1037,10 +1347,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_title": {
     "text": "Tɪᴛʟᴇ\n\nSend the title exactly as it should appear on the post.",
+    "raw_text": "<b><u>Tɪᴛʟᴇ</u></b>\n\n<i>Send the title exactly as it should appear on the post.</i>",
     "rows": [
       [
         [
@@ -1048,10 +1360,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_rich_post": {
     "text": "Vɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ\n\nSet the Render HTTPS URL in hosting before opening the editor for this post.",
+    "raw_text": "<b><u>Vɪʀᴛᴜᴀʟ ᴇᴅɪᴛᴏʀ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ</u></b>\n\n<i>Set the Render HTTPS URL in hosting before opening the editor for this post.</i>",
     "rows": [
       [
         [
@@ -1059,10 +1373,12 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_builder": {
     "text": "Pᴏsᴛ ʙᴜɪʟᴅᴇʀ\n\nName: Case Sensitive\nDestination: Not set\n\nReview the title, media and buttons before publishing this post.",
+    "raw_text": "<b><u>Pᴏsᴛ ʙᴜɪʟᴅᴇʀ</u></b>\n\n<i>Name:</i> <code>Case Sensitive</code>\n<i>Destination:</i> <code>Not set</code>\n\n<i>Review the title, media and buttons before publishing this post.</i>",
     "rows": [
       [
         [
@@ -1071,16 +1387,6 @@
         ],
         [
           "ᴛɪᴛʟᴇ",
-          ""
-        ]
-      ],
-      [
-        [
-          "ᴛᴇᴍᴘʟᴀᴛᴇꜱ",
-          ""
-        ],
-        [
-          "ᴅᴜᴘʟɪᴄᴀᴛᴇ",
           ""
         ]
       ],
@@ -1124,27 +1430,26 @@
           "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_p_btn_links": {
     "text": "Bᴜᴛᴛᴏɴ ʟɪɴᴋs\n\nSend a new URL for each of 1 buttons; other settings stay unchanged.",
+    "raw_text": "<b><u>Bᴜᴛᴛᴏɴ ʟɪɴᴋs</u></b>\n\n<i>Send a new URL for each of 1 buttons; other settings stay unchanged.</i>",
     "rows": [
       [
         [
-          "ᴄᴀɴᴄᴇʟ",
-          "danger"
-        ]
-      ],
-      [
-        [
           "❮❮ ʙᴀᴄᴋ",
-          ""
+          "primary"
         ]
       ]
-    ]
+    ],
+    "prompt_italic": false
   },
   "draft_empty_links": {
     "text": "No buttons are added to this Post yet.",
-    "rows": []
+    "raw_text": "<i>No buttons are added to this Post yet.</i>",
+    "rows": [],
+    "prompt_italic": true
   }
 }

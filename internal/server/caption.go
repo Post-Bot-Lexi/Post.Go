@@ -114,7 +114,7 @@ func (s *Server) captionFlow(ctx context.Context, v Entry, mid int64, m *Message
 				delete(f.Rendered, k)
 			}
 		}
-		return show("Send a title, season and episode count or movie details as text or a photo caption. Valid formats are published immediately.")
+		return show("Send Format 1 Season Details as text or a photo caption. Include the title, season and episode count, or a Movie field. Fonts, field order and dividers can vary. Valid posts are delivered immediately. Use /cancel to stop.")
 	}
 	if f.Step == "caption" {
 		if m == nil {
@@ -186,11 +186,15 @@ func (s *Server) captionFlow(ctx context.Context, v Entry, mid int64, m *Message
 	warning := p.Warning
 	f.Step = "caption"
 	f.Plan = sequence{}
-	note := "✨ Caption formats delivered. Send the next season or movie."
+	note := "✨ Successfully delivered. Send the next one."
 	if warning {
-		note = "✨ Formats delivered. Check the first format and pin permissions."
+		note = "Formats delivered, but Format 1 could not be pinned. Check bot admin pin permissions in the destination."
 	}
-	return show(note)
+	out := autoPrompt(v.User, note)
+	out["_flow"] = f
+	out["message_id"] = mid
+	out["reply_markup"] = M{"inline_keyboard": [][]M{}}
+	return "editMessageText", out, nil
 }
 func captionAction(action string) bool {
 	return strings.HasPrefix(action, "caption_") && action != "caption_settings"

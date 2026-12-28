@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -181,30 +181,18 @@ func (s *Server) refreshEditPreview(ctx context.Context, uid int64, j *jobInput,
 	if err != nil || method == "" || p["text"] == autoPrompt(uid, invalidDraftText)["text"] {
 		return
 	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return
-	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	state, head := previewHead(p)
 	col, key := s.editorStore(uid, j.Edit.Space)
-	var last struct{ Digest, Method string }
+	var last struct{ PreviewState previewState }
 	if col.FindOne(ctx, key).Decode(&last) != nil {
 		return
 	}
-	if previous > 0 && last.Digest == digest {
+	id := previous
+	reused, err := s.editPrivatePreview(ctx, uid, previous, last.PreviewState, state, head)
+	if err != nil {
 		return
 	}
-	id := previous
-	if previous > 0 && last.Method == method && method == "sendMessage" {
-		p["message_id"] = previous
-		if p["reply_markup"] == nil {
-			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
-		}
-		result := s.nested(ctx, "editMessageText", p)
-		if !result.OK && !strings.Contains(result.Description, "message is not modified") {
-			return
-		}
-	} else {
+	if !reused {
 		sent, _, ok := s.previewSequence(ctx, uid, p)
 		if !ok {
 			return
@@ -212,7 +200,7 @@ func (s *Server) refreshEditPreview(ctx context.Context, uid int64, j *jobInput,
 		id = sent.ID
 	}
 	key["mid"] = j.Mid
-	r, err := col.UpdateOne(ctx, key, M{"$set": M{"preview": id, "digest": digest, "method": method}})
+	r, err := col.UpdateOne(ctx, key, M{"$set": M{"preview": id, "previewstate": state}})
 	if err != nil || r.MatchedCount != 1 {
 		if id != previous {
 			s.cleanAuto(ctx, uid, j.Mid, id)

@@ -3,17 +3,14 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
+
 	"html"
 	"slices"
 	"strings"
 	"time"
-
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-const templateFields = "embed_url embed_style embed_position embed_size title title_entities rich_title_format rich_title_content rich_title_title_html rich_is_rtl rich_media media_items media video_cover_id button_items buttons button_row_formats button_row_explicit button_format buttons_mode buttons_position buttons_width buttons_align"
+const attachedMediaHelp = "Your post already has a media file attached. Choose Replace to select a different file while keeping your caption and buttons. Review the updated preview before publishing. If you want to keep the current attachment, tap Back to return to the editor."
 
 func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice string) (M, error) {
 	var d Draft
@@ -23,7 +20,6 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 	btn := func(label, op string) M { return button(label, "postop:"+op+":"+id) }
 	rows := [][]M{
 		{btn("ɴᴀᴍᴇ", "name"), btn("ᴛɪᴛʟᴇ", "title")},
-		{btn("ᴛᴇᴍᴘʟᴀᴛᴇꜱ", "templates"), btn("ᴅᴜᴘʟɪᴄᴀᴛᴇ", "copy")},
 		{btn("ᴍᴇᴅɪᴀ", "media"), button("ɪᴍᴘᴏʀᴛ", "capture:"+id)},
 		{button("ʙᴜᴛᴛᴏɴꜱ", "lay:main:"+id), btn("ʟɪɴᴋꜱ", "links")},
 		{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+id), styledButton("Publish", "sendnow:"+id, "success")},
@@ -61,6 +57,9 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 	show := func(p M, e error) (string, M, error) {
 		if e != nil {
 			return "", nil, e
+		}
+		if op == "name" || op == "title" || op == "normal_title" || op == "virtual" || op == "media" || op == "replace_media" || op == "cover" {
+			p["_keepPreview"] = true
 		}
 		p["message_id"] = mid
 		return "editMessageText", p, nil
@@ -149,7 +148,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 			if len(current.Data.Items) > 1 {
 				rows = append(rows, []M{button("Auto", "postop:auto:"+id), button("Album", "postop:album:"+id), button("Separate", "postop:separate:"+id)})
 			}
-			return show(settingsPanel(uid, title, "Attached file", append(rows, back)...), nil)
+			return show(settingsPanel(uid, title, attachedMediaHelp, append(rows, back)...), nil)
 		}
 		return show(settingsPanel(uid, title, "Normal attaches a file. Embed places an image or video from a URL in your post.", []M{button("Normal", "postop:normal:"+id), button("Embed", "lay:url:"+id)}, back), nil)
 	case "cover":
@@ -203,68 +202,6 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 			return "", nil, e
 		}
 		return show(s.library(ctx, uid, "drafts:0"))
-	case "copy":
-		next := fmt.Sprintf("go_%d_%d", s.Bot, v.Seq)
-		data := row.Data
-		for _, k := range strings.Fields("last_delivery edit_target target target_type target_link target_name") {
-			delete(data, k)
-		}
-		data["id"] = next
-		data["created_by"] = uid
-		data["title_count"] = 0
-		data["targets"] = []M{}
-		now := time.Now().UTC()
-		_, e := col.UpdateOne(ctx, s.draftKey(uid, next), M{"$setOnInsert": M{"created_at": now, "updated_at": now, "data": data}}, options.UpdateOne().SetUpsert(true))
-		if e != nil {
-			return "", nil, e
-		}
-		return show(s.builder(ctx, uid, next, "drafts:0", ""))
-	case "templates", "save":
-		templates := s.DB.Collection("b2_post_templates")
-		body := "Save this Post's content, media and button layout as a reusable template, or tap a saved template to apply it to the current draft."
-		if op == "save" {
-			snapshot := M{}
-			for _, k := range strings.Fields(templateFields) {
-				if value, ok := row.Data[k]; ok {
-					snapshot[k] = value
-				}
-			}
-			name, _ := row.Data["name"].(string)
-			if name == "" {
-				name = "Post Template"
-			}
-			now := time.Now().UTC()
-			_, e := templates.UpdateOne(ctx, M{"admin_id": uid, "go_bot": s.Bot, "id": fmt.Sprintf("t%d", v.Seq)}, M{"$setOnInsert": M{"name": name, "data": snapshot, "created_at": now, "updated_at": now}}, options.UpdateOne().SetUpsert(true))
-			if e != nil {
-				return "", nil, e
-			}
-			body = "✨ Template saved. " + body
-		}
-		cur, e := templates.Find(ctx, s.libraryFilter(uid), options.Find().SetProjection(M{"id": 1, "name": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}}).SetLimit(18))
-		if e != nil {
-			return "", nil, e
-		}
-		defer cur.Close(ctx)
-		var saved []struct{ ID, Name string }
-		if e := cur.All(ctx, &saved); e != nil {
-			return "", nil, e
-		}
-		rows := [][]M{{styledButton("Save Current as Template", "postop:save:"+id, "success")}}
-		for _, t := range saved {
-			rows = append(rows, []M{button(fmt.Sprintf("%.42s", t.Name), "apply:"+t.ID)})
-		}
-		p := panel(uid, "Post templates", body, append(rows, back)...)
-		p["_flow"] = conversation{Step: "templates", Link: id}
-		return show(p, nil)
-	case "apply":
-		var template struct{ Data M }
-		if e := s.DB.Collection("b2_post_templates").FindOne(ctx, s.scope(uid, m.Text)).Decode(&template); e != nil {
-			return "", nil, e
-		}
-		for _, k := range strings.Fields(templateFields) {
-			set["data."+k] = template.Data[k]
-		}
-		note = "✨ Template applied. "
 	default:
 		return "", nil, nil
 	}

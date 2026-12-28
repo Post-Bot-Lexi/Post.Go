@@ -25,6 +25,9 @@ func TestCaptionOrder(t *testing.T) {
 	if strings.Join(methods, " ") != "sendMessage sendPhoto pinChatMessage sendPhoto sendMessage sendPhoto editMessageText deleteMessages" {
 		t.Fatal(methods)
 	}
+	if h.calls[6].Body["text"] != "<i>✨ Successfully delivered. Send the next one.</i>" {
+		t.Fatal(h.calls[6])
+	}
 	if h.calls[2].Body["message_id"] != float64(503) || h.calls[5].Body["photo"] != "x" || !strings.Contains(fmt.Sprint(h.calls[1].Body), "Test &amp; More") {
 		t.Fatal(h.calls)
 	}

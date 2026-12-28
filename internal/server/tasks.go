@@ -71,6 +71,8 @@ type workQueue struct {
 	Active, Revision int64
 }
 type taskUI struct {
+	PreviewState previewState
+	LinkPrompt   int64
 	Closing      Picker
 	PreviewExtra []int64
 	Flow         conversation
@@ -121,7 +123,7 @@ func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
 	q.Boot = s.Boot
 	mid := q.Jobs[len(q.Jobs)-1].Mid
 	set := M{"queue": q, "mid": mid}
-	unset := M{"actions": "", "flow": ""}
+	unset := M{"actions": "", "flow": "", "linkprompt": ""}
 	if q.Kind != "edit" || q.Jobs[0].Edit == nil {
 		unset["data"] = ""
 		unset["preview"] = ""
@@ -221,7 +223,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		rows = append(rows, []M{button(label, fmt.Sprintf("job:%d:%s", q.Revision, action))})
 	}
 	back := func() {
-		if strings.HasPrefix(q.Kind, "copy_") || q.Kind == "auto" && q.Step == "ready" {
+		if q.Kind == "change" && (q.Step == "last" || q.Step == "optional_cover" || q.Step == "ready") || strings.HasPrefix(q.Kind, "copy_") || q.Kind == "auto" && q.Step == "ready" {
 			return
 		}
 		add("❮❮ ʙᴀᴄᴋ", "back")
@@ -275,10 +277,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		if q.Kind == "change" {
 			title = "Source messages"
 			body = "Forward the FIRST and LAST message from the same source chat for automatic Range processing. Direct (non-forwarded) posts automatically process One by One. Use /cancel to stop."
-			add("ᴏɴᴇ ʙʏ ᴏɴᴇ", "stream")
-			add("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴꜱ", "destinations")
-
-			back()
+			body = "SOURCE MESSAGES\n" + body
 		}
 	case "stream":
 		body = "Send the next post to deliver it immediately, or use /done to finish."
@@ -292,7 +291,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			body = "First message saved. Now forward the LAST message from the same source channel."
 		}
 		if q.Kind == "change" {
-			body = "FIRST forward saved. Now forward the LAST message or paste its Telegram link from the SAME source chat."
+			body = "FIRST forward saved. Now forward the LAST message from the same chat; the range will be saved for Start."
 		}
 		back()
 	case "details":
@@ -443,6 +442,16 @@ func (q *workQueue) view(uid int64, note string) M {
 			}
 		}
 		back()
+	}
+	if q.Kind == "change" && note != "" && (q.Step == "cover" || q.Step == "optional_cover" || q.Step == "last" || q.Step == "first") {
+		return autoPrompt(uid, note)
+	}
+	if q.Kind == "change" && q.Step == "optional_cover" && note == "" {
+		title = "<b><u><i>" + panelHeading("Cover image") + "</i></u></b>"
+		if len(q.Jobs) > 1 {
+			title = fmt.Sprintf("<i>Task %d of 100</i>\n<b><u><i>COVER IMAGE</i></u></b>", len(q.Jobs))
+		}
+		return M{"chat_id": uid, "text": title + "\n\n<i>" + body + "</i>", "parse_mode": "HTML"}
 	}
 	if q.Kind == "auto" && draftStep(q.Step) {
 		if note != "" {
@@ -1088,10 +1097,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				none := strings.EqualFold(strings.TrimSpace(m.Text), "none")
 				if q.Step == "optional_cover" {
 					if !none && !imageCover(m) {
-						note = "Send a cover photo, an image document or None."
+						note = "Send a cover as Photo or File/Document (JPG, PNG, WEBP), or send None to keep the current cover."
 						break
 					}
 					previous := decodePost(j.Cover)
+					if none && strings.EqualFold(strings.TrimSpace(previous.Text), "none") {
+						note = "No changes selected. Provide a new caption or a cover image to continue."
+						break
+					}
 					input.Caption, input.Entities = previous.Text, previous.TextEntities
 					input.Text = ""
 					input.TextEntities = nil
@@ -1100,12 +1113,12 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					break
 				}
 				if len([]rune(input.Caption+input.Text)) > 1024 {
-					note = "Keep the new caption within 1,024 characters."
+					note = "Caption must be 1–1024 characters. Send a valid caption, or send none to keep the current caption."
 					break
 				}
 				j.Cover = taskBody(&input)
 				q.Step = "first"
-				if input.Text != "" && !none {
+				if input.Text != "" {
 					q.Step = "optional_cover"
 				} else if q.Kind == "change" {
 					lower := strings.ToLower(input.Caption)
@@ -1167,6 +1180,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					keep = true
 				} else {
 					note = "Choose a message with a visible source."
+					if q.Kind == "change" {
+						note = "Queue tasks need a forwarded FIRST and LAST message from the source chat. Please forward the FIRST message."
+					}
 					if q.Kind == "auto" {
 						note = "Could not resolve the FIRST source message. Forward it from its original channel or paste its Telegram link."
 					}
@@ -1175,6 +1191,16 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				chat, id := s.bounds(ctx, m)
 				if chat != j.Chat || id < j.First || id-j.First >= 10000 {
 					note = "Choose a valid end in the same chat within 10,000 messages."
+					if q.Kind == "change" {
+						switch {
+						case chat == 0 || id == 0:
+							note = "Send a forwarded source message or paste its t.me message link. Hidden-source forwards cannot identify a range."
+						case chat != j.Chat:
+							note = "Both messages must belong to the same source chat. Send the correct LAST message or its Telegram link again."
+						case id < j.First:
+							note = "The LAST message is earlier than the FIRST message. Send the correct last message or its Telegram link."
+						}
+					}
 					if q.Kind == "auto" {
 						switch {
 						case chat == 0 || id == 0:
@@ -1367,6 +1393,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		remove = append(remove, ui.Preview)
 	}
 	if newCommand {
+		remove = append(remove, ui.LinkPrompt)
 		remove = append(remove, ui.PreviewExtra...)
 		remove = append(remove, ui.Preview)
 		if !slices.ContainsFunc(q.Jobs, func(job jobInput) bool { return job.Mid == ui.Mid }) {

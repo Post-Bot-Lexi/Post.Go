@@ -132,6 +132,7 @@ func (h *nativeTest) drain() time.Duration {
 }
 func (h *nativeTest) rangeTask(kind string, id int) {
 	if kind == "change" {
+		h.command("Episode")
 		h.command("None")
 	}
 	h.forward(id)
@@ -699,6 +700,7 @@ func TestTaskDestinationIsolation(t *testing.T) {
 				case "auto":
 					h.rangeTask(cmd, 100+100*i)
 				case "change":
+					h.command("Episode")
 					h.command("None")
 					h.tap("destinations")
 					h.command(fmt.Sprint(1234567890 + i))
@@ -803,4 +805,37 @@ func (h *nativeTest) legacyReview(id string) {
 		h.t.Fatal(err)
 	}
 	h.harness.tap("review:" + id)
+}
+
+func TestChangeRangePromptsAndStart(t *testing.T) {
+	h := newNative(t)
+	h.command("/change")
+	h.command("Updated")
+	check := func(body string, start bool) {
+		t.Helper()
+		for _, c := range h.calls {
+			if c.Method != "editMessageText" {
+				continue
+			}
+			rows := c.Body["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
+			if !strings.Contains(fmt.Sprint(c.Body["text"]), body) {
+				t.Fatal(c.Body)
+			}
+			if !start && len(rows) != 0 {
+				t.Fatal(rows)
+			}
+			if start && (len(rows) != 1 || len(rows[0].([]any)) != 1 || rows[0].([]any)[0].(map[string]any)["text"] != "ꜱᴛᴀʀᴛ") {
+				t.Fatal(rows)
+			}
+			return
+		}
+		t.Fatal(h.calls)
+	}
+	check("Cᴏᴠᴇʀ ɪᴍᴀɢᴇ", false)
+	h.command("None")
+	check("SOURCE MESSAGES\nForward the FIRST and LAST message", false)
+	h.forward(101)
+	check("FIRST forward saved. Now forward the LAST message from the same chat; the range will be saved for Start.", false)
+	h.forward(102)
+	check("Task 1 saved in sequence.", true)
 }

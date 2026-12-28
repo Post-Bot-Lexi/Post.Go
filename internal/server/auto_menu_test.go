@@ -56,7 +56,7 @@ func TestAutoMenuRoutes(t *testing.T) {
 	}
 }
 
-// Captured from PostBot.py 8893bbb with the offline Installation harness.
+// Captured from PostBot.py with the offline Installation harness.
 func TestSettingsPythonSnapshots(t *testing.T) {
 	type snapshot struct {
 		Text string
@@ -119,7 +119,7 @@ func TestSettingsPythonSnapshots(t *testing.T) {
 	tap := h.harness.tap
 	h.command("/settings")
 	assert("settings")
-	for _, k := range []string{"post", "auto", "anime", "change", "ong", "caption", "fake", "mtproto", "file_bots"} {
+	for _, k := range []string{"post", "auto", "anime", "change", "ong", "caption", "mtproto", "file_bots"} {
 		tap(k + "_settings")
 		name := k
 		if k == "ong" {

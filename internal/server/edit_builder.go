@@ -132,7 +132,7 @@ func (q *workQueue) editPanel(uid int64, note string) M {
 	case "edit_media":
 		src := decodePost(j.FirstButtons)
 		if replacement(&src) != nil || len(j.Edit.Media) > 0 {
-			return show("Media", "Attached file\n\nSelect Replace to change the media while keeping the post.", []M{btn("Replace", "edit_replace")}, back)
+			return show("Media", attachedMediaHelp, []M{btn("Replace", "edit_replace")}, back)
 		}
 		return show("Media", "Normal attaches a file. Embed places an image or video from a URL in your post.", []M{btn("Normal", "edit_replace"), btn("Embed", "edit_embed")}, back)
 	case "edit_replace":
@@ -163,9 +163,9 @@ func (q *workQueue) editPanel(uid int64, note string) M {
 	if j.editVideo() {
 		rows = append(rows, []M{btn("Change Cover", "video_cover")})
 	}
-	save, cancel, reset := btn("Save Edit", "start"), btn("Cancel Edit", "edit_cancel"), btn("Back", "edit_reset")
-	save["style"], cancel["style"], reset["style"] = "success", "danger", "primary"
-	rows = append(rows, []M{btn("Links", "edit_links")}, []M{save}, []M{cancel, reset})
+	save, reset := btn("Save Edit", "start"), btn("Back", "edit_reset")
+	save["style"], reset["style"] = "success", "primary"
+	rows = append(rows, []M{btn("Links", "edit_links")}, []M{save}, []M{reset})
 	body := builderDescription("Edit Post", j.Edit.Destination)
 	if j.Edit.Cover != "" {
 		body += "\n\nNew cover selected. Tap Save Edit to apply."

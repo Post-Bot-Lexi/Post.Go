@@ -170,8 +170,8 @@ func (s *Server) ownerHome(uid int64) M {
 		{button("ᴀᴜᴛᴏ", "launch:auto"), button("ᴀɴɪᴍᴇ", "launch:anime")},
 		{button("ᴄʜᴀɴɢᴇ", "launch:change"), button("ᴏɴɢᴏɪɴɢ", "ongoing")},
 		{button("ᴄᴏᴘʏ ᴍᴇꜱꜱᴀɢᴇꜱ", "launch:copy_messages"), button("ᴄᴀᴘᴛɪᴏɴ", "caption")},
-		{button("ꜰᴀᴋᴇ ʙᴜᴛᴛᴏɴꜱ", "fake_buttons"), button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media")},
-		{button("ᴀʟʟ ᴘʀᴏᴍᴏ", "allpromo"), button("ꜰᴏɴᴛ ᴄʜᴀɴɢᴇʀ", "font_menu")},
+		{button("ʀᴇᴘʟᴀᴄᴇ ᴍᴇᴅɪᴀ", "replace_media"), button("ᴀʟʟ ᴘʀᴏᴍᴏ", "allpromo")},
+		{button("ꜰᴏɴᴛ ᴄʜᴀɴɢᴇʀ", "font_menu")},
 	}
 	return s.profilePanel(uid, "Manage Bot", startGuide, rows...)
 }

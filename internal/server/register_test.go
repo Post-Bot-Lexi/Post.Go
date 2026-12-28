@@ -34,10 +34,10 @@ func TestRegisterWebhook(t *testing.T) {
 							t.Fatal("wrong public command menu", items)
 						}
 					} else {
-						if scope["type"] != "chat" || !s.Owners[int64(scope["chat_id"].(float64))] || len(items) != 16 {
+						if scope["type"] != "chat" || !s.Owners[int64(scope["chat_id"].(float64))] || len(items) != 15 {
 							t.Fatal(scope, len(items))
 						}
-						expected := [][2]string{{"start", "Hᴇʟʟᴏ Wᴏʀʟᴅ ✨"}, {"post", smallLabel("Create multiple types of posts")}, {"edit", smallLabel("Edit messages in place")}, {"auto", smallLabel("Process and publish episodes automatically")}, {"anime", smallLabel("Repeated posts and updated links")}, {"change", smallLabel("Change captions and video covers")}, {"ongoing", smallLabel("Publish a post with a changing button link")}, {"copy_messages", smallLabel("Copy messages to selected chats")}, {"caption", smallLabel("Generate and send three caption formats")}, {"fake_buttons", smallLabel("Add Fake Quality Buttons")}, {"replace_media", smallLabel("Replace media on forwarded channel posts")}, {"allpromo", smallLabel("Broadcast to selected destinations")}, {"font_changer", smallLabel("Font Changer")}, {"details", smallLabel("Get Telegram IDs of users, bots and chats")}, {"done", smallLabel("Finish the current selection")}, {"cancel", smallLabel("Cancel the active process")}}
+						expected := [][2]string{{"start", "Hᴇʟʟᴏ Wᴏʀʟᴅ ✨"}, {"post", smallLabel("Create multiple types of posts")}, {"edit", smallLabel("Edit messages in place")}, {"auto", smallLabel("Process and publish episodes automatically")}, {"anime", smallLabel("Repeated posts and updated links")}, {"change", smallLabel("Change captions and video covers")}, {"ongoing", smallLabel("Publish a post with a changing button link")}, {"copy_messages", smallLabel("Copy messages to selected chats")}, {"caption", smallLabel("Generate and send three caption formats")}, {"replace_media", smallLabel("Replace media on forwarded channel posts")}, {"allpromo", smallLabel("Broadcast to selected destinations")}, {"font_changer", smallLabel("Font Changer")}, {"details", smallLabel("Get Telegram IDs of users, bots and chats")}, {"done", smallLabel("Finish the current selection")}, {"cancel", smallLabel("Cancel the active process")}}
 						for i, want := range expected {
 							got := items[i].(map[string]any)
 							if got["command"] != want[0] || got["description"] != want[1] {

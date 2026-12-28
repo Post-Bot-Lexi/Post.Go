@@ -268,7 +268,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			if err := closePicker(); err != nil {
 				return "", nil, true, err
 			}
-			out := panel(uid, "All Promo", fmt.Sprintf("Destinations saved · %d\nSend one message to copy to the selected chats. Use /cancel to stop delivery.", len(p.Selected)), []M{button("Cancel", "promo_cancel")}, []M{button("Back", "allpromo")})
+			out := panel(uid, "All Promo", fmt.Sprintf("Destinations saved · %d\nSend one message to copy to the selected chats. Use /cancel to stop delivery.", len(p.Selected)), []M{button("Back", "allpromo")})
 			out["message_id"] = p.Panel
 			out["_flow"] = conversation{Step: "promo_source", Recipients: p.Selected}
 			return "editMessageText", out, true, nil

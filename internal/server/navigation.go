@@ -37,7 +37,7 @@ func (s *Server) rootPage(ctx context.Context, uid int64, u Update, p M) (string
 		}
 		root = d.Root
 	}
-	if root != "" && root == heading {
+	if root != "" && root == heading && heading != "<b><u>"+panelHeading("Caption settings")+"</u></b>" {
 		rows = rows[:len(rows)-1]
 		kb["inline_keyboard"] = rows
 		if len(rows) == 0 {

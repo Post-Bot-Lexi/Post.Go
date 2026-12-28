@@ -714,6 +714,7 @@ func (s *Server) autoSample(ctx context.Context, uid int64, c taskSettings, k st
 
 func settingsPanel(uid int64, title, body string, rows ...[]M) M {
 	p := panel(uid, title, body, rows...)
+	p["link_preview_options"] = M{"is_disabled": true}
 	p["text"] = "<b><u>" + panelHeading(title) + "</u></b>\n\n<i>" + strings.TrimSpace(strings.TrimPrefix(body, "✨ ")) + "</i>"
 	return p
 }

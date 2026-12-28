@@ -85,9 +85,9 @@ func button(text, data string) M {
 	}
 	b := M{"text": text, "callback_data": data}
 	switch {
-	case strings.HasPrefix(text, "❮❮ ") && data != "post":
+	case strings.HasPrefix(text, "❮❮ "):
 		b["style"] = "primary"
-	case strings.HasPrefix(text, "ʀᴇᴍᴏᴠᴇ"):
+	case text == "ᴄᴀɴᴄᴇʟ" || strings.HasPrefix(text, "ʀᴇᴍᴏᴠᴇ"):
 		b["style"] = "danger"
 	case text == "ꜱᴀᴠᴇ" || text == "ᴄᴏɴғɪʀᴍ":
 		b["style"] = "success"
@@ -96,7 +96,9 @@ func button(text, data string) M {
 }
 func styledButton(label, data, style string) M {
 	b := button(label, data)
-	b["style"] = style
+	if !strings.HasPrefix(fmt.Sprint(b["text"]), "❮❮") && b["text"] != "ᴄᴀɴᴄᴇʟ" {
+		b["style"] = style
+	}
 	return b
 }
 
@@ -181,7 +183,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	}
 	if m := u.Message; m.privateForward() {
 		ui, err := s.readUI(ctx, v.User)
-		if err != nil || ui.Flow.Step != "post_import" && ui.Flow.Step != "capture" && ui.Flow.Step != "layout_import" {
+		if err != nil || ui.Flow.Step != "post_import" && ui.Flow.Step != "capture" && ui.Flow.Step != "layout_import" && ui.Flow.Step != "batch_media" && ui.Flow.Step != "batch_collect" {
 			return "", nil, err
 		}
 		return s.ongoing(ctx, v, m, "", ui.Mid)
@@ -211,13 +213,6 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if tail, ok := strings.CutPrefix(action, "postop:"); ok {
 			op, id, _ := strings.Cut(tail, ":")
 			return s.postAction(ctx, v, mid, op, id, nil)
-		}
-		if tid, ok := strings.CutPrefix(action, "apply:"); ok {
-			var state uiState
-			if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&state); e != nil || state.Flow.Step != "templates" {
-				return "", nil, e
-			}
-			return s.postAction(ctx, v, mid, "apply", state.Flow.Link, &Message{Text: tid})
 		}
 		if tail, ok := strings.CutPrefix(action, "lay:"); ok {
 			op, id, _ := strings.Cut(tail, ":")
@@ -326,7 +321,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	if _, ok := pages[action]; ok || mid != 0 && (strings.HasPrefix(action, "cfg:") || strings.HasPrefix(action, "clr:")) {
 		return s.configureFeature(ctx, v.User, mid, action, u.Message)
 	}
-	if action == "replace_media" || action == "fake_buttons" || action == "fake_settings" || mid != 0 && (action == "fake_layout" || action == "fake_clear") {
+	if action == "replace_media" {
 		return s.batch(ctx, v, u.Message, action, mid, conversation{})
 	}
 	if (captionAction(action) || action == "batch_apply") && mid > 0 || action == "ongoing" || strings.HasPrefix(action, "ong_") || action == "" && u.Message != nil {
@@ -407,8 +402,8 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			[]M{button("Post", "post_settings"), button("Auto", "auto_settings")},
 			[]M{button("Anime", "anime_settings"), button("Change", "change_settings")},
 			[]M{button("Ongoing", "ong_settings"), button("Caption", "caption_settings")},
-			[]M{button("Fake Buttons", "fake_settings"), button("MTProto", "mtproto_settings")},
-			[]M{button("File Bots", "file_bots_settings"), button("Chats", "dir:list:0")}, back)
+			[]M{button("MTProto", "mtproto_settings"), button("File Bots", "file_bots_settings")},
+			[]M{button("Chats", "dir:list:0")}, back)
 	case "post_settings":
 		targets, err := s.postDefaults(ctx, v.User)
 		if err != nil {
@@ -546,6 +541,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	} else if method != "" {
 		linkPrompt, _ := p["_linkPrompt"].(string)
 		delete(p, "_linkPrompt")
+		keepPreview, _ := p["_keepPreview"].(bool)
+		delete(p, "_keepPreview")
 		live, _ := p["_live"].(string)
 		delete(p, "_live")
 		flow, _ := p["_flow"].(conversation)
@@ -579,7 +576,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			m, extra, confirmed = s.previewSequence(ctx, v.User, p)
 		} else {
 			// These handlers have already committed a change. Retry only their response.
-			if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":as:save") || strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":apply:") || strings.Contains(u.Callback.Data, ":fmt:")) {
+			if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":as:save") || strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":fmt:")) {
 				out = s.nested(ctx, method, p)
 			} else {
 				out = s.api(ctx, method, p)
@@ -623,7 +620,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					if u.Message != nil && u.Message.OriginID == 0 && !u.Message.privateForward() && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root
 					}
-					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": M{"preview": "", "previewextra": "", "queue": "", "data": "", "closing": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+					unset := M{"queue": "", "data": "", "closing": "", "linkprompt": ""}
+					preserve := method == "editMessageText" && (live != "" || keepPreview || linkPrompt != "")
+					if !preserve {
+						unset["preview"] = ""
+						unset["previewextra"] = ""
+						unset["previewstate"] = ""
+					}
+					e = s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": fields, "$unset": unset}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 					if errors.Is(e, mongo.ErrNoDocuments) {
 						e = nil
 					}
@@ -654,17 +658,21 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							source = 0
 							input = 0
 						}
-						cleanup = append(old.PreviewExtra, old.Mid, old.Preview, input, source)
+						cleanup = append(cleanup, old.Mid, old.LinkPrompt, input, source)
+						if !preserve {
+							cleanup = append(cleanup, old.Preview)
+							cleanup = append(cleanup, old.PreviewExtra...)
+						}
 					}
 				}
 				if e == nil && linkPrompt != "" {
-					// A link prompt occupies the same page-scoped slot as a draft preview.
+					// Link prompts and the draft preview have separate lifetimes.
 					prompt := autoPrompt(v.User, linkPrompt)
 					sent, _, ok := deliveryReceipt(s.nested(ctx, "sendMessage", prompt), prompt)
 					if !ok {
 						e = errors.New("link prompt unconfirmed")
 					} else {
-						r, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": key["_id"], "mid": m.ID}, M{"$set": M{"preview": sent.ID}})
+						r, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": key["_id"], "mid": m.ID}, M{"$set": M{"linkprompt": sent.ID}})
 						if err != nil || r.MatchedCount != 1 {
 							s.cleanAuto(ctx, v.User, m.ID, sent.ID)
 							e = errors.New("link panel changed")
@@ -672,18 +680,14 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					}
 				}
 				if e == nil && live != "" {
-					previous := int64(0)
-					if old.Mid == m.ID && len(old.PreviewExtra) == 0 {
-						previous = old.Preview
+					if old.Mid != m.ID {
+						old = taskUI{}
 					}
-					var reused bool
-					reused, e = s.updatePreview(ctx, v.User, m.ID, live, previous)
-					if reused {
-						for i, id := range cleanup {
-							if id == previous {
-								cleanup[i] = 0
-							}
-						}
+					reused, err := s.updatePreview(ctx, v.User, m.ID, live, old)
+					e = err
+					if !reused && err == nil {
+						cleanup = append(cleanup, old.Preview)
+						cleanup = append(cleanup, old.PreviewExtra...)
 					}
 				}
 				if e == nil && detailsPicker != "" {

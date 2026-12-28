@@ -77,7 +77,11 @@ func pickerControls(payload M, labels ...string) M {
 	kb := payload["reply_markup"].(M)
 	row := make([]M, 0, len(labels))
 	for _, label := range labels {
-		row = append(row, M{"text": label})
+		control := M{"text": label}
+		if label == pickerBack {
+			control["style"] = "primary"
+		}
+		row = append(row, control)
 	}
 	kb["keyboard"] = append(kb["keyboard"].([][]M), row)
 	return payload

@@ -108,7 +108,8 @@ func TestEditReplacementPreviewKeepsCaption(t *testing.T) {
 	h.tap("edit_replace")
 	h.dispatch(M{"video": M{"file_id": "new-video"}})
 	for _, c := range h.calls {
-		if c.Method == "sendVideo" && c.Body["video"] == "new-video" && c.Body["caption"] == "Original" && strings.Contains(fmt.Sprint(c.Body["caption_entities"]), "bold") {
+		media, _ := c.Body["media"].(map[string]any)
+		if c.Method == "editMessageMedia" && c.Body["message_id"] == float64(h.ui().Preview) && media["media"] == "new-video" && media["caption"] == "Original" && strings.Contains(fmt.Sprint(media["caption_entities"]), "bold") {
 			return
 		}
 	}

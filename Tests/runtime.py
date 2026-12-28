@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert session.get(root + "/internal/ready").status_code == 404
         assert session.post(root + "/webhook", json={}).status_code == 403
         for index, cmd in enumerate(("start post edit anime change auto copy_message copy_messages caption "
-                                    "fake_buttons replace_media ongoing allpromo font_changer details settings "
+                                    "replace_media ongoing allpromo font_changer details settings "
                                     "post_settings auto_settings anime_settings change_settings mtproto_settings "
                                     "file_bots_settings ong_settings cancel").split(), 1):
             old = len(log.read_text().splitlines()) if log.exists() else 0

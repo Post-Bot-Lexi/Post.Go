@@ -1,7 +1,7 @@
 {
-  "commit": "f473db6fc8b574cb2b9ef0f82e3bd625418d4312",
+  "commit": "3c8bca581551c6b9f43a029abc5e2733fda0a8d9",
   "files": {
-    "bot.py": "b7c37fb13a10f87aa47ddc85bfbb4707295325786238f994c8a312f59957a950",
+    "bot.py": "d6546d37bc413a859b717c60ebe41b8666f60481104e8566b8b22c2bbac1ad47",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/delivery_pin.py": "c5ce4817d8e5bd3b40dee568c6b37343ba1b400784d662fbb77b9ca2d2f9d24e",
     "core/media_reuse.py": "1f7b6e5be98ea94c53761d1db3be4e95c3ba88e0f86835a284b7ca03ec850721",
@@ -13,26 +13,25 @@
     "features/allpromo.py": "c562905b014986667eecba9ef6f9ffacad35409af306dab3afba26ab84e4c621",
     "features/anime.py": "d7c1b3641f03d1b1fe0e210c4129b6071dbf75b5af8cc8dfc0d84d02cea47a5a",
     "features/anime_autolinks.py": "046c1d0829c736006ae1d5fc386fa87a821d201aa805de37574057964241d9de",
-    "features/auto.py": "bf0f7f0e08125d19ac96c4705903918d4699454ccb53bd897660746c2768a988",
+    "features/auto.py": "c71744abb243bf422c78963b421f6baae5c679758a890b7313642cb7f4feccd1",
     "features/auto_config.py": "151de8e1a8bd86a35ecdea2b450c3607db7fc22097d199cb6295918ccfc2304e",
-    "features/auto_settings.py": "82cd2844e51dc69518be7c0f474d32c06835c8f27b5f216ed2a0e436868e366c",
+    "features/auto_settings.py": "f755b5676b5a166143281cfabeff2451702bf285f58bfdd721ab1f1f7ee29505",
     "features/caption_details.py": "b2a85e69b18b2eeeb8ceac128a8f49edb47838a0485d0ea4933ee295abb72231",
-    "features/change.py": "d3c1292bb1998e0bee79420dd6e1c886380db381b9e199eb3fbfc97de068a854",
+    "features/change.py": "63aa1d387cde47db47241465606634260315c041ae0011e098204c7e8d66e033",
     "features/chats.py": "a44552fb276522935fc9676e5ffd0029b4384ad10744904d13ccce7e7f8d74db",
     "features/copy_queue.py": "53d4f4a8a43fadd93f63c22e621a906cc9bef64c58d05200fc544efed7d5c079",
     "features/destination_picker.py": "75c1158bd516640d4379ea93ad3ec1efb38f7828d2a665e3ffa7b4a9ab45e9e8",
-    "features/fake.py": "323a4c979ac2f1e80dc3eebcdd0fad2a646e41330df4ea2c0b02c34bdfb08df8",
     "features/forward.py": "aa9c77fc992d23b5b0d94e753349d9b45ce68066d7c821b0692705744ea19752",
     "features/ongoing.py": "b6d8e3910a961788e4797ed0b246179ce6d49aa9b809045f4acdb66d2d67a8d7",
     "features/ongoing_format.py": "e9546b97c3efa1e2711cd439bfa042b48f183a68e8d2096d999ecd9eefa55297",
-    "features/owner_settings.py": "c55aacc38e4aaa2515431dcc2fbd11653da8d6f8952b4b9d3e05280e3cf40210",
-    "features/replace_media.py": "e5a4e03c0b92f11aa9c65ac41a39cb2b43af2669cb509f145cf4ee34263b8e09",
+    "features/owner_settings.py": "2307da0c0a5ee991d2b4f5ea02c8f88357648d40f44b23071883af6e6f53dfcc",
+    "features/replace_media.py": "25b800164dc84207ff12e2b730353f8c953cbcaab3c85dbbaa50bf22b9337ebc",
     "features/rich_editor.html": "20805bb89e2a434f3b965b0d8222ef2c4495f31a15dcc1208de9adc841b68816",
     "features/scan.py": "7d31ad9eee1d6b8364a49ebdf847aa38ac5884fd22222e515eb1286a2ffd918f",
     "features/widget.py": "db5863a3fc357bfaaca056a27056d7dc88be6ca41b4a123c2c0a476f7ca9d696",
     "requirements.txt": "d4ba40cd3f49dc2db36d89ed3935b50c267d16bfcea250670aa3579ac2b3551f",
     "ui/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "ui/formatting.py": "0146833bd72607130b538b5c74c03587e72de537aad9d239f345340c21eaf608",
-    "ui/preview.py": "333822ea574b13bbef5e4f4b05e4e22a347806b6c59aabda0562c3cdd9b64122"
+    "ui/formatting.py": "713f0f6ae26897c946f5d21c286c860c5c65fa7159edef59e1c8013864818c8f",
+    "ui/preview.py": "85282d45d5c69e3b9b45b916301880fc203edf2a0a117f4d425fd15cf9b10428"
   }
 }

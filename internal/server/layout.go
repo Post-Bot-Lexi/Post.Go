@@ -53,7 +53,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			m.Markup.Rows, _ = s.buttons.lookup(m.OriginID, m.OriginMessage)
 		}
 		if m == nil || len(m.Markup.Rows) == 0 {
-			_, p, _ := show("Import buttons", "Forward a post with inline buttons to import supported settings; draft text and media stay unchanged.", []M{styledButton("Cancel", "lay:main:"+id, "danger")})
+			_, p, _ := show("Import buttons", "Forward a post with inline buttons to import supported settings; draft text and media stay unchanged.", []M{button("Back", "lay:main:"+id)})
 			p["_flow"] = conversation{Step: "layout_import", Link: id}
 			return "editMessageText", p, nil
 		}
@@ -464,7 +464,7 @@ func (d Draft) previewButtons() Draft {
 	return d
 }
 
-func (s *Server) updatePreview(ctx context.Context, uid, mid int64, id string, previous int64) (bool, error) {
+func (s *Server) updatePreview(ctx context.Context, uid, mid int64, id string, old taskUI) (bool, error) {
 	var d Draft
 	if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(uid, id)).Decode(&d); err != nil {
 		return false, err
@@ -477,23 +477,15 @@ func (s *Server) updatePreview(ctx context.Context, uid, mid int64, id string, p
 	}
 	var first Message
 	var more []int64
-	ok := false
-	if previous > 0 && deliveryMethod(p) == "sendMessage" {
-		req := M{}
-		for k, v := range p {
-			req[k] = v
-		}
-		req["message_id"] = previous
-		if req["reply_markup"] == nil {
-			req["reply_markup"] = M{"inline_keyboard": [][]M{}}
-		}
-		out := s.nested(ctx, "editMessageText", req)
-		if out.OK || strings.Contains(out.Description, "message is not modified") {
-			first.ID = previous
-			ok = true
-		} else if out.Code != 400 {
-			return false, errors.New("preview edit unconfirmed")
-		}
+	previous := old.Preview
+	state, head := previewHead(p)
+	ok, err := s.editPrivatePreview(ctx, uid, previous, old.PreviewState, state, head)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		first.ID = previous
+		more = old.PreviewExtra
 	}
 	if !ok {
 		first, more, ok = s.previewSequence(ctx, uid, p)
@@ -503,9 +495,11 @@ func (s *Server) updatePreview(ctx context.Context, uid, mid int64, id string, p
 	}
 	key := s.taskKey(uid)
 	key["mid"] = mid
-	r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": M{"preview": first.ID, "previewextra": more}})
+	r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": M{"preview": first.ID, "previewextra": more, "previewstate": state}})
 	if e != nil || r.MatchedCount != 1 {
-		s.cleanAuto(ctx, uid, mid, append(more, first.ID)...)
+		if first.ID != previous {
+			s.cleanAuto(ctx, uid, mid, append(more, first.ID)...)
+		}
 		return false, errors.New("panel changed during preview")
 	}
 	return first.ID == previous, nil

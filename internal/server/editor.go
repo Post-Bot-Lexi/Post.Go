@@ -239,7 +239,7 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ui, err := s.readUI(r.Context(), uid); err == nil && ui.Mid > 0 && ui.Flow.Link == b.ID && ui.Flow.Step == "postop:title" {
-		if reused, err := s.updatePreview(r.Context(), uid, ui.Mid, b.ID, ui.Preview); err == nil && !reused {
+		if reused, err := s.updatePreview(r.Context(), uid, ui.Mid, b.ID, ui); err == nil && !reused {
 			s.cleanAuto(r.Context(), uid, ui.Mid, append(ui.PreviewExtra, ui.Preview)...)
 		}
 	}

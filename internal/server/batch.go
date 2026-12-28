@@ -6,17 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	"html"
 	"maps"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
 type editBatch struct {
 	Kind  string
 	Media M
-	Rows  [][]M
 	Posts []M
 }
 
@@ -114,9 +111,7 @@ func (b *editBatch) add(m *Message) error {
 		}
 	}
 	p := M{"chat_id": m.OriginID, "message_id": m.OriginMessage}
-	if b.Kind == "fake_buttons" {
-		p["reply_markup"] = M{"inline_keyboard": b.Rows}
-	} else {
+	{
 		media := maps.Clone(b.Media)
 		old := replacement(m)
 		if len(m.Rich) > 0 || old == nil && m.Text == "" {
@@ -173,8 +168,8 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
 	show := func(title, text string, rows ...[]M) (string, M, error) {
 		p := panel(uid, title, text, rows...)
-		if title == "Fake Buttons settings" || title == "Button layout" {
-			p = settingsPanel(uid, title, text, rows...)
+		if len(rows) == 0 && mid == 0 {
+			delete(p, "reply_markup")
 		}
 		p["_flow"] = f
 		if mid != 0 {
@@ -183,73 +178,17 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		}
 		return "sendMessage", p, nil
 	}
-	settings := func(note string) (string, M, error) {
-		f = conversation{}
-		doc, e := s.installation(ctx)
-		if e != nil {
-			return "", nil, e
-		}
-		raw, _ := json.Marshal(doc["fake_rows"])
-		var layout [][]M
-		json.Unmarshal(raw, &layout)
-		var lines []string
-		for _, row := range layout {
-			var texts []string
-			for _, b := range row {
-				texts = append(texts, fmt.Sprint(b["text"]))
-			}
-			lines = append(lines, strings.Join(texts, " | "))
-		}
-		label := "Not set"
-		controls := []M{button("Add Button layout", "fake_layout")}
-		if len(lines) > 0 {
-			rawLabel := []rune(strings.Join(lines, "\n"))
-			label = html.EscapeString(string(rawLabel[:min(1400, len(rawLabel))]))
-			controls = []M{button("Replace Button layout", "fake_layout"), button("Remove", "fake_clear")}
-		}
-		return show("Fake Buttons settings", note+"Forward a post with URL or copy buttons to configure the reusable button layout.\nButton layout · "+label, controls, []M{button("Back", "settings")})
-	}
-	layout := func(note string) (string, M, error) {
-		f = conversation{Step: "batch_layout"}
-		if note == "" {
-			note = "Send or forward one message with inline URL or copy buttons. Its rows and labels will be saved."
-		}
-		return show("Button layout", note, []M{button("❮❮ ʙᴀᴄᴋ", "fake_settings")})
-	}
 	switch action {
-	case "fake_settings":
-		return settings("")
-	case "fake_layout":
-		return layout("")
-	case "fake_clear":
-		if e := s.installationSet(ctx, "fake_rows", [][]M{}); e != nil {
-			return "", nil, e
-		}
-		return settings("Removed.\n")
-	case "fake_buttons":
-		c, e := s.installation(ctx)
-		if e != nil {
-			return "", nil, e
-		}
-		raw, _ := json.Marshal(c["fake_rows"])
-		var rows [][]M
-		json.Unmarshal(raw, &rows)
-		clean, e := keyboard(rows)
-		if e != nil {
-			return show("Fake buttons settings", setupNotice+"Forward a post with URL or copy buttons to configure the reusable button layout.\nButton layout · Not set", []M{button("Add button layout", "fake_layout")}, []M{button("Back", "settings")})
-		}
-		f = conversation{Step: "batch_collect", Batch: editBatch{Kind: action, Rows: clean}}
-		return show("Fake buttons", "Forward one or more channel posts here. A confirmation appears 1 second after your latest forwarded post.", back)
 	case "replace_media":
 		f = conversation{Step: "batch_media", Batch: editBatch{Kind: action}}
 		return show("Replace media", "Send one photo to replace photos and change video covers in the same batch.\n\nFor other replacements, send a video, live photo, animation, audio file or document.")
 	}
 	b := &f.Batch
+	if b.Kind != "replace_media" {
+		return "", nil, nil
+	}
 	if action == "batch_apply" && f.Step == "batch_collect" && len(b.Posts) > 0 {
 		method := "editMessageMedia"
-		if b.Kind == "fake_buttons" {
-			method = "editMessageReplyMarkup"
-		}
 		var cursor struct {
 			Edited   int
 			Failures []int
@@ -288,11 +227,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 			b.Posts = failed
 			return show("Batch results", fmt.Sprintf("Updated %d of %d posts. Check permissions before retrying the %d failed edits.", count-len(failed), count, len(failed)), []M{button("Retry failed", "batch_apply")}, back)
 		}
-		kind := b.Kind
 		f = conversation{}
-		if kind == "fake_buttons" {
-			return show("Fake buttons", fmt.Sprintf("Done. Added buttons to %d/%d original channel post(s).", count, count), back)
-		}
 		return show("Replace media", "Choose another batch of posts to replace media or return to the menu.", []M{button("New Batch", "replace_media"), button("Back", "root")})
 	}
 	if m == nil {
@@ -300,15 +235,6 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 	}
 	s.restoreButtons(m)
 	switch f.Step {
-	case "batch_layout":
-		clean, e := keyboard(m.Markup.Rows)
-		if e != nil {
-			return layout(e.Error())
-		}
-		if e = s.installationSet(ctx, "fake_rows", clean); e != nil {
-			return "", nil, e
-		}
-		return settings("Saved.\n")
 	case "batch_media":
 		if m.Album != "" {
 			return show("Replace media", "Send a single supported media file, outside an album.", back)
@@ -325,7 +251,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		return show("Replace media", note+" Forward directly from channels with the channel tag visible.", replacementControls())
 	case "batch_collect":
 		// Coalesce a burst without a worker or background database scan. Only
-		// the final forward updates the panel after a second of quiet.
+		// the final forward updates the panel when no further forward is queued.
 		if s.NativeQueues && m.OriginID < 0 && m.OriginMessage > 0 {
 			var later Entry
 			err := s.inbox().FindOne(ctx, M{"bot": s.Bot, "user": v.User, "state": "ready", "seq": M{"$gt": v.Seq}, "scheduled": M{"$ne": true}}, options.FindOne().SetSort(M{"seq": 1})).Decode(&later)
@@ -342,8 +268,6 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 					s.cleanAuto(ctx, v.User, mid, m.ID)
 					return "", nil, nil
 				}
-			} else if v.Attempt == 0 {
-				return "wait", M{"due": time.Now().Add(time.Second)}, nil
 			}
 		}
 		note := ""
@@ -353,9 +277,6 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		count := len(b.Posts)
 		if count == 0 {
 			return show(strings.ReplaceAll(b.Kind, "_", " "), strings.TrimSpace(note), back)
-		}
-		if b.Kind == "fake_buttons" {
-			return show("Fake buttons", note+fmt.Sprintf("%d forwarded message(s) ready. Press Done to add the buttons to the original channel posts.", count), []M{styledButton("Done", "batch_apply", "success"), styledButton("Cancel", "root", "danger")})
 		}
 		channels := map[any]bool{}
 		covers := 0
@@ -380,5 +301,5 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 }
 
 func replacementControls() []M {
-	return []M{button("Back", "replace_media"), styledButton("Cancel", "root", "danger")}
+	return []M{button("Back", "replace_media")}
 }

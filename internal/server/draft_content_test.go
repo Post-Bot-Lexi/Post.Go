@@ -33,7 +33,11 @@ func TestTelegramPublication(t *testing.T) {
 				msg["caption_entities"] = entities
 			}
 			h.dispatch(msg)
+			preview := h.ui().Preview
 			h.command("https://second.example")
+			if preview == 0 || preview != h.ui().Preview || !strings.Contains(fmt.Sprint(h.calls), "https://second.example") || !strings.Contains(fmt.Sprint(h.calls), "Keep My Font") {
+				t.Fatal("preview links not updated in place", h.calls)
+			}
 			verify := func(dest int64) {
 				t.Helper()
 				for _, c := range h.calls {
@@ -50,7 +54,14 @@ func TestTelegramPublication(t *testing.T) {
 			}
 			h.harness.tap("postop:name:" + pid)
 			h.harness.tap("draft:" + pid)
-			verify(7)
+			if h.ui().Preview != preview {
+				t.Fatal("navigation replaced preview")
+			}
+			for _, call := range h.calls {
+				if strings.HasPrefix(call.Method, "send") && call.Body["chat_id"] == float64(7) {
+					t.Fatal("unchanged preview sent again", call)
+				}
+			}
 			if h.ui().Mid != mid {
 				t.Fatal("preview replaced editor")
 			}

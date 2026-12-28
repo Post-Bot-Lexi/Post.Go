@@ -78,7 +78,7 @@ func ongHome(uid int64, c ongConfig, notice string) M {
 	rows := [][]M{{button("Destination", "ong_targets")}, {button("Button", "ong_button")}, {button("Caption Format", "ong_format")}}
 	rows[0][0]["style"] = "primary"
 	rows[1][0]["style"] = "success"
-	return panel(uid, "Ongoing settings", body, append(rows, []M{{"text": "❮❮ ʙᴀᴄᴋ", "callback_data": "settings"}})...)
+	return panel(uid, "Ongoing settings", body, append(rows, []M{button("Back", "settings")})...)
 }
 func ongLink(m *Message) string {
 	var entities []M
@@ -209,7 +209,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		}
 		return home("✨ Ongoing settings updated.")
 	}
-	back := []M{{"text": "❮❮ ʙᴀᴄᴋ", "callback_data": "ong_settings"}}
+	back := []M{button("Back", "ong_settings")}
 	prompt := func(text string) (string, M, error) {
 		return show(panel(uid, "Ongoing", text, []M{button("❮❮ ʙᴀᴄᴋ", "root")}), f)
 	}
@@ -429,7 +429,7 @@ func ongPicker(uid int64, notice string, names []string) M {
 	return pickerPrompt(uid, "Ongoing destinations", notice)
 }
 func ongDestinations(uid int64, c ongConfig, notice string) M {
-	back := []M{{"text": "❮❮ ʙᴀᴄᴋ", "callback_data": "ong_settings"}}
+	back := []M{button("Back", "ong_settings")}
 	var lines []string
 	if notice != "" {
 		lines = append(lines, notice, "")

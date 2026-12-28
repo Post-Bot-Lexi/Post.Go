@@ -220,26 +220,28 @@ func TestNativeBuilderActions(t *testing.T) {
 	h.dispatch(M{"video": M{"file_id": "original"}})
 	tap("cover")
 	h.dispatch(M{"photo": []M{{"file_id": "thumbnail"}}})
-	tap("templates")
-	tap("save")
-	tid := fmt.Sprintf("t%d", h.seq)
-	h.harness.tap("draft:" + id)
+	preview := h.ui().Preview
+	if preview == 0 {
+		t.Fatal("missing preview")
+	}
 	tap("title")
-	h.command("New title")
-	tap("templates")
-	h.harness.tap("apply:" + tid)
+	if h.ui().Preview != preview {
+		t.Fatal("title navigation discarded preview", h.calls)
+	}
 	method, p, e := h.richPreview(t.Context(), 7, id)
 	if e != nil || method != "sendVideo" || p["caption"] != "Hello" || p["cover"] != "thumbnail" || p["caption_entities"] == nil {
 		t.Fatal(method, p, e)
 	}
-	tap("copy")
-	clone := fmt.Sprintf("go_12_%d", h.seq)
-	h.harness.tap("postop:delete:" + clone)
-	h.harness.tap("postop:confirm:" + clone)
-	col := h.DB.Collection("drafts")
-	if col.FindOne(t.Context(), h.scope(7, clone)).Err() == nil || col.FindOne(t.Context(), h.scope(7, id)).Err() != nil {
-		t.Fatal("draft isolation")
+	h.command("New title")
+	if h.ui().Preview != preview {
+		t.Fatal("title edit replaced preview", h.calls)
 	}
+	for _, c := range h.calls {
+		if c.Method == "editMessageCaption" && c.Body["message_id"] == float64(preview) && c.Body["caption"] == "New title" {
+			return
+		}
+	}
+	t.Fatal("caption was not edited", h.calls)
 }
 
 func TestRichTitlePositionAndUTF16(t *testing.T) {

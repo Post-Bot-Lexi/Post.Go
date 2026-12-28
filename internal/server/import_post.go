@@ -17,7 +17,7 @@ func (m *Message) privateForward() bool {
 }
 
 func importPrompt(uid int64, notice string) M {
-	p := panel(uid, "Import Existing Post", notice+"Forward the original post to import its text, media, and supported buttons.", []M{styledButton("Cancel", "post", "danger")}, []M{button("Back", "post")})
+	p := panel(uid, "Import Existing Post", notice+"Forward the original post to import its text, media, and supported buttons.", []M{button("Back", "post")})
 	p["_flow"] = conversation{Step: "post_import"}
 	return p
 }
@@ -224,8 +224,8 @@ func (s *Server) linkMenu(ctx context.Context, uid, mid int64, id string, index 
 		return "", nil, nil
 	}
 	back := button("Back", "draft:"+id)
-	delete(back, "style")
-	p := settingsPanel(uid, "Button Links", fmt.Sprintf("Send a new URL for each of %d buttons; other settings stay unchanged.", len(items)), []M{styledButton("Cancel", "draft:"+id, "danger")}, []M{back})
+
+	p := settingsPanel(uid, "Button Links", fmt.Sprintf("Send a new URL for each of %d buttons; other settings stay unchanged.", len(items)), []M{back})
 	p["_flow"] = conversation{Step: "replace_link", Link: id, LinkIndex: index}
 	label := []rune(items[index].Text)
 	p["_linkPrompt"] = fmt.Sprintf("Set new link for Button %d: %s\nSend a URL (https://, http://, or tg://).", index+1, html.EscapeString(string(label[:min(len(label), 80)])))

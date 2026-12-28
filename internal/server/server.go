@@ -487,11 +487,9 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				fields[0], _, _ = strings.Cut(strings.ToLower(fields[0]), "@")
 			}
 			switch fields[0] {
-			case "/fake_buttons_settings":
-				u.Message.Text = "/fake_settings"
 			case "/export", "/nonuser_message_settings", "/replace_links", "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
 				u.Message.Text = fields[0]
-			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/fake_buttons", "/fake_settings", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
+			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]
 			default:
 				if allowed && !strings.HasPrefix(fields[0], "/") {

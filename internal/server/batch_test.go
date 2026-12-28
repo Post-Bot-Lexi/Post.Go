@@ -31,18 +31,6 @@ func TestCoverBatch(t *testing.T) {
 		t.Fatal(second)
 	}
 }
-func TestFakeLayout(t *testing.T) {
-	h := fixture(t)
-	h.command("/fake_settings")
-	h.tap("fake_layout")
-	h.dispatch(M{"reply_markup": M{"inline_keyboard": [][]M{{{"text": "Watch 🎬", "style": "primary", "url": "https://example.org"}}, {{"text": "Copy", "copy_text": M{"text": "hello"}}}}}})
-	h.command("/fake_buttons")
-	h.dispatch(M{"text": "/cancel", "forward_origin": channelPost(12)})
-	h.tap("batch_apply")
-	if len(h.calls) != 3 || h.calls[1].Method != "editMessageReplyMarkup" || h.calls[1].Body["message_id"] != float64(12) || !strings.Contains(fmt.Sprint(h.calls), "Watch 🎬") || !strings.Contains(fmt.Sprint(h.calls), "hello") {
-		t.Fatal(h.calls)
-	}
-}
 func TestUnsafeEdits(t *testing.T) {
 	if _, e := keyboard([][]M{{{"text": "bad", "callback_data": "admin"}}}); e == nil {
 		t.Fatal("foreign callback")
@@ -53,4 +41,18 @@ func TestUnsafeEdits(t *testing.T) {
 			t.Fatal(m)
 		}
 	}
+}
+
+func TestNativeReplaceMedia(t *testing.T) {
+	h := newNative(t)
+	h.command("/replace_media")
+	h.dispatch(M{"photo": []M{{"file_id": "cover"}}, "forward_origin": M{"type": "hidden_user", "sender_user_name": "Demo"}})
+	h.dispatch(M{"video": M{"file_id": "video"}, "caption": "Test", "forward_origin": channelPost(48)})
+	h.harness.tap("batch_apply")
+	for _, r := range h.calls {
+		if r.Method == "editMessageMedia" && r.Body["message_id"] == float64(48) && r.Body["media"].(map[string]any)["cover"] == "cover" {
+			return
+		}
+	}
+	t.Fatal(h.calls)
 }

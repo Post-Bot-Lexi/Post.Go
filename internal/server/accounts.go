@@ -21,7 +21,7 @@ func (p Picker) accountsKeyboard() M {
 	option := func(label string, id int64, bot bool) M {
 		return M{"text": label, "request_users": M{"request_id": id, "user_is_bot": bot, "max_quantity": 1, "request_name": true, "request_username": true}}
 	}
-	return M{"chat_id": p.User, "text": "<i>Select a option below.👇</i>", "parse_mode": "HTML", "reply_markup": M{"keyboard": [][]M{{option("ᴜꜱᴇʀ", p.Channel, false), option("ʙᴏᴛ", p.Group, true)}, {{"text": "❮❮ ʙᴀᴄᴋ"}}}, "resize_keyboard": true, "is_persistent": true}}
+	return M{"chat_id": p.User, "text": "<i>Select a option below.👇</i>", "parse_mode": "HTML", "reply_markup": M{"keyboard": [][]M{{option("ᴜꜱᴇʀ", p.Channel, false), option("ʙᴏᴛ", p.Group, true)}, {{"text": pickerBack, "style": "primary"}}}, "resize_keyboard": true, "is_persistent": true}}
 }
 func (p Picker) accountDetails(uid int64, a *sharedAccounts) (M, bool) {
 	if p.User != uid || a == nil || a.Request != p.Channel && a.Request != p.Group || len(a.Users) != 1 || a.Users[0].ID <= 0 {

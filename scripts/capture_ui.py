@@ -15,7 +15,7 @@ import bot
 
 commands = """
 start settings post edit anime change auto copy_message copy_messages caption
-fake_buttons replace_media ongoing allpromo font_changer details post_settings
+replace_media ongoing allpromo font_changer details post_settings
 auto_settings anime_settings change_settings mtproto_settings file_bots_settings
 ong_settings nonuser_message_settings export replace_links done cancel
 """.split()
@@ -27,7 +27,6 @@ for name, callback in {
     "settings_change": "cfg:open:change",
     "settings_ongoing": "cfg:open:ongoing",
     "settings_caption": "cfg:open:caption",
-    "settings_fake": "cfg:open:fake",
     "settings_mtproto": "cfg:open:mtproto",
     "settings_files": "cfg:open:files",
 }.items():

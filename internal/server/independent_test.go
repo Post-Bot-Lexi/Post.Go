@@ -106,7 +106,7 @@ func TestAuditLegacyOnly(t *testing.T) {
 }
 func TestAuditOtherCommands(t *testing.T) {
 	h := fixture(t)
-	for _, cmd := range []string{"/anime", "/edit", "/ongoing", "/auto_settings", "/change", "/copy_messages", "/caption", "/replace_media", "/fake_buttons", "/font_changer", "/allpromo"} {
+	for _, cmd := range []string{"/anime", "/edit", "/ongoing", "/auto_settings", "/change", "/copy_messages", "/caption", "/replace_media", "/font_changer", "/allpromo"} {
 		h.command(cmd)
 		if len(h.calls) == 0 {
 			t.Errorf("%s no response", cmd)
