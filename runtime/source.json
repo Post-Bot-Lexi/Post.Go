@@ -1,7 +1,7 @@
 {
-  "commit": "4931d0321030f93966c8bc365854311fde868164",
+  "commit": "308096e4348450c60f45f06cb17883d56af42f1f",
   "files": {
-    "bot.py": "604593524bebf859cbafe09d78222ab50f93750278e3068ae1ccc55dd1ce97b9",
+    "bot.py": "d77d865a10b369f4ac4e1186278cf39fce3fef2c99ff95c672ff4d13ef87c272",
     "core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "core/delivery_pin.py": "c5ce4817d8e5bd3b40dee568c6b37343ba1b400784d662fbb77b9ca2d2f9d24e",
     "core/media_reuse.py": "1f7b6e5be98ea94c53761d1db3be4e95c3ba88e0f86835a284b7ca03ec850721",
@@ -18,7 +18,7 @@
     "features/auto_settings.py": "82cd2844e51dc69518be7c0f474d32c06835c8f27b5f216ed2a0e436868e366c",
     "features/caption_details.py": "b2a85e69b18b2eeeb8ceac128a8f49edb47838a0485d0ea4933ee295abb72231",
     "features/change.py": "0089a56cf0088c9db5e81b315bbb1066e372c5db60dbbb0ff66f01b5fc1bddc4",
-    "features/chats.py": "e42b8842ced75622a0d650bde9e9824443172d05434ed72c6778451cda62591f",
+    "features/chats.py": "a44552fb276522935fc9676e5ffd0029b4384ad10744904d13ccce7e7f8d74db",
     "features/copy_queue.py": "0c875acbf8f996cc168bebf0223302599db43844b216f8f8187f6d449543cb32",
     "features/destination_picker.py": "75c1158bd516640d4379ea93ad3ec1efb38f7828d2a665e3ffa7b4a9ab45e9e8",
     "features/fake.py": "323a4c979ac2f1e80dc3eebcdd0fad2a646e41330df4ea2c0b02c34bdfb08df8",

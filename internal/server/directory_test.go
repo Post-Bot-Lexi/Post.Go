@@ -55,7 +55,14 @@ func TestDirectoryPicker(t *testing.T) {
 	h.harness.tap("dir:list:0")
 	h.harness.tap("dir:add:0")
 	h.command("Night Sky Hindi")
+	first := int64(h.seq)
+	if directoryDeleted(h, first) {
+		t.Fatal("premature cleanup")
+	}
 	h.command("-1002100000001 / https://t.me/DemoBot?start=Key")
+	if !directoryDeleted(h, first) || !directoryDeleted(h, int64(h.seq)) {
+		t.Fatal(h.calls)
+	}
 	rows, e := h.directory(t.Context(), M{}, 0)
 	if e != nil || len(rows) != 1 || rows[0].Name != "night sky" {
 		t.Fatal(rows, e, h.calls)
@@ -66,7 +73,8 @@ func TestDirectoryImportParts(t *testing.T) {
 	h := newNative(t)
 	h.command("/settings")
 	h.harness.tap("dir:list:0")
-	h.harness.tap("dir:bulk:0")
+	h.harness.tap("dir:add:0")
+	var ids []int64
 	for n := range 4 {
 		batch := ""
 		for i := range 40 {
@@ -74,8 +82,17 @@ func TestDirectoryImportParts(t *testing.T) {
 			batch += fmt.Sprintf("%d. Sky %d Hindi / -100%d / https://t.me/DemoBot?start=Sample%d\n", k+1, k, 2100000000+k, k)
 		}
 		h.command(batch)
+		ids = append(ids, int64(h.seq))
+		if directoryDeleted(h, int64(h.seq)) {
+			t.Fatal("input removed before confirmation")
+		}
 	}
 	h.command(checkChats)
+	for _, id := range ids {
+		if !directoryDeleted(h, id) {
+			t.Fatal("missing cleanup", id, h.calls)
+		}
+	}
 	rows, e := h.directory(t.Context(), M{}, 0)
 	if e != nil || len(rows) != 160 {
 		t.Fatal(len(rows), e, h.calls)
@@ -165,6 +182,9 @@ func TestDirectorySeasonForward(t *testing.T) {
 	}
 	h.dispatch(M{"forward_origin": origin, "caption": "Night Sky Hindi\nSᴇᴀꜱᴏɴ: 02\nEpisodes: 12", "photo": []M{{"file_id": "demo"}}})
 	check()
+	if !directoryDeleted(h, int64(h.seq)) || directoryDeleted(h, 321) {
+		t.Fatal(h.calls)
+	}
 	rows, e = h.directory(ctx, M{}, 0)
 	ref := rows[0].Seasons["2"]
 	if e != nil || ref.Chat != -100555 || ref.Message != 321 || ref.Expires == 0 {
@@ -176,4 +196,17 @@ func TestDirectorySeasonForward(t *testing.T) {
 	if e != nil || rows[0].Seasons["3"].Message != 343 || rows[0].Seasons["2"] != ref {
 		t.Fatal(rows, e, h.calls)
 	}
+}
+
+func directoryDeleted(h *nativeTest, id int64) bool {
+	for _, c := range h.calls {
+		if c.Method == "deleteMessages" {
+			for _, v := range strings.Fields(strings.Trim(fmt.Sprint(c.Body["message_ids"]), "[]")) {
+				if v == fmt.Sprint(id) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

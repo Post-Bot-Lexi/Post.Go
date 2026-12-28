@@ -158,7 +158,7 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		pickerControls(payload, accountsLabel, selfLabel)
 	} else if strings.HasPrefix(page, "targets:") {
 		pickerControls(payload, "ʀᴇᴍᴏᴠᴇ", pickerBack)
-	} else if strings.HasPrefix(page, "dir:bulk:") {
+	} else if strings.HasPrefix(page, "dir:add:") || strings.HasPrefix(page, "dir:bulk:") {
 		pickerControls(payload, checkChats, pickerBack)
 	} else if page == "allpromo" {
 		pickerControls(payload, addedChats)

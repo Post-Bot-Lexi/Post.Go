@@ -20,7 +20,7 @@ import (
 )
 
 const checkChats = "ᴄʜᴇᴄᴋ ᴄʜᴀᴛꜱ"
-const bulkHelp = "Send one chat per line across as many messages as needed. Tap Check Chats when the list is complete."
+const bulkHelp = "Send a chat name, ID and Link Bot URL. For a list, send one chat per line across one or more messages, then tap Check Chats."
 const addedChats = "ᴀᴅᴅᴇᴅ ᴄʜᴀᴛꜱ"
 
 type seasonRef struct{ Chat, Message, Expires int64 }
@@ -104,7 +104,7 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 	switch op {
 	case "add", "edit", "season", "bulk":
 		body := "Send the chat name, chat ID and Link Bot URL in any order. Use one line per chat."
-		if op == "bulk" {
+		if op == "bulk" || op == "add" {
 			body = bulkHelp
 		}
 		if op == "season" {
@@ -147,7 +147,7 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 		if len(nav) > 0 {
 			kb = append(kb, nav)
 		}
-		kb = append(kb, []M{button("✚ Add chat", fmt.Sprintf("dir:add:%d", offset)), button("Import list", fmt.Sprintf("dir:bulk:%d", offset))}, []M{button("Back", "settings")})
+		kb = append(kb, []M{button("✚ Add chat", fmt.Sprintf("dir:add:%d", offset))}, []M{button("Back", "settings")})
 		p = panel(uid, "Chats", fmt.Sprintf("Manage delivery chats, Link Bot URLs and saved season messages.\nSaved chats: %d", len(rows)), kb...)
 	}
 	p["message_id"] = mid
@@ -157,7 +157,10 @@ func (s *Server) saveSeason(ctx context.Context, id int64, number string, chat, 
 	now := time.Now().UTC()
 	end := time.Date(now.Year(), now.Month()+7, 0, now.Hour(), now.Minute(), now.Second(), 0, time.UTC)
 	expiry := end.AddDate(0, 0, min(now.Day(), end.Day())-end.Day())
-	_, e := s.DB.Collection("chats").UpdateOne(ctx, M{"_id": id}, M{"$set": M{"seasons." + number: seasonRef{chat, mid, expiry.Unix()}}})
+	result, e := s.DB.Collection("chats").UpdateOne(ctx, M{"_id": id}, M{"$set": M{"seasons." + number: seasonRef{chat, mid, expiry.Unix()}}})
+	if e == nil && result.MatchedCount == 0 {
+		return errors.New("chat unavailable")
+	}
 	return e
 }
 func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, closePicker func() error) (string, M, bool, error) {
@@ -172,6 +175,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 	prompt := func(t string) (string, M, bool, error) {
 		out := autoPrompt(uid, t)
 		out["message_id"] = p.Panel
+		out["_keep"] = true
 		return "editMessageText", out, true, nil
 	}
 	notice := "✨ Chat details saved."
@@ -179,19 +183,28 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 		notice = ""
 	} else {
 		lines := strings.Split(strings.TrimSpace(m.Text), "\n")
-		if parts[1] == "bulk" {
+		lines = slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "" })
+		batch := len(p.ImportRows) > 0 || parts[1] == "bulk" || (id == 0 && m.Shared == nil && m.OriginID == 0 && (len(lines) > 1 || m.Text == checkChats))
+		if batch {
+			if len(p.PendingInputs) > 0 {
+				return prompt("Finish the current chat or go back before sending a list.")
+			}
+			if m.Shared != nil || m.OriginID != 0 {
+				return prompt("Send one line per chat, including the chat ID and Link Bot URL.")
+			}
 			if m.Text != checkChats {
-				if m.Shared != nil || m.OriginID != 0 || strings.TrimSpace(m.Text) == "" {
+				if strings.TrimSpace(m.Text) == "" {
 					return prompt("Send one line per chat, including the chat ID and Link Bot URL.")
 				}
 				for _, line := range lines {
 					if strings.TrimSpace(line) != "" {
 						p.ImportRows = append(p.ImportRows, line)
+						p.ImportSources = append(p.ImportSources, m.ID)
 					}
 				}
 				k := s.pickerKey(uid)
 				k["picker.opening"] = p.Opening
-				if _, e := s.DB.Collection("go_pickers_v1").UpdateOne(ctx, k, M{"$set": M{"picker.importrows": p.ImportRows}}); e != nil {
+				if _, e := s.DB.Collection("go_pickers_v1").UpdateOne(ctx, k, M{"$set": M{"picker.importrows": p.ImportRows, "picker.importsources": p.ImportSources}}); e != nil {
 					return "", nil, true, e
 				}
 				return prompt(fmt.Sprintf("%s\nRows received: %d", bulkHelp, len(p.ImportRows)))
@@ -211,7 +224,10 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 		if id != 0 && len(lines) > 1 {
 			return prompt("Edit one chat at a time.")
 		}
-		if len(lines) > 1 || parts[1] == "bulk" {
+		if len(lines) == 0 {
+			return prompt("Send the chat name, chat ID or Link Bot URL.")
+		}
+		if batch {
 			var check Message
 			res := s.nested(ctx, "sendMessage", autoPrompt(uid, "Checking..."))
 			if res.OK && json.Unmarshal(res.Result, &check) == nil && check.ID > 0 {
@@ -219,6 +235,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 			}
 		}
 		var failed []string
+		keep := map[int64]bool{}
 		for i, line := range lines {
 			if strings.TrimSpace(line) == "" {
 				continue
@@ -241,7 +258,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 						r.Link = rows[0].Link
 					}
 				}
-				if len(lines) == 1 && parts[1] != "bulk" {
+				if !batch {
 					if r.ID == 0 && ref == nil {
 						r.ID = p.Pending.ID
 					}
@@ -281,10 +298,10 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 						missing = append(missing, "Link Bot URL")
 					}
 					if len(missing) > 0 {
-						if len(lines) == 1 && parts[1] != "bulk" {
+						if !batch {
 							k := s.pickerKey(uid)
 							k["picker.opening"] = p.Opening
-							if _, err := s.DB.Collection("go_pickers_v1").UpdateOne(ctx, k, M{"$set": M{"picker.pending": r}}); err != nil {
+							if _, err := s.DB.Collection("go_pickers_v1").UpdateOne(ctx, k, M{"$set": M{"picker.pending": r, "picker.pendinginputs": append(p.PendingInputs, m.ID)}}); err != nil {
 								return "", nil, true, err
 							}
 						}
@@ -298,12 +315,22 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 				}
 			}
 			if e != nil {
-				if len(lines) == 1 && parts[1] != "bulk" {
+				if !batch {
 					return prompt(e.Error())
 				}
 				failed = append(failed, fmt.Sprint(i+1))
+				if i < len(p.ImportSources) {
+					keep[p.ImportSources[i]] = true
+				}
 			}
 		}
+		ids := append(p.PendingInputs, m.ID)
+		for _, src := range p.ImportSources {
+			if !keep[src] {
+				ids = append(ids, src)
+			}
+		}
+		s.cleanAuto(ctx, uid, p.Panel, ids...)
 		if len(failed) > 0 {
 			notice = fmt.Sprintf("Saved %d chats. Check rows %s.", len(lines)-len(failed), strings.Join(failed, ", "))
 		}
@@ -313,6 +340,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 	}
 	out, e := s.directoryPage(ctx, uid, p.Panel, parent)
 	if notice != "" && e == nil {
+		out["_keep"] = true
 		s.nested(ctx, "sendMessage", autoPrompt(uid, notice))
 	}
 	return "editMessageText", out, true, e
@@ -482,13 +510,20 @@ func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action string,
 	}
 	if n <= 0 || post <= 0 {
 		p, e := s.directoryPage(ctx, uid, mid, action)
+		if e == nil {
+			p["_keep"] = true
+		}
 		s.nested(ctx, "sendMessage", autoPrompt(uid, reason))
 		return "editMessageText", p, e
 	}
 	if err = s.saveSeason(ctx, id, fmt.Sprint(n), source, post); err != nil {
 		return "", nil, err
 	}
+	s.cleanAuto(ctx, uid, mid, m.ID)
 	p, e := s.directoryPage(ctx, uid, mid, "dir:view:"+parts[2]+":"+parts[3])
+	if e == nil {
+		p["_keep"] = true
+	}
 	if e == nil {
 		s.nested(ctx, "sendMessage", autoPrompt(uid, "✨ Chat details saved."))
 	}

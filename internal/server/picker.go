@@ -42,6 +42,7 @@ func reference(raw string) any {
 
 type Picker struct {
 	ImportRows                    []string
+	ImportSources, PendingInputs  []int64
 	Pending                       directoryChat
 	ReplaceAt                     int
 	Titles                        map[string]string
