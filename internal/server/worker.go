@@ -9,6 +9,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -65,7 +66,46 @@ func (s *Server) api(ctx context.Context, method string, v M) reply {
 	if e != nil {
 		return reply{}
 	}
-	return s.request(ctx, method, "application/json", bytes.NewReader(b))
+	out := s.request(ctx, method, "application/json", bytes.NewReader(b))
+	// Only an explicit rejection is safe to replay. Never change published keyboards.
+	if !out.OK && out.Code == 400 && out.Parameters.Wait == 0 && (method == "sendMessage" || method == "editMessageText") {
+		reason := strings.ToLower(out.Description)
+		if strings.Contains(reason, "style") && (strings.Contains(reason, "unsupported") || strings.Contains(reason, "not supported") || strings.Contains(reason, "invalid") || strings.Contains(reason, "unknown") || strings.Contains(reason, "unexpected")) {
+			if plain := plainControls(v); plain != nil {
+				if data, err := json.Marshal(plain); err == nil {
+					return s.request(ctx, method, "application/json", bytes.NewReader(data))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func plainControls(v M) M {
+	kb, _ := v["reply_markup"].(M)
+	for _, key := range []string{"inline_keyboard", "keyboard"} {
+		rows, _ := kb[key].([][]M)
+		copyRows := make([][]M, len(rows))
+		changed := false
+		for i, row := range rows {
+			for _, b := range row {
+				if b["style"] != nil && (key == "inline_keyboard" && b["callback_data"] != nil || key == "keyboard" && b["text"] == pickerBack) {
+					b = maps.Clone(b)
+					delete(b, "style")
+					changed = true
+				}
+				copyRows[i] = append(copyRows[i], b)
+			}
+		}
+		if changed {
+			v = maps.Clone(v)
+			kb = maps.Clone(kb)
+			kb[key] = copyRows
+			v["reply_markup"] = kb
+			return v
+		}
+	}
+	return nil
 }
 func denial(uid int64) M {
 	const msg = "Access is unavailable.\nPlease contact the developer.\n~ Lexi"
@@ -116,12 +156,6 @@ func panelHeading(title string) string {
 			first = false
 			return c
 		}
-		switch c {
-		case 'S':
-			return 's'
-		case 'X':
-			return 'x'
-		}
 		return table[c-'A']
 	}, strings.TrimSpace(title))
 }
@@ -130,6 +164,18 @@ var panelTags = regexp.MustCompile("<[^>]+>")
 
 func shortPanelHint(title string, rows [][]M) string {
 	switch strings.ToLower(title) {
+	case "add media":
+		return "Use a direct link that Telegram can open without signing in."
+	case "button row":
+		return "Choose how many buttons should appear together in this row."
+	case "import post":
+		return "The imported button will open this link when a reader taps it."
+	case "media":
+		return "Choose how the embedded media appears alongside the post text."
+	case "processing chats", "delivery chats", "destination":
+		return "Use the chat picker or forward a message from the destination."
+	case "check access":
+		return "Review which configured chats the bot can currently access."
 	case "button settings":
 		return "Edit the label, link or copy text and choose a button style."
 	case "button style":
@@ -195,13 +241,22 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if mid <= 0 || cb.Message.From.ID != s.Bot {
 			return "", nil, nil
 		}
-		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User), "mid": mid, "actions": cb.Data}).Err(); e != nil {
+		_, action, _ = strings.Cut(cb.Data, ":")
+		projection := M{"_id": 0, "root": 1}
+		if action == "album_save" {
+			projection["flow"] = 1
+		}
+		var saved struct {
+			Root string
+			Flow conversation
+		}
+		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User), "mid": mid, "actions": cb.Data}, options.FindOne().SetProjection(projection)).Decode(&saved); e != nil {
 			if errors.Is(e, mongo.ErrNoDocuments) {
 				return "", nil, nil
 			}
 			return "", nil, e
 		}
-		_, action, _ = strings.Cut(cb.Data, ":")
+		cb.panelRoot = saved.Root
 		if tail, ok := strings.CutPrefix(action, "setlink:"); ok {
 			raw, id, _ := strings.Cut(tail, ":")
 			i, err := strconv.Atoi(raw)
@@ -219,14 +274,10 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return s.layout(ctx, v.User, mid, id, op, nil)
 		}
 		if action == "album_save" {
-			var state uiState
-			if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&state); e != nil {
-				return "", nil, e
-			}
-			if state.Mid != mid || state.Flow.Step != "capture" || state.Flow.AlbumID == "" || len(state.Flow.AlbumItems) < 2 {
+			if saved.Flow.Step != "capture" || saved.Flow.AlbumID == "" || len(saved.Flow.AlbumItems) < 2 {
 				return "", nil, nil
 			}
-			return s.captureAlbum(ctx, v.User, mid, state.Flow, nil)
+			return s.captureAlbum(ctx, v.User, mid, saved.Flow, nil)
 		}
 		if pid, ok := strings.CutPrefix(action, "capture:"); ok {
 			return s.captureDraft(ctx, v.User, mid, pid)
@@ -449,7 +500,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		}
 		var err error
 		if action == "new" {
-			p := settingsPanel(v.User, "Name", "Set the Post Name.", []M{button("Back", "post")})
+			p := settingsPanel(v.User, "Name", "Send a name to identify this post in your saved drafts.", []M{button("Back", "post")})
 			p["message_id"] = mid
 			p["_flow"] = conversation{Step: "postop:name", Link: pid}
 			return "editMessageText", p, nil

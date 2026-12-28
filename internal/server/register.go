@@ -13,8 +13,10 @@ func (s *Server) RegisterWebhook(ctx context.Context) error {
 	if s.Hook == "" || s.Required && s.Secret == "" {
 		return errors.New("missing webhook configuration")
 	}
-	if err := s.loadLimits(ctx); err != nil {
-		return err
+	if s.botGate.store == nil {
+		if err := s.loadLimits(ctx); err != nil {
+			return err
+		}
 	}
 	call := func(method string, data M, dst any) error {
 		out := s.nested(ctx, method, data)

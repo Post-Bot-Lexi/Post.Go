@@ -135,7 +135,7 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 		}
 		var kb [][]M
 		for i := offset; i < min(offset+8, len(rows)); i++ {
-			kb = append(kb, []M{button(rows[i].Name, fmt.Sprintf("dir:view:%d:%d", offset, rows[i].ID))})
+			kb = append(kb, []M{M{"text": rows[i].Name, "callback_data": fmt.Sprintf("dir:view:%d:%d", offset, rows[i].ID)}})
 		}
 		var nav []M
 		if offset > 0 {

@@ -197,8 +197,9 @@ type Message struct {
 	Forward json.RawMessage `json:"forward_origin"`
 }
 type Callback struct {
-	ID, Data string
-	From     struct {
+	panelRoot string // Read only from the validated panel document.
+	ID, Data  string
+	From      struct {
 		ID       int64
 		First    string `json:"first_name,omitempty"`
 		Last     string `json:"last_name,omitempty"`

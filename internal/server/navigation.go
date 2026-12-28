@@ -30,19 +30,25 @@ func (s *Server) rootPage(ctx context.Context, uid int64, u Update, p M) (string
 	if !strings.HasPrefix(label, "❮❮") || a != "root" && a != "settings" {
 		return root, nil
 	}
-	if !fresh {
+	if u.Callback != nil {
+		root = u.Callback.panelRoot
+	} else if !fresh {
 		var d struct{ Root string }
 		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(uid), options.FindOne().SetProjection(M{"root": 1})).Decode(&d); e != nil {
 			return "", e
 		}
 		root = d.Root
 	}
-	if root != "" && root == heading && heading != "<b><u>"+panelHeading("Caption settings")+"</u></b>" {
+	// Existing panels may still have headings from the Python alphabet.
+	if root != "" && root != heading {
+		root = strings.NewReplacer("s", "ꜱ", "x", "ˣ").Replace(root)
+	}
+	if root != "" && root == heading {
 		rows = rows[:len(rows)-1]
 		kb["inline_keyboard"] = rows
 		if len(rows) == 0 {
 			if heading == "<b><u>"+panelHeading("Replace media")+"</u></b>" {
-				p["text"] = heading + "\n\n" + body
+				p["text"] = "<i>" + heading + "</i>\n\n" + body
 			} else {
 				p["text"] = body
 			}

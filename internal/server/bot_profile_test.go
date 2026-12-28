@@ -120,7 +120,7 @@ func TestRegistrationReusesBotProfile(t *testing.T) {
 func TestProfilePanelStyle(t *testing.T) {
 	s := &Server{Config: Config{Bot: 12}, profile: botProfile{ID: 12, IsBot: true, FirstName: "A & B", Username: "SampleBot"}}
 	p := s.profilePanel(7, "Settings", "Configure Bot Settings Using the Buttons Below.")
-	want := "<i><b><u>Sᴇᴛᴛɪɴɢs</u></b></i>\n\n<i>Name: " + `<a href="https://t.me/SampleBot">A &amp; B</a></i>` + "\n\n<i>Configure Bot Settings Using the Buttons Below.</i>"
+	want := "<i><b><u>Sᴇᴛᴛɪɴɢꜱ</u></b></i>\n\n<i>Name: " + `<a href="https://t.me/SampleBot">A &amp; B</a></i>` + "\n\n<i>Configure Bot Settings Using the Buttons Below.</i>"
 	if p["text"] != want || p["link_preview_options"].(M)["is_disabled"] != true || p["reply_markup"] != nil {
 		t.Fatal(p)
 	}

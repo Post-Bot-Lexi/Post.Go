@@ -75,7 +75,7 @@ func TestMultipleUsernameMappingsAndOriginal(t *testing.T) {
 	}
 }
 func TestInternalLabelsAndImport(t *testing.T) {
-	if button("✚ New destination", "new")["text"] != smallLabel("New destination") || panelHeading("Settings X") != "Sᴇᴛᴛɪɴɢs x" {
+	if button("✚ New destination", "new")["text"] != smallLabel("New destination") || panelHeading("Settings X") != "Sᴇᴛᴛɪɴɢꜱ ˣ" {
 		t.Fatal("inconsistent alphabet")
 	}
 	for _, v := range []string{"t.me/a", "www.t.me/a", "example.org/q"} {

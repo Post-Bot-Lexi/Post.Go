@@ -90,7 +90,7 @@ func TestNativeCommandEntry(t *testing.T) {
 						}
 						for _, r := range rows {
 							for _, b := range r.([]any) {
-								if cmd != "caption" && cmd != "caption_settings" && strings.HasPrefix(fmt.Sprint(b.(map[string]any)["text"]), "❮❮") {
+								if strings.HasPrefix(fmt.Sprint(b.(map[string]any)["text"]), "❮❮") {
 									t.Errorf("unexpected root Back on /%s", cmd)
 								}
 							}

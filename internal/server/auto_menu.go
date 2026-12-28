@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type autoGroup struct {
@@ -287,29 +288,29 @@ func autoDefaultsForMenu(d M) taskSettings {
 }
 func autoHint(k, op string) string {
 	if op == "detect" {
-		return "Send a sample caption or filename."
+		return "Send a sample caption or filename to check episode and quality detection."
 	}
 	if op == "add" {
-		return "Send a verified /anime helper username."
+		return "Send the username of a verified File Bot to use with /anime."
 	}
 	if lo, hi := autoLimit(k); hi > 0 {
-		return fmt.Sprintf("Send a whole number from %d to %d.", lo, hi)
+		return fmt.Sprintf("Send a whole number from %d to %d to set %s for Auto.", lo, hi, autoLabel[k])
 	}
 	switch k {
 	case "Video", "Poster", "Heading", "Counter":
 		return "Send or forward the formatted template with its placeholders. URL buttons are supported."
 	case "PosterPhoto", "VideoCover":
-		return "Send the replacement as a Telegram photo."
+		return "Send the replacement image as a Telegram photo to update this template."
 	case "SeasonExtras", "EpisodeExtras":
 		return "Send one sticker, text, photo, video, GIF, audio, voice note, video note or file."
 	case "helpers", "EpisodePrefixes", "SeasonPrefixes", "Aliases", "Field Aliases":
-		return "Send a comma-separated list."
+		return "Send the new list of values separated by commas to replace the current list."
 	case "Qualities":
-		return "Send the resolution in pixels, e.g. 2160."
+		return "Send the video resolution in pixels, for example 2160 for 4K."
 	case "Helper":
 		return "Send a configured helper username or auto to balance automatically."
 	}
-	return "Send a new value."
+	return "Send the new text to use for this field in future Auto posts."
 }
 func autoSet(c *taskSettings, k string, value any) bool {
 	if value == nil || autoGroupID(k) < 0 {
@@ -457,20 +458,7 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 		back("auto_settings")
 		return show("Import / Export", "Use a versioned JSON backup from this bot. Each save keeps up to ten previous revisions.", rows)
 	case "check":
-		body := ""
-		for _, id := range append(append(slices.Clone(c.Processing), c.Final...), c.Links) {
-			r := s.nested(ctx, "getChat", M{"chat_id": id})
-			var chat struct{ Title string }
-			json.Unmarshal(r.Result, &chat)
-			if chat.Title == "" {
-				chat.Title = fmt.Sprint(id)
-			}
-			status := "Unavailable"
-			if r.OK {
-				status = "Accessible"
-			}
-			body += chat.Title + " · " + status + "\n"
-		}
+		body := s.accessReport(ctx, c)
 		for _, name := range c.Helpers {
 			body += "@" + name + "\n"
 		}
@@ -715,8 +703,42 @@ func (s *Server) autoSample(ctx context.Context, uid int64, c taskSettings, k st
 func settingsPanel(uid int64, title, body string, rows ...[]M) M {
 	p := panel(uid, title, body, rows...)
 	p["link_preview_options"] = M{"is_disabled": true}
-	p["text"] = "<b><u>" + panelHeading(title) + "</u></b>\n\n<i>" + strings.TrimSpace(strings.TrimPrefix(body, "✨ ")) + "</i>"
 	return p
 }
 
-func settingsHeading(h string) string { return strings.NewReplacer("ꜱ", "s", "ˣ", "x").Replace(h) }
+// Preserve configuration order while checking each distinct chat once.
+func (s *Server) accessReport(ctx context.Context, c taskSettings) string {
+	seen := map[int64]bool{0: true}
+	var ids []int64
+	for _, id := range append(append(slices.Clone(c.Processing), c.Final...), c.Links) {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	lines := make([]string, len(ids))
+	var wg sync.WaitGroup
+	for start := range min(3, len(ids)) {
+		wg.Go(func() {
+			for i := start; i < len(ids) && ctx.Err() == nil; i += 3 {
+				id := ids[i]
+				r := s.nested(ctx, "getChat", M{"chat_id": id})
+				var chat struct{ Title string }
+				json.Unmarshal(r.Result, &chat)
+				if chat.Title == "" {
+					chat.Title = c.Titles[fmt.Sprint(id)]
+				}
+				if chat.Title == "" {
+					chat.Title = fmt.Sprint(id)
+				}
+				status := "Unavailable"
+				if r.OK {
+					status = "Accessible"
+				}
+				lines[i] = chat.Title + " · " + status + "\n"
+			}
+		})
+	}
+	wg.Wait()
+	return strings.Join(lines, "")
+}

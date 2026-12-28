@@ -120,13 +120,23 @@ func (s *Server) loadLimits(ctx context.Context) error {
 	if s.DB == nil {
 		return nil
 	}
-	for scope, g := range map[string]*deadlineGate{"bot": &s.botGate, "mtproto": &s.mtGate} {
-		g.scope = scope
-		g.store = s.DB.Collection("telegram_rate_limits")
-		var record struct{ Until bson.RawValue }
-		err := g.store.FindOne(ctx, M{"_id": scope}).Decode(&record)
-		if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
-			return err
+	store := s.DB.Collection("telegram_rate_limits")
+	cur, err := store.Find(ctx, M{"_id": M{"$in": bson.A{"bot", "mtproto"}}}, options.Find().SetProjection(M{"until": 1}))
+	if err != nil {
+		return err
+	}
+	var records []struct {
+		Scope string `bson:"_id"`
+		Until bson.RawValue
+	}
+	if err := cur.All(ctx, &records); err != nil {
+		return err
+	}
+	gates := map[string]*deadlineGate{"bot": &s.botGate, "mtproto": &s.mtGate}
+	for _, record := range records {
+		g := gates[record.Scope]
+		if g == nil {
+			continue
 		}
 		due, err := rateDeadline(record.Until)
 		if err != nil {
@@ -137,6 +147,10 @@ func (s *Server) loadLimits(ctx context.Context) error {
 			g.due = due
 		}
 		g.mu.Unlock()
+	}
+	for scope, g := range gates {
+		g.scope = scope
+		g.store = store
 	}
 	s.Account.Gate = &s.mtGate
 	return nil

@@ -153,6 +153,11 @@ func TestPythonUI(t *testing.T) {
 						got.Rows[i] = append(got.Rows[i], [2]string{b.Text, b.Style})
 					}
 				}
+				// Direct /caption is a root. The settings_caption child keeps its Back row.
+				if name == "caption" && len(want.Rows) > 0 {
+					want.Rows = want.Rows[:len(want.Rows)-1]
+				}
+				want.Text = unifiedSnapshotHeading(want.Text)
 				if got.Text != want.Text {
 					t.Errorf("text: %q want %q", got.Text, want.Text)
 				}
@@ -228,4 +233,13 @@ func TestButtonLinkPromptLifetime(t *testing.T) {
 	check(1, "Set new link for Button 2: Next")
 	h.harness.tap("draft:" + id)
 	check(0, "")
+}
+
+// Python snapshots predate the shared small-caps alphabet. Only adapt headings.
+func unifiedSnapshotHeading(text string) string {
+	head, body, ok := strings.Cut(text, "\n\n")
+	if !ok || !strings.ContainsAny(head, string(smallCaps)) {
+		return text
+	}
+	return strings.NewReplacer("s", "ꜱ", "x", "ˣ").Replace(head) + "\n\n" + body
 }

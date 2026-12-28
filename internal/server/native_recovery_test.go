@@ -489,7 +489,7 @@ func TestPythonCopyPickerAndAutoDraftText(t *testing.T) {
 		q.Setup.Selected = []int64{-1001, -1002}
 		q.Config.Titles = map[string]string{"-1001": "Rock & Roll", "-1002": "<Demo>"}
 		got := q.view(7, "Added destination: &lt;Demo&gt;. Select more destinations or tap Confirm. (2/10)")
-		expected := "<b><u><i>Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ</i></u></b>\n\n<i>Added destination: &lt;Demo&gt;. Select more destinations or tap Confirm. (2/10)</i>\n\n<b><i>Added Destinations:</i></b>\n<i>1. Rock &amp; Roll</i>\n<i>2. &lt;Demo&gt;</i>"
+		expected := "<b><u><i>Dᴇꜱᴛɪɴᴀᴛɪᴏɴ ꜱᴇʟᴇᴄᴛɪᴏɴ</i></u></b>\n\n<i>Added destination: &lt;Demo&gt;. Select more destinations or tap Confirm. (2/10)</i>\n\n<b><i>Added Destinations:</i></b>\n<i>1. Rock &amp; Roll</i>\n<i>2. &lt;Demo&gt;</i>"
 		if got["text"] != expected || got["reply_markup"] != nil {
 			t.Fatal(got)
 		}

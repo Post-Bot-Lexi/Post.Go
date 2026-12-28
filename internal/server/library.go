@@ -56,9 +56,8 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 	}
 	body := fmt.Sprintf("Saved drafts: %d. Open a draft to continue editing your post.", count)
 	for _, d := range docs[:min(size, len(docs))] {
-		r := []rune(d.Data.Name)
-		label := strings.TrimSpace(string(r[:min(len(r), 45)]))
-		if label == "" {
+		label := d.Data.Name
+		if strings.TrimSpace(label) == "" {
 			label = "Unnamed Post"
 		}
 		data := fmt.Sprintf("open:%d:%s", page, d.ID)

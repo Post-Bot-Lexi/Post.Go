@@ -34,7 +34,7 @@ func TestAutoMenuRoutes(t *testing.T) {
 		tap(fmt.Sprintf("as:g:%d", i))
 		for _, k := range g.keys {
 			tap("as:f:" + k)
-			if h.ui().Mid != mid || !strings.Contains(fmt.Sprint(h.calls), settingsHeading(panelHeading(autoLabel[k]))) {
+			if h.ui().Mid != mid || !strings.Contains(fmt.Sprint(h.calls), panelHeading(autoLabel[k])) {
 				t.Fatal(k, h.calls)
 			}
 			tap(fmt.Sprintf("as:g:%d", i))
@@ -105,6 +105,7 @@ func TestSettingsPythonSnapshots(t *testing.T) {
 			if !ok {
 				t.Fatal(name)
 			}
+			want.Text = unifiedSnapshotHeading(want.Text)
 			if got.Text != want.Text {
 				t.Errorf("%s text %q want %q", name, got.Text, want.Text)
 			}
