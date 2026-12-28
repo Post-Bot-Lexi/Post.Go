@@ -108,7 +108,7 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 			body = bulkHelp
 		}
 		if op == "season" {
-			p = panel(uid, "Update season", "Send the season number and a Telegram post link for the season details.", []M{button("Back", fmt.Sprintf("dir:view:%d:%d", offset, id))})
+			p = panel(uid, "Update season", "Forward the original season details post, or send the season number and a Telegram post link.", []M{button("Back", fmt.Sprintf("dir:view:%d:%d", offset, id))})
 			p["_flow"] = conversation{Step: action}
 			break
 		}
@@ -127,6 +127,7 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 			}
 		}
 		p = panel(uid, "Chat details", html.EscapeString(body), []M{button("Edit chat", fmt.Sprintf("dir:edit:%d:%d", offset, id))}, []M{button("Update season", fmt.Sprintf("dir:season:%d:%d", offset, id))}, []M{button("Back", fmt.Sprintf("dir:list:%d", offset))})
+		p["link_preview_options"] = M{"is_disabled": true}
 	default:
 		rows, e := s.directory(ctx, M{}, 0)
 		if e != nil {
@@ -439,7 +440,7 @@ func (s *Server) cachedSeason(ctx context.Context, uid int64, raw string) (Messa
 	return post, true
 }
 
-func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action, text string) (string, M, error) {
+func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action string, m *Message) (string, M, error) {
 	parts := strings.Split(action, ":")
 	if len(parts) != 4 {
 		return "", nil, errors.New("invalid season selection")
@@ -448,19 +449,43 @@ func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action, text s
 	if err != nil {
 		return "", nil, err
 	}
-	a := seasonPost.FindStringSubmatch(strings.TrimSpace(text))
+	source, post := m.OriginID, m.OriginMessage
 	n := 0
-	var post int64
-	if a != nil && "-100"+a[2] == parts[3] {
-		n, _ = strconv.Atoi(a[1])
-		post, _ = strconv.ParseInt(a[3], 10, 64)
+	reason := "Forward a post with one season number and a visible source, or send the season number and a post link from this chat."
+	if source < 0 && post > 0 {
+		raw := m.Caption
+		if raw == "" {
+			raw = m.Text
+		}
+		title, number := directoryIdentity(raw)
+		n = number
+		if n > 0 && source != id {
+			rows, e := s.directory(ctx, M{"_id": id}, 1)
+			if e != nil {
+				return "", nil, e
+			}
+			if len(rows) != 1 || directoryKey(title) != rows[0].Key {
+				n = 0
+				reason = "The forwarded title does not match the selected chat. Check the post and try again."
+			}
+		}
+	} else if source == 0 && (len(m.Forward) == 0 || string(m.Forward) == "null") {
+		a := seasonPost.FindStringSubmatch(strings.TrimSpace(m.Text))
+		if a != nil && "-100"+a[2] == parts[3] {
+			source = id
+			n, _ = strconv.Atoi(a[1])
+			post, err = strconv.ParseInt(a[3], 10, 64)
+			if err != nil {
+				post = 0
+			}
+		}
 	}
 	if n <= 0 || post <= 0 {
 		p, e := s.directoryPage(ctx, uid, mid, action)
-		s.nested(ctx, "sendMessage", autoPrompt(uid, "Send a season number and a post link from this chat."))
+		s.nested(ctx, "sendMessage", autoPrompt(uid, reason))
 		return "editMessageText", p, e
 	}
-	if err = s.saveSeason(ctx, id, fmt.Sprint(n), id, post); err != nil {
+	if err = s.saveSeason(ctx, id, fmt.Sprint(n), source, post); err != nil {
 		return "", nil, err
 	}
 	p, e := s.directoryPage(ctx, uid, mid, "dir:view:"+parts[2]+":"+parts[3])

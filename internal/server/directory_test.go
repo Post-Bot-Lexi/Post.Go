@@ -136,3 +136,44 @@ func TestStyledDirectoryIdentity(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestDirectorySeasonForward(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	if _, e := h.DB.Collection("chats").InsertOne(ctx, directoryChat{ID: -100777, Name: "night sky", Key: "night sky", Link: "https://t.me/DemoBot?start=Example"}); e != nil {
+		t.Fatal(e)
+	}
+	h.command("/settings")
+	h.harness.tap("dir:list:0")
+	h.harness.tap("dir:view:0:-100777")
+	check := func() {
+		for _, c := range h.calls {
+			if c.Method == "editMessageText" && strings.Contains(fmt.Sprint(c.Body["text"]), "DemoBot") && strings.Contains(fmt.Sprint(c.Body["link_preview_options"]), "is_disabled:true") {
+				return
+			}
+		}
+		t.Fatal(h.calls)
+	}
+	check()
+	h.harness.tap("dir:season:0:-100777")
+	origin := M{"type": "channel", "chat": M{"id": -100555}, "message_id": 321}
+	h.dispatch(M{"forward_origin": origin, "caption": "Night Sky\nSeason 2\nSeason 3"})
+	h.dispatch(M{"forward_origin": origin, "caption": "Other Name\nSeason 2"})
+	rows, e := h.directory(ctx, M{}, 0)
+	if e != nil || len(rows[0].Seasons) != 0 {
+		t.Fatal(rows, e)
+	}
+	h.dispatch(M{"forward_origin": origin, "caption": "Night Sky Hindi\nSᴇᴀꜱᴏɴ: 02\nEpisodes: 12", "photo": []M{{"file_id": "demo"}}})
+	check()
+	rows, e = h.directory(ctx, M{}, 0)
+	ref := rows[0].Seasons["2"]
+	if e != nil || ref.Chat != -100555 || ref.Message != 321 || ref.Expires == 0 {
+		t.Fatal(rows, e)
+	}
+	h.harness.tap("dir:season:0:-100777")
+	h.command("3 https://t.me/c/777/343")
+	rows, e = h.directory(ctx, M{}, 0)
+	if e != nil || rows[0].Seasons["3"].Message != 343 || rows[0].Seasons["2"] != ref {
+		t.Fatal(rows, e, h.calls)
+	}
+}
