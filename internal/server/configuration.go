@@ -131,7 +131,7 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		body += "These defaults also seed first-time Auto setup. Review saved Auto routes separately."
 	}
 	if key == "anime_settings" || key == "file_bots_settings" {
-		account, err := s.linkedAccount(ctx)
+		account, err := s.linkedIdentity(doc)
 		if err != nil {
 			return nil, err
 		}
@@ -192,10 +192,10 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 		}
 	}
 	if key == "anime_settings" || key == "file_bots_settings" || key == "auto_settings" {
-		rows = append(rows, []M{button("MTProto setup", "mtproto_settings")})
+		rows = append(rows, []M{button("MTProto setup", "mt_v:"+key+":mtproto_settings")})
 	}
 	if key == "file_bots_settings" && len(keys) == 2 && hasSetting(doc["links_chat"]) {
-		rows = append(rows, []M{button("Delivery chats", "anime_settings")})
+		rows = append(rows, []M{button("Delivery chats", "via:file_bots_settings")})
 	}
 	rows = append(rows, []M{button("Back", "settings")})
 	return settingsPanel(uid, title, body, rows...), nil
@@ -328,12 +328,27 @@ func (s *Server) autoSnapshot(ctx context.Context, d M, c *taskSettings) error {
 }
 
 func chatTitles(doc M) map[string]string {
+	// A partially migrated installation can have both maps.
 	var titles map[string]string
-	raw, _ := json.Marshal(doc["chat_titles"])
-	if doc["chat_titles"] == nil {
-		raw, _ = json.Marshal(doc["chat_names"])
+	for _, k := range []string{"chat_names", "chat_titles"} {
+		if doc[k] == nil {
+			continue
+		}
+		raw, _ := json.Marshal(doc[k])
+		var names map[string]string
+		if json.Unmarshal(raw, &names) != nil {
+			continue
+		}
+		for id, name := range names {
+			if strings.TrimSpace(name) == "" || name == id {
+				continue
+			}
+			if titles == nil {
+				titles = make(map[string]string)
+			}
+			titles[id] = name
+		}
 	}
-	_ = json.Unmarshal(raw, &titles)
 	return titles
 }
 func chatList(ids []int64, titles map[string]string) string {

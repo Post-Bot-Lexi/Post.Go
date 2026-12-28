@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"golang.org/x/text/unicode/norm"
 )
@@ -80,10 +81,16 @@ func parseChat(raw string) (directoryChat, error) {
 	return r, nil
 }
 func (s *Server) directory(ctx context.Context, filter M, limit int64) ([]directoryChat, error) {
+	return s.directoryFields(ctx, filter, limit, nil)
+}
+func (s *Server) directoryFields(ctx context.Context, filter M, limit int64, fields M) ([]directoryChat, error) {
 	if len(filter) == 0 {
 		filter = M{"key": M{"$exists": true}}
 	}
 	opts := options.Find().SetSort(M{"_id": 1}).SetLimit(limit)
+	if fields != nil {
+		opts.SetProjection(fields)
+	}
 	cur, e := s.DB.Collection("chats").Find(ctx, filter, opts)
 	if e != nil {
 		return nil, e
@@ -94,8 +101,14 @@ func (s *Server) directory(ctx context.Context, filter M, limit int64) ([]direct
 }
 func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action string) (M, error) {
 	parts := strings.Split(action, ":")
+	if len(parts) < 3 || parts[0] != "dir" {
+		return nil, errors.New("invalid directory route")
+	}
 	op := parts[1]
-	offset, _ := strconv.Atoi(parts[2])
+	offset, err := strconv.Atoi(parts[2])
+	if err != nil || offset < 0 || offset%8 != 0 || offset > 1<<30 {
+		return nil, errors.New("invalid directory offset")
+	}
 	var id int64
 	if len(parts) > 3 {
 		id, _ = strconv.ParseInt(parts[3], 10, 64)
@@ -128,27 +141,29 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 		}
 		p = panel(uid, "Chat details", html.EscapeString(body), []M{button("Edit chat", fmt.Sprintf("dir:edit:%d:%d", offset, id))}, []M{button("Update season", fmt.Sprintf("dir:season:%d:%d", offset, id))}, []M{button("Back", fmt.Sprintf("dir:list:%d", offset))})
 		p["link_preview_options"] = M{"is_disabled": true}
-	default:
-		rows, e := s.directory(ctx, M{}, 0)
+	case "list":
+		rows, count, e := readPage[directoryChat](ctx, s.DB.Collection("chats"), M{"key": M{"$exists": true}}, bson.D{{Key: "_id", Value: 1}}, M{"name": 1}, int64(offset), 8)
 		if e != nil {
 			return nil, e
 		}
 		var kb [][]M
-		for i := offset; i < min(offset+8, len(rows)); i++ {
+		for i := range rows {
 			kb = append(kb, []M{M{"text": rows[i].Name, "callback_data": fmt.Sprintf("dir:view:%d:%d", offset, rows[i].ID)}})
 		}
 		var nav []M
 		if offset > 0 {
 			nav = append(nav, button("Previous", fmt.Sprintf("dir:list:%d", offset-8)))
 		}
-		if offset+8 < len(rows) {
+		if int64(offset+8) < count {
 			nav = append(nav, button("Next", fmt.Sprintf("dir:list:%d", offset+8)))
 		}
 		if len(nav) > 0 {
 			kb = append(kb, nav)
 		}
 		kb = append(kb, []M{button("✚ Add chat", fmt.Sprintf("dir:add:%d", offset))}, []M{button("Back", "settings")})
-		p = panel(uid, "Chats", fmt.Sprintf("Manage delivery chats, Link Bot URLs and saved season messages.\nSaved chats: %d", len(rows)), kb...)
+		p = panel(uid, "Chats", fmt.Sprintf("Manage delivery chats, Link Bot URLs and saved season messages.\nSaved chats: %d", count), kb...)
+	default:
+		return nil, errors.New("invalid directory route")
 	}
 	p["message_id"] = mid
 	return p, nil

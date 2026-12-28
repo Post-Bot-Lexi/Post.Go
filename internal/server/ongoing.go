@@ -45,8 +45,9 @@ type conversation struct {
 	Config          ongConfig
 }
 type uiState struct {
-	Mid  int64
-	Flow conversation
+	DraftOrigin draftRoute
+	Mid         int64
+	Flow        conversation
 }
 
 func (s *Server) ongSave(ctx context.Context, uid int64, key string, value any) error {
@@ -136,6 +137,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 			return "", nil, e
 		}
 		mid = state.Mid
+		if m != nil {
+			m.draftOrigin = state.DraftOrigin
+		}
 	}
 	f := state.Flow
 	if !s.Owners[uid] {

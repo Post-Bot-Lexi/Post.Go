@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
 	"strconv"
 	"strings"
 )
@@ -30,32 +30,21 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 		page = 0
 	}
 	const size = 20
-	cur, e := s.DB.Collection("drafts").Find(ctx, s.libraryFilter(uid), options.Find().SetProjection(M{"id": 1, "data.name": 1, "data.name_entities": 1, "data.title": 1}).SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}}).SetSkip(int64(page*size)).SetLimit(size+1))
-	if e != nil {
-		return nil, e
-	}
-	defer cur.Close(ctx)
-	var docs []struct {
+	type draftRow struct {
 		ID   string
 		Data struct {
-			Name, Title string
-			Entities    []M `bson:"name_entities"`
+			Name     string
+			Entities []M `bson:"name_entities"`
 		}
 	}
-	if e = cur.All(ctx, &docs); e != nil {
+	docs, count, e := readPage[draftRow](ctx, s.DB.Collection("drafts"), s.libraryFilter(uid), bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}}, M{"_id": 0, "id": 1, "data.name": 1, "data.name_entities": 1}, int64(page*size), size)
+	if e != nil {
 		return nil, e
 	}
 	rows := [][]M{}
 	title := "Drafts"
-	count := int64(len(docs))
-	if page > 0 || len(docs) > size {
-		count, e = s.DB.Collection("drafts").CountDocuments(ctx, s.libraryFilter(uid))
-		if e != nil {
-			return nil, e
-		}
-	}
 	body := fmt.Sprintf("Saved drafts: %d. Open a draft to continue editing your post.", count)
-	for _, d := range docs[:min(size, len(docs))] {
+	for _, d := range docs {
 		label := d.Data.Name
 		if strings.TrimSpace(label) == "" {
 			label = "Unnamed Post"
@@ -77,7 +66,7 @@ func (s *Server) library(ctx context.Context, uid int64, action string) (M, erro
 	if page > 0 {
 		nav = append(nav, button("‹ ᴘʀᴇᴠɪᴏᴜꜱ", fmt.Sprintf("%s:%d", prefix, page-1)))
 	}
-	if len(docs) > size {
+	if int64((page+1)*size) < count {
 		nav = append(nav, button("ɴᴇxᴛ ›", fmt.Sprintf("%s:%d", prefix, page+1)))
 	}
 	if len(nav) > 0 {

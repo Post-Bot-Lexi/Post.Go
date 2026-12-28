@@ -71,18 +71,20 @@ func (s *Server) defaults(ctx context.Context) ([]M, error) {
 	return targets, nil
 }
 func (s *Server) changeDefaults(ctx context.Context, ids []int64) error {
-	d, e := s.installation(ctx)
-	if e != nil {
-		return e
+	return s.installationSet(ctx, "post_chat", ids)
+}
+
+// Commit the selected IDs and their display names in the same write.
+// A cancelled picker must not change installation settings.
+func (s *Server) saveDestinations(ctx context.Context, p Picker, field string, value any) error {
+	set := M{field: value}
+	for _, id := range p.Selected {
+		key := fmt.Sprint(id)
+		if title := p.Titles[key]; title != "" && title != key {
+			set["chat_titles."+key] = title
+		}
 	}
-	delete(d, "_id")
-	delete(d, "post_chat")
-	update := M{"$set": M{"post_chat": ids}}
-	if len(d) > 0 {
-		update["$setOnInsert"] = d
-	}
-	_, e = s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, update, options.UpdateOne().SetUpsert(true))
-	return e
+	return s.installationUpdate(ctx, set)
 }
 func (s *Server) pickerKey(uid int64) M { return M{"_id": fmt.Sprintf("%d:%d", s.Bot, uid)} }
 func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page, field string, cleanup *[]int64, replace ...int) error {
@@ -134,7 +136,7 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 				return err
 			}
 		}
-		p.Titles = cfg.Titles
+		p.Titles = chatTitles(doc)
 		p.Selected = cfg.Processing
 		if field == "anime_chats" {
 			p.Selected = cfg.Final
@@ -282,7 +284,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		}
 		original := p
 		if m.Text == addedChats && m.OriginID == 0 {
-			rows, err := s.directory(ctx, M{}, 0)
+			rows, err := s.directoryFields(ctx, M{}, 0, M{"name": 1})
 			if err != nil {
 				return "", nil, true, err
 			}
@@ -313,7 +315,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			var d Draft
 			drafts := s.DB.Collection("drafts")
 			filter := s.scope(uid, pid)
-			if err := drafts.FindOne(ctx, filter).Decode(&d); err != nil {
+			if err := drafts.FindOne(ctx, filter, options.FindOne().SetProjection(M{"data.targets": 1})).Decode(&d); err != nil {
 				return "", nil, true, err
 			}
 			targets := d.Data.Targets
@@ -385,8 +387,11 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 		}
 		if s.selectDestination(ctx, &p, uid, req, ref, limit) != nil {
 			notice = "Choose a different channel or group where you and the bot have permission to post."
+			if p.Field == "links_chat" {
+				notice = "Choose a channel the bot can access, or send its chat link or ID."
+			}
 		} else {
-			selected := p.Selected[len(p.Selected)-1]
+
 			if p.ReplaceAt > 0 {
 				i := p.ReplaceAt - 1
 				last := len(p.Selected) - 1
@@ -394,11 +399,6 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 				copy(p.Selected[i+1:], p.Selected[i:last])
 				p.Selected[i] = id
 				confirm = true
-			}
-			if p.Title != "" && (p.Field != "" || p.Page == "post_chat") {
-				if e = s.installationSet(ctx, "chat_titles."+fmt.Sprint(selected), p.Title); e != nil {
-					return "", nil, true, e
-				}
 			}
 			_, e = col.UpdateOne(ctx, key, M{"$set": M{"picker.titles": p.Titles, "picker.selected": p.Selected, "picker.selectedchats": p.SelectedChats}})
 			if e != nil {
@@ -426,7 +426,11 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			if limit == 1 {
 				value = p.Selected[0]
 			}
-			if e = s.saveSetting(ctx, p.Page, p.Field, value); e != nil {
+			field := p.Field
+			if p.Page == "auto_settings" && s.NativeQueues {
+				field = "go_auto_" + field
+			}
+			if e = s.saveDestinations(ctx, p, field, value); e != nil {
 				return "", nil, true, e
 			}
 			if e = closePicker(); e != nil {
@@ -454,12 +458,9 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			}
 			for _, id := range p.Selected {
 				if !seen[id] {
-					title := fmt.Sprint(id)
-					for _, ch := range p.SelectedChats {
-						if ch["id"] == title && ch["title"] != "" {
-							title = fmt.Sprint(ch["title"])
-							break
-						}
+					title := p.Titles[fmt.Sprint(id)]
+					if title == "" {
+						title = fmt.Sprint(id)
 					}
 					c.Destinations = append(c.Destinations, target{id, title})
 				}
@@ -500,15 +501,16 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			result["message_id"] = p.Panel
 			return "editMessageText", result, true, nil
 		}
-		if e = s.changeDefaults(ctx, p.Selected); e != nil {
+		if e = s.saveDestinations(ctx, p, "post_chat", p.Selected); e != nil {
 			return "", nil, true, e
 		}
 		if e = closePicker(); e != nil {
 			return "", nil, true, e
 		}
-		targets, err := s.defaults(ctx)
-		if err != nil {
-			return "", nil, true, err
+		targets := make([]M, 0, len(p.Selected))
+		for _, id := range p.Selected {
+			key := fmt.Sprint(id)
+			targets = append(targets, M{"id": key, "title": p.Titles[key], "type": "channel"})
 		}
 		result := postSettings(uid, targets, "Saved.")
 		result["message_id"] = p.Panel

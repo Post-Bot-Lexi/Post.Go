@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"maps"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -57,20 +58,45 @@ func keyboard(rows [][]M) ([][]M, error) {
 	return clean, nil
 }
 func (s *Server) installationSet(ctx context.Context, k string, value any) error {
+	return s.installationUpdate(ctx, M{k: value})
+}
+func (s *Server) installationUpdate(ctx context.Context, set M) error {
+	// The normal path updates only the changed fields. Read legacy defaults
+	// only when the installation document has not been created yet.
+	col := s.DB.Collection("settings")
+	result, err := col.UpdateOne(ctx, M{"_id": "installation"}, M{"$set": set})
+	if err != nil || result.MatchedCount == 1 {
+		return err
+	}
 	current, e := s.installation(ctx)
 	if e != nil {
 		return e
 	}
 	delete(current, "_id")
-	delete(current, k)
-	if parent, _, ok := strings.Cut(k, "."); ok {
-		delete(current, parent)
+	seedTitles := false
+	for k := range set {
+		delete(current, k)
+		if parent, _, ok := strings.Cut(k, "."); ok {
+			if parent == "chat_titles" && !seedTitles {
+				seedTitles = true
+				for id, title := range chatTitles(current) {
+					if _, err := strconv.ParseInt(id, 10, 64); err != nil {
+						continue
+					}
+					path := "chat_titles." + id
+					if _, changed := set[path]; !changed {
+						current[path] = title
+					}
+				}
+			}
+			delete(current, parent)
+		}
 	}
-	update := M{"$set": M{k: value}}
+	update := M{"$set": set}
 	if len(current) > 0 {
 		update["$setOnInsert"] = current
 	}
-	_, e = s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, update, options.UpdateOne().SetUpsert(true))
+	_, e = col.UpdateOne(ctx, M{"_id": "installation"}, update, options.UpdateOne().SetUpsert(true))
 	return e
 }
 func replacement(m *Message) M {

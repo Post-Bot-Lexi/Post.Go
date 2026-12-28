@@ -63,3 +63,34 @@ func (s *Server) rootPage(ctx context.Context, uid int64, u Update, p M) (string
 	}
 	return root, nil
 }
+
+// A draft has one fixed library page for this panel. Keep the route out
+// of the shared draft so another owner's navigation cannot change it.
+type draftRoute struct{ ID, Parent string }
+
+func bindDraftParent(u Update, p M) draftRoute {
+	id, _ := p["_builderID"].(string)
+	delete(p, "_builderID")
+	var route draftRoute
+	if u.Callback != nil {
+		route = u.Callback.Message.draftOrigin
+	} else if u.Message != nil && !strings.HasPrefix(u.Message.Text, "/") {
+		route = u.Message.draftOrigin
+	}
+	if id == "" {
+		return route
+	}
+	if route.ID != id || !strings.HasPrefix(route.Parent, "drafts:") {
+		return draftRoute{}
+	}
+	kb, _ := p["reply_markup"].(M)
+	rows, _ := kb["inline_keyboard"].([][]M)
+	for _, row := range rows {
+		for _, b := range row {
+			if b["callback_data"] == "drafts:0" {
+				b["callback_data"] = route.Parent
+			}
+		}
+	}
+	return route
+}

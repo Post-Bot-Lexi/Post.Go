@@ -143,6 +143,7 @@ type Server struct {
 }
 type M = bson.M
 type Message struct {
+	draftOrigin   draftRoute          // Only loaded from the current panel, never from Telegram.
 	Pinned        json.RawMessage     `json:"pinned_message,omitempty"`
 	LegacyChat    *struct{ ID int64 } `json:"forward_from_chat,omitempty"`
 	LegacyMessage int64               `json:"forward_from_message_id,omitempty"`

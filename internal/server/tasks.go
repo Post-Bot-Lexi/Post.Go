@@ -81,6 +81,7 @@ type workQueue struct {
 	Active, Revision int64
 }
 type taskUI struct {
+	DraftOrigin  draftRoute
 	Notice       int64
 	Actions      []string
 	PreviewState previewState
@@ -538,6 +539,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		finish("review")
 		return true
 	}
+	if m != nil {
+		m.draftOrigin = ui.DraftOrigin
+	}
 	q := ui.Queue
 	if q == nil && ui.Flow.Step == "edit_again" && cmd == "" && m != nil && ui.Mid > 0 {
 		q = &workQueue{Kind: "edit", Step: "edit_target", Jobs: []jobInput{{Mid: ui.Mid}}}
@@ -612,6 +616,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			finish("review")
 			return true
 		}
+		q.Config.Titles = chatTitles(d)
 		q.newJob()
 		if cmd == "auto" {
 			if s.autoSnapshot(ctx, d, &q.Config) != nil {

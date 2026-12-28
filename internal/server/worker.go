@@ -242,13 +242,14 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, nil
 		}
 		_, action, _ = strings.Cut(cb.Data, ":")
-		projection := M{"_id": 0, "root": 1}
-		if action == "album_save" {
+		projection := M{"_id": 0, "root": 1, "draftorigin": 1}
+		if action == "album_save" || strings.HasPrefix(action, "owner:") {
 			projection["flow"] = 1
 		}
 		var saved struct {
-			Root string
-			Flow conversation
+			DraftOrigin draftRoute
+			Root        string
+			Flow        conversation
 		}
 		if e := s.DB.Collection("go_panels_v1").FindOne(ctx, M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User), "mid": mid, "actions": cb.Data}, options.FindOne().SetProjection(projection)).Decode(&saved); e != nil {
 			if errors.Is(e, mongo.ErrNoDocuments) {
@@ -257,6 +258,13 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			return "", nil, e
 		}
 		cb.panelRoot = saved.Root
+		cb.Message.draftOrigin = saved.DraftOrigin
+		if strings.HasPrefix(action, "owner:") {
+			if saved.Flow.Step != "protected" {
+				return "", nil, nil
+			}
+			return s.ownerPanel(ctx, v, mid, action, nil, saved.Flow)
+		}
 		if tail, ok := strings.CutPrefix(action, "setlink:"); ok {
 			raw, id, _ := strings.Cut(tail, ":")
 			i, err := strconv.Atoi(raw)
@@ -310,7 +318,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	}
 	if strings.HasPrefix(action, "targets:") && mid > 0 {
 		var d Draft
-		if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(v.User, strings.TrimPrefix(action, "targets:"))).Decode(&d); err != nil {
+		if err := s.DB.Collection("drafts").FindOne(ctx, s.scope(v.User, strings.TrimPrefix(action, "targets:")), options.FindOne().SetProjection(M{"data.targets": 1})).Decode(&d); err != nil {
 			return "", nil, err
 		}
 		p := pickerPrompt(v.User, "Draft destinations", "Current · "+html.EscapeString(destinationLabels(d))+"\nSelect up to ten chats and confirm, or remove a saved destination by number.")
@@ -320,16 +328,6 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	}
 	if ownerAction(action) {
 		return s.ownerPanel(ctx, v, mid, action, nil, conversation{})
-	}
-	if mid > 0 && strings.HasPrefix(action, "owner:") {
-		var ui uiState
-		if err := s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&ui); err != nil {
-			return "", nil, err
-		}
-		if ui.Mid != mid || ui.Flow.Step != "protected" {
-			return "", nil, nil
-		}
-		return s.ownerPanel(ctx, v, mid, action, nil, ui.Flow)
 	}
 	if mid > 0 && strings.HasPrefix(action, "dir:") {
 		p, e := s.directoryPage(ctx, v.User, mid, action)
@@ -356,6 +354,17 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		case "auto", "anime":
 			action = "mtproto_settings"
 		}
+	}
+	if parent, ok := strings.CutPrefix(action, "via:"); ok && mid > 0 {
+		// The shortcut carries its fixed parent through process restarts.
+		p, e := s.configPanel(ctx, v.User, "anime_settings", "")
+		if e != nil {
+			return "", nil, e
+		}
+		rows := p["reply_markup"].(M)["inline_keyboard"].([][]M)
+		rows[len(rows)-1][0] = button("Back", parent)
+		p["message_id"] = mid
+		return "editMessageText", p, nil
 	}
 	if action == "mtproto_settings" || mid > 0 && strings.HasPrefix(action, "mt_") {
 		return s.accountPanel(ctx, v.User, mid, action)
@@ -396,6 +405,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		page, id, ok := strings.Cut(page, ":")
 		if ok && prefix == "open" {
 			fallback = "drafts:" + page
+			u.Callback.Message.draftOrigin = draftRoute{ID: id, Parent: fallback}
 			action = "draft:" + id
 		}
 	}
@@ -601,6 +611,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		delete(p, "_hold")
 		detailsPicker, _ := p["_details"].(string)
 		delete(p, "_details")
+		origin := bindDraftParent(u, p)
 		root := ""
 		preview := u.Callback != nil && strings.Contains(u.Callback.Data, ":preview:")
 		if !preview && s.NativeQueues && s.canPost(ctx, v.User) {
@@ -661,7 +672,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						s.cleanAuto(ctx, v.User, m.ID, append(old.PreviewExtra, old.Preview)...)
 					}
 				} else if p["reply_markup"] != nil || method == "editMessageText" && p["message_id"] != nil || u.Message != nil && strings.HasPrefix(u.Message.Text, "/") {
-					fields := M{"mid": m.ID, "actions": actions, "flow": flow}
+					fields := M{"mid": m.ID, "actions": actions, "flow": flow, "draftorigin": origin}
 					if u.Message != nil && u.Message.OriginID == 0 && !u.Message.privateForward() && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root
 					}

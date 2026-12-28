@@ -36,6 +36,7 @@ func (s *Server) builder(ctx context.Context, uid int64, id, parent, notice stri
 	}
 	rows = append(rows, []M{styledButton("Delete Draft", "postop:delete:"+id, "danger"), styledButton("Back", parent, "primary")})
 	p := panel(uid, "Post Builder", notice+builderDescription(d.Data.Name, destinationLabels(d)), rows...)
+	p["_builderID"] = id
 	if d.Data.Title != "" || d.Data.Body != "" || d.Data.Heading != "" || len(d.Data.Items) > 0 || d.Data.Single != nil {
 		p["_live"] = id
 	}
@@ -49,8 +50,8 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 	}
 	col := s.DB.Collection("drafts")
 	key := s.scope(uid, id)
-	var row struct{ Data M }
-	if e := col.FindOne(ctx, key).Decode(&row); e != nil {
+	var current Draft
+	if e := col.FindOne(ctx, key).Decode(&current); e != nil {
 		return "", nil, e
 	}
 	back := []M{styledButton("Back", "draft:"+id, "primary")}
@@ -76,7 +77,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		return s.linkMenu(ctx, uid, mid, id, -1)
 	case "name":
 		if m == nil || strings.TrimSpace(m.Text) == "" || len([]rune(m.Text)) > 100 {
-			name, _ := row.Data["name"].(string)
+			name := current.Data.Name
 			if name == "" {
 				name = "—"
 			}
@@ -90,10 +91,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		set["data.name_entities"] = item.Entities
 	case "title", "normal_title", "virtual":
 		if m == nil && (op == "title" || op == "virtual") {
-			var current Draft
-			if err := col.FindOne(ctx, key).Decode(&current); err != nil {
-				return "", nil, err
-			}
+
 			virtual, description := editorButton(&postEdit{Space: id, EditorURL: s.editorURL()}, func(label, action string) M { return button(label, "postop:virtual:"+id) })
 			if current.Data.Single != nil || len(current.Data.Items) > 0 {
 				virtual = button("Virtual Editor", "postop:virtual:"+id)
@@ -122,7 +120,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		if !ok || item.Kind != "text" {
 			return ask("Post title", "Send formatted text to replace the title of this draft.")
 		}
-		if row.Data["title"] != item.Text {
+		if current.Data.Title != item.Text {
 			set["data.title_count"] = 0
 		}
 		set["data.title"] = item.Text
@@ -134,10 +132,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 		set["data.media_layout"] = op
 	case "media", "replace_media":
 		title := "Media"
-		var current Draft
-		if err := col.FindOne(ctx, key).Decode(&current); err != nil {
-			return "", nil, err
-		}
+
 		if op == "replace_media" {
 			title = "Replace Media"
 			back = []M{button("Back", "postop:media:"+id)}
@@ -165,7 +160,7 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 			back = []M{button("❮❮ ʙᴀᴄᴋ", "postop:media:"+id)}
 			if m == nil {
 				title := "Add Media"
-				if row.Data["media"] != nil || row.Data["media_items"] != nil || hasSetting(row.Data["embed_url"]) {
+				if current.Data.Single != nil || len(current.Data.Items) > 0 || current.Data.Embed != "" {
 					title = "Replace Media #1"
 				}
 				return ask(title, "Upload a photo, video or file, or paste a direct image/video URL.")
@@ -177,11 +172,8 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 			if !ok || item.ID == "" || item.Kind == "sticker" || item.Kind == "video_note" || m.Album != "" {
 				return ask("Normal media", "Send one attachment or use Import for an album.")
 			}
-			var d Draft
-			if err := col.FindOne(ctx, key).Decode(&d); err != nil {
-				return "", nil, err
-			}
-			if d.Data.Format != "" || d.Data.Mode == "rich" || d.Data.Embed != "" {
+
+			if current.Data.Format != "" || current.Data.Mode == "rich" || current.Data.Embed != "" {
 				for _, field := range strings.Fields("embed_url rich_title_format rich_title_content rich_title_title_html buttons_mode") {
 					set["data."+field] = ""
 				}

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,8 +18,8 @@ const promoChoose = "Select channels or groups, forward a post, or send a chat l
 func promoPrompt(uid int64, p Picker, notice string) M {
 	body := promoChoose
 	if len(p.Selected) > 0 {
-		names := []rune(chatList(p.Selected, p.Titles))
-		body += fmt.Sprintf("\nSelected chats (%d): %s", len(p.Selected), string(names[max(0, len(names)-2800):]))
+		names := []rune(html.UnescapeString(chatList(p.Selected, p.Titles)))
+		body += fmt.Sprintf("\nSelected chats (%d): %s", len(p.Selected), html.EscapeString(string(names[max(0, len(names)-2800):])))
 	}
 	if notice != "" {
 		body += "\n" + notice
@@ -57,18 +59,55 @@ func (s *Server) promoSelect(ctx context.Context, p *Picker, m *Message) string 
 	default:
 		refs = []any{reference(m.Text)}
 	}
+	// Resolve independent numeric destinations concurrently. Do not mutate the
+	// selection until every permission check has succeeded.
 	seen := map[int64]bool{}
 	for _, id := range p.Selected {
 		seen[id] = true
 	}
+	unique := refs[:0]
 	for _, ref := range refs {
-		if id, ok := ref.(int64); ok && seen[id] {
-			continue
-		}
-		if s.selectDestination(ctx, p, p.User, req, ref, len(p.Selected)+1) != nil {
+		if ref == nil {
 			return "Select a channel or group."
 		}
-		seen[p.Selected[len(p.Selected)-1]] = true
+		if id, ok := ref.(int64); ok {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+		}
+		unique = append(unique, ref)
+	}
+	results := make([]Picker, len(unique))
+	checks, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	for start := range min(3, len(unique)) {
+		wg.Go(func() {
+			for i := start; i < len(unique) && checks.Err() == nil; i += 3 {
+				result := Picker{User: p.User, Page: p.Page, Channel: p.Channel, Group: p.Group}
+				if s.selectDestination(checks, &result, p.User, req, unique[i], 1) != nil {
+					cancel()
+					return
+				}
+				results[i] = result
+			}
+		})
+	}
+	wg.Wait()
+	if checks.Err() != nil {
+		return "Select a channel or group."
+	}
+	for _, result := range results {
+		id := result.Selected[0]
+		if _, numeric := unique[0].(int64); !numeric && seen[id] {
+			return "Select a different channel or group."
+		}
+		if p.Titles == nil {
+			p.Titles = map[string]string{}
+		}
+		p.Titles[fmt.Sprint(id)] = result.Title
+		p.Selected = append(p.Selected, id)
 	}
 	return ""
 }
@@ -139,7 +178,7 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 		p := panel(v.User, "All Promo", fmt.Sprintf("Sending one exact copy to each selected chat.\nProcessed: %d/%d\nDelivered: %d\nFailed: %d.", record.Offset, len(f.Recipients), record.Offset-len(record.Failed), len(record.Failed)), []M{button("Cancel", "promo_cancel")})
 		p["message_id"] = mid
 		var ui struct{ Actions []string }
-		if s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User)).Decode(&ui) == nil {
+		if s.DB.Collection("go_panels_v1").FindOne(ctx, s.taskKey(v.User), options.FindOne().SetProjection(M{"actions": 1})).Decode(&ui) == nil {
 			for _, cb := range ui.Actions {
 				if strings.HasSuffix(cb, ":promo_cancel") {
 					p["reply_markup"].(M)["inline_keyboard"].([][]M)[0][0]["callback_data"] = cb

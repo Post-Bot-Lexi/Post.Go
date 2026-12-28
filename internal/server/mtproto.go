@@ -28,23 +28,21 @@ func (m *mtIdentity) UnmarshalJSON(data []byte) error {
 	m.ID = id
 	return err
 }
-func (s *Server) identity(ctx context.Context) (mtIdentity, error) {
-	var value mtIdentity
-	doc, e := s.installation(ctx)
-	if e != nil {
-		return value, e
-	}
-	data, e := json.Marshal(doc["verified"])
-	if e != nil {
-		return value, e
-	}
-	e = json.Unmarshal(data, &value)
-	return value, e
-}
 func (s *Server) linkedAccount(ctx context.Context) (int64, error) {
-	id, e := s.identity(ctx)
-	if e != nil {
-		return 0, e
+	doc, err := s.installation(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return s.linkedIdentity(doc)
+}
+func (s *Server) linkedIdentity(doc M) (int64, error) {
+	var id mtIdentity
+	raw, err := json.Marshal(doc["verified"])
+	if err != nil {
+		return 0, err
+	}
+	if err = json.Unmarshal(raw, &id); err != nil {
+		return 0, err
 	}
 	key := s.Account.Identity()
 	if key == "" || id.Disabled == key || id.Session != key || id.ID <= 0 {
@@ -54,6 +52,15 @@ func (s *Server) linkedAccount(ctx context.Context) (int64, error) {
 }
 func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string) (string, M, error) {
 	title := "MTProto setup"
+	parent, prefix := "settings", ""
+	if rest, ok := strings.CutPrefix(action, "mt_v:"); ok {
+		source, op, valid := strings.Cut(rest, ":")
+		if !valid || (source != "anime_settings" && source != "file_bots_settings" && source != "auto_settings") {
+			return "", nil, nil
+		}
+		parent, prefix, action = source, "mt_v:"+source+":", op
+	}
+	route := func(op string) string { return prefix + op }
 	show := func(body string, rows ...[]M) (string, M, error) {
 		p := settingsPanel(uid, title, body, rows...)
 		if mid > 0 {
@@ -62,7 +69,7 @@ func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string
 		}
 		return "sendMessage", p, nil
 	}
-	back := []M{button("❮❮ ʙᴀᴄᴋ", "mtproto_settings")}
+	back := []M{button("❮❮ ʙᴀᴄᴋ", route("mtproto_settings"))}
 	key := s.Account.Identity()
 	missing := s.MissingAccount
 	if len(missing) == 0 && key == "" {
@@ -73,6 +80,7 @@ func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string
 		message = "Missing in hosting · " + strings.Join(missing, ", ")
 	}
 	message += "\nKeep session keys and login codes out of chat."
+	var linked int64
 	switch action {
 	case "mt_login":
 		title = "New MTProto login"
@@ -95,22 +103,26 @@ func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string
 		}
 		id, e := verify(ctx)
 		if e != nil || id <= 0 {
-			return show("Telegram could not verify the account. Check connectivity or replace the session, then reconnect.", []M{button("ʀᴇᴄᴏɴɴᴇᴄᴛ", "mt_verify")}, back)
+			return show("Telegram could not verify the account. Check connectivity or replace the session, then reconnect.", []M{button("ʀᴇᴄᴏɴɴᴇᴄᴛ", route("mt_verify"))}, back)
 		}
 		if e = s.installationSet(ctx, "verified", M{"session": key, "id": id}); e != nil {
 			return "", nil, e
 		}
+		linked = id
 		message = fmt.Sprintf("✨ Telegram account %d verified. You can now configure your File Bots.", id)
+	default:
+		var e error
+		linked, e = s.linkedAccount(ctx)
+		if e != nil {
+			return "", nil, e
+		}
 	}
-	id, e := s.linkedAccount(ctx)
-	if e != nil {
-		return "", nil, e
-	}
-	rows := [][]M{{button("Use Existing Session", "mt_verify"), button("New Login", "mt_login")}}
+	id := linked
+	rows := [][]M{{button("Use Existing Session", route("mt_verify")), button("New Login", route("mt_login"))}}
 	if id > 0 {
 		message += fmt.Sprintf("\nVerified account · %d", id)
-		rows = append(rows, []M{button("Disconnect", "mt_disconnect")})
+		rows = append(rows, []M{button("Disconnect", route("mt_disconnect"))})
 	}
-	rows = append(rows, []M{button("Replace account", "mt_replace")}, []M{button("Anime setup", "anime_settings")}, []M{button("Back", "settings")})
+	rows = append(rows, []M{button("Replace account", route("mt_replace"))}, []M{button("Anime setup", "via:"+route("mtproto_settings"))}, []M{button("Back", parent)})
 	return show(message, rows...)
 }
