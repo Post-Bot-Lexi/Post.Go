@@ -59,10 +59,11 @@ func (p *Peers) Channel(ctx context.Context, id int64) (tg.InputPeerClass, error
 	return nil, fmt.Errorf("account cannot access chat %d", id)
 }
 func (p *Peers) Bot(ctx context.Context, name string) (*tg.InputPeerUser, error) {
-	p.botMu.Lock()
-	defer p.botMu.Unlock()
 	name = strings.ToLower(strings.TrimPrefix(name, "@"))
-	if u := p.helpers[name]; u != nil {
+	p.botMu.Lock()
+	cached := p.helpers[name]
+	p.botMu.Unlock()
+	if u := cached; u != nil {
 		return u, nil
 	}
 	r, e := p.API.ContactsResolveUsername(ctx, &tg.ContactsResolveUsernameRequest{Username: name})
@@ -74,6 +75,8 @@ func (p *Peers) Bot(ctx context.Context, name string) (*tg.InputPeerUser, error)
 		for _, obj := range r.Users {
 			user, ok := obj.(*tg.User)
 			if ok && user.ID == peer.UserID && user.Bot && !user.Deleted && user.AccessHash != 0 {
+				p.botMu.Lock()
+				defer p.botMu.Unlock()
 				if p.helpers == nil {
 					p.helpers = map[string]*tg.InputPeerUser{}
 				}

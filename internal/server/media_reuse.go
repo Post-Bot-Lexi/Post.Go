@@ -5,17 +5,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	_ "golang.org/x/image/webp"
 	"image"
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // A document file ID cannot be sent as a native video or photo. Serialize
@@ -40,7 +44,12 @@ func (s *Server) convert(ctx context.Context, uid int64, doc Message, kind strin
 		ID string `bson:"file_id"`
 	}
 	store := s.DB.Collection("converted_media_ids")
-	if store.FindOne(ctx, key).Decode(&cached) == nil && cached.ID != "" {
+	err := store.FindOne(ctx, key).Decode(&cached)
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		log.Printf("stage=media_cache_read error_type=%T", err)
+		return reply{}
+	}
+	if cached.ID != "" {
 		if kind == "video" {
 			p["video"] = cached.ID
 			return s.api(ctx, "sendVideo", p)
@@ -134,12 +143,21 @@ func (s *Server) convert(ctx context.Context, uid int64, doc Message, kind strin
 		if len(sent.Photo) > 0 {
 			id = sent.Photo[len(sent.Photo)-1].ID
 		}
-		s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": sent.ID})
+
 	} else if sent.Video != nil {
 		id = sent.Video.ID
 	}
 	if id != "" {
-		_, _ = store.UpdateOne(ctx, key, M{"$set": M{"file_id": id}}, options.UpdateOne().SetUpsert(true))
+		// Save the confirmed ID before cleanup can block on a FloodWait.
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_, err := store.UpdateOne(save, key, M{"$set": M{"file_id": id}}, options.UpdateOne().SetUpsert(true))
+		cancel()
+		if err != nil {
+			log.Printf("stage=media_cache_write error_type=%T", err)
+		}
+	}
+	if kind == "photo" {
+		s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": sent.ID})
 	}
 	return out
 }

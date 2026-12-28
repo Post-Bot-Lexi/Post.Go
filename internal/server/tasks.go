@@ -293,7 +293,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			body = "First message saved. Now forward the LAST message from the same source channel."
 		}
 		if q.Kind == "change" {
-			body = "FIRST forward saved. Now forward the LAST message from the same chat; the range will be saved for Start."
+			body = "✨ FIRST forward saved. Now forward the LAST message from the same chat; the range will be saved for Start."
 		}
 		back()
 	case "details":
@@ -527,21 +527,6 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	if cb := u.Callback; cb != nil && strings.HasPrefix(cb.Data, "job:recover:") {
 		s.recoveryAction(ctx, v, q, cb)
 		return true
-	}
-	if cmd == "cancel" && q != nil {
-		// Cancel before acknowledging, even when Telegram rejects the response.
-		update := M{"$unset": M{"data": "", "queue": ""}}
-		// Fence cancellation immediately but retire the keyboard only after
-		// Telegram confirms the fresh response, including across a FloodWait.
-		if q.Setup.Opening > 0 {
-			update["$set"] = M{"closing": q.Setup}
-		}
-		_, err = s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), update)
-		if err != nil {
-			finish("review")
-			return true
-		}
-		return false
 	}
 	if q != nil && len(q.Jobs) == 0 {
 		s.commandNotice(ctx, v, 0, "This queue contains no tasks. Use /cancel to clear it before starting another task.")

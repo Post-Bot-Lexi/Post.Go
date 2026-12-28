@@ -143,6 +143,51 @@ func (c Config) assign(p *Progress) error {
 	return nil
 }
 
+// A slow helper must not keep successful peers' receipts in RAM. Only the
+// coordinator changes the checkpoint, so each save sees a consistent snapshot.
+func (c Config) startHelpers(parent context.Context, r Remote, p *Progress, save Save) error {
+	ctx, cancel := context.WithCancel(parent)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	type result struct {
+		index  int
+		prompt bool
+	}
+	replies := make(chan result, len(p.Groups))
+	pending := 0
+	for i, g := range p.Groups {
+		if g.Skipped || g.Prompt {
+			continue
+		}
+		pending++
+		wg.Go(func() {
+			err := r.Command(ctx, g.Bot, "/anime", g.CommandID)
+			if err == nil {
+				_, err = g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool { return strings.Contains(strings.ToLower(post.Text), "send me the anime") })
+			}
+			replies <- result{i, err == nil}
+		})
+	}
+	for range pending {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case reply := <-replies:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			g := &p.Groups[reply.index]
+			g.Prompt = reply.prompt
+			g.Skipped = !reply.prompt
+			if err := save(*p); err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
+}
+
 // Collect must receive the immutable configuration persisted with this task.
 // On any save error the caller discards local state and reloads the checkpoint.
 func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) ([]Link, error) {
@@ -161,17 +206,25 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 			return nil, e
 		}
 		p.Before = before
-		for _, bot := range c.Bots {
-			list, e := r.Inbox(ctx, bot)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			g := Allocation{Bot: bot, Skipped: e != nil, CommandID: session.RandomID()}
-			for _, m := range list {
-				g.Before = max(m.ID, g.Before)
-			}
-			p.Groups = append(p.Groups, g)
+		// Independent read-only history requests. Do not launch a command
+		// until all baselines and their stable random IDs have been persisted.
+		groups := make([]Allocation, len(c.Bots))
+		var wg sync.WaitGroup
+		for i, bot := range c.Bots {
+			wg.Go(func() {
+				list, err := r.Inbox(ctx, bot)
+				g := Allocation{Bot: bot, Skipped: err != nil, CommandID: session.RandomID()}
+				for _, m := range list {
+					g.Before = max(m.ID, g.Before)
+				}
+				groups[i] = g
+			})
 		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		p.Groups = groups
 		if e = save(*p); e != nil {
 			return nil, e
 		}
@@ -179,31 +232,12 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 	if len(p.Groups) != len(c.Bots) {
 		return nil, errors.New("helper configuration changed")
 	}
-	var wg sync.WaitGroup
 	for i, g := range p.Groups {
-		if g.Bot != c.Bots[i] {
-			return nil, errors.New("helper order changed")
+		if g.Bot != c.Bots[i] || g.Count < 0 || g.Count > len(g.Indices) || g.Pending != 0 && g.Count == len(g.Indices) {
+			return nil, errors.New("invalid helper checkpoint")
 		}
 	}
-	for i := range p.Groups {
-		g := &p.Groups[i]
-		if g.Skipped || g.Prompt {
-			continue
-		}
-		wg.Go(func() {
-			err := r.Command(ctx, g.Bot, "/anime", g.CommandID)
-			if err == nil {
-				_, err = g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool { return strings.Contains(strings.ToLower(post.Text), "send me the anime") })
-			}
-			g.Skipped = err != nil
-			g.Prompt = err == nil
-		})
-	}
-	wg.Wait()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if err := save(*p); err != nil {
+	if err := c.startHelpers(ctx, r, p, save); err != nil {
 		return nil, err
 	}
 	if !p.Assigned {

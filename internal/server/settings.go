@@ -176,7 +176,7 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 	// Sending a replacement keyboard already closes the old keyboard.
 	// Removing it again would close the newly opened one.
 	var old struct{ Picker Picker }
-	e = s.DB.Collection("go_pickers_v1").FindOneAndUpdate(ctx, s.pickerKey(uid), M{"$set": M{"picker": p}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
+	e = s.DB.Collection("go_pickers_v1").FindOneAndUpdate(ctx, s.pickerKey(uid), M{"$set": M{"picker": p}, "$unset": M{"cancelled": ""}}, options.FindOneAndUpdate().SetUpsert(true)).Decode(&old)
 	if errors.Is(e, mongo.ErrNoDocuments) {
 		return nil
 	}
@@ -192,7 +192,10 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if m != nil && action != "" && action != "done" {
 		return "", nil, false, nil
 	}
-	var d struct{ Picker Picker }
+	var d struct {
+		Picker    Picker
+		Cancelled bool
+	}
 	col := s.DB.Collection("go_pickers_v1")
 	key := s.pickerKey(uid)
 	e := col.FindOne(ctx, key).Decode(&d)
@@ -217,7 +220,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 	if action != "" && action != "done" {
 		return "", nil, false, closePicker()
 	}
-	if m == nil {
+	if m == nil || d.Cancelled {
 		return "", nil, true, nil
 	}
 	if strings.HasPrefix(p.Page, "dir:") {

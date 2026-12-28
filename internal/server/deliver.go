@@ -202,9 +202,6 @@ func (x *execution) report(text string) bool {
 	if x.q.Kind == "auto" || strings.HasPrefix(x.q.Kind, "copy_") || x.q.Kind == "anime" || x.q.Kind == "change" && x.j.First > 0 {
 		message = text
 	}
-	if x.q.Kind == "change" && x.j.First > 0 {
-		message = text
-	}
 	p := autoPrompt(x.v.User, message)
 	p["message_id"] = x.j.Mid
 	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
@@ -219,7 +216,7 @@ func markup(p M, m Message) {
 }
 func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	var row struct{ Progress deliveryCursor }
-	if s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}, options.FindOne().SetProjection(M{"progress": 1})).Decode(&row) != nil || row.Progress.Job >= len(q.Jobs) {
+	if s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}, options.FindOne().SetProjection(M{"progress": 1})).Decode(&row) != nil || row.Progress.Job < 0 || row.Progress.Job >= len(q.Jobs) || row.Progress.Index < 0 || row.Progress.Target < 0 || row.Progress.Part < 0 || row.Progress.Part > 5 || row.Progress.Extra < 0 {
 		s.finish(ctx, v, "review", M{})
 		return
 	}
@@ -334,6 +331,10 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		c.Phase = "probe"
 	case "episode_progress":
+		if len(q.Config.Format.Qualities) == 0 {
+			x.hold("Missing episode qualities.")
+			return
+		}
 		if !x.report(fmt.Sprintf("Prepared %d of %d episodes for link generation.", c.Index/len(q.Config.Format.Qualities), len(c.Order)/len(q.Config.Format.Qualities))) {
 			return
 		}
@@ -464,7 +465,11 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			return
 		}
 	case "clear_direct":
-		end := min(c.Index+100, len(x.j.Posts))
+		if c.Index > len(x.j.Posts) {
+			x.hold("Invalid cleanup position.")
+			return
+		}
+		end := c.Index + min(100, len(x.j.Posts)-c.Index)
 		ids := make([]int64, 0, end-c.Index)
 		for _, raw := range x.j.Posts[c.Index:end] {
 			if id := decodePost(raw).ID; id > 0 && id != x.j.Mid {
@@ -631,7 +636,7 @@ func (x *execution) deliver() bool {
 	case "edit":
 		targets = []int64{j.Chat}
 	}
-	if c.Target >= len(targets) || targets[c.Target] >= 0 {
+	if c.Target < 0 || c.Target >= len(targets) || targets[c.Target] >= 0 {
 		x.hold("Check the saved destinations.")
 		return false
 	}
@@ -648,6 +653,10 @@ func (x *execution) deliver() bool {
 			count := len(j.Posts) - j.Intro
 			ordinal = (pos - j.Intro) / count
 			pos = j.Intro + (pos-j.Intro)%count
+		}
+		if pos < 0 || pos >= len(j.Posts) {
+			x.hold("Check the saved source position.")
+			return false
 		}
 		src = decodePost(j.Posts[pos])
 		id = src.ID
@@ -935,6 +944,9 @@ func (x *execution) links() error {
 	cfg := x.q.Config
 	source := x.j.LinkChat
 	if x.q.Kind == "auto" {
+		if len(cfg.Processing) == 0 {
+			return errors.New("missing processing chat")
+		}
 		source = cfg.Processing[0]
 	}
 	labels, _ := cfg.Format.labels()

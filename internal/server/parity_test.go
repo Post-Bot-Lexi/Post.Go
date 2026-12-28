@@ -159,6 +159,10 @@ func TestCoverReuseAndOriginalFilename(t *testing.T) {
 	h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
 		data := `{"ok":true,"result":true}`
 		switch path.Base(r.URL.Path) {
+		case "deleteMessage":
+			if err := h.DB.Collection("converted_media_ids").FindOne(t.Context(), M{"file_id": "native"}).Err(); err != nil {
+				t.Fatal("photo not cached before cleanup", err)
+			}
 		case "getFile":
 			data = `{"ok":true,"result":{"file_path":"photos/item.png"}}`
 		case "item.png":

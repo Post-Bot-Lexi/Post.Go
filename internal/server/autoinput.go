@@ -70,9 +70,9 @@ func autoDraftText(step string, first int64) string {
 	case "first":
 		return "Forward the FIRST video in the range (any labelled quality), or send its Telegram link."
 	case "last":
-		return fmt.Sprintf("FIRST saved: message %d.\nForward the LAST video from the same channel (any labelled quality), or send its Telegram link.", first)
+		return fmt.Sprintf("✨ FIRST saved: message %d.\nForward the LAST video from the same channel (any labelled quality), or send its Telegram link.", first)
 	default:
-		return "FIRST and LAST saved.\nNow send the ORIGINAL Season Details post (the exact post with the Anime cover image and all details). It will be copied unchanged to the existing /anime destination only when Episode 1 is included."
+		return "✨ FIRST and LAST saved.\nNow send the ORIGINAL Season Details post (the exact post with the Anime cover image and all details). It will be copied unchanged to the existing /anime destination only when Episode 1 is included."
 	}
 }
 func inputPrompt(uid int64, d inputs) M {

@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"html"
+	"log"
 	"regexp"
 	"sync"
 )
@@ -36,6 +38,35 @@ func (s *Server) resolveIcons(ctx context.Context, blocks string) string {
 		}
 	}
 	s.icons.mu.Unlock()
+	// Telegram custom emoji IDs identify public stickers. Cache only their
+	// plain Unicode fallback, never the surrounding post or button text.
+	if s.DB != nil && len(missing) > 0 {
+		cur, err := s.DB.Collection("go_custom_emoji_v1").Find(ctx, M{"_id": M{"$in": missing}})
+		var rows []struct {
+			ID    string `bson:"_id"`
+			Emoji string
+		}
+		if err == nil {
+			err = cur.All(ctx, &rows)
+		}
+		if err != nil {
+			log.Printf("stage=emoji_cache_read error_type=%T", err)
+		} else {
+			s.icons.mu.Lock()
+			for _, row := range rows {
+				known[row.ID] = html.EscapeString(row.Emoji)
+				s.icons.put(row.ID, known[row.ID])
+			}
+			s.icons.mu.Unlock()
+			rest := missing[:0]
+			for _, id := range missing {
+				if known[id] == "" {
+					rest = append(rest, id)
+				}
+			}
+			missing = rest
+		}
+	}
 	for len(missing) > 0 {
 		n := min(100, len(missing))
 		out := s.nested(ctx, "getCustomEmojiStickers", M{"custom_emoji_ids": missing[:n]})
@@ -47,18 +78,24 @@ func (s *Server) resolveIcons(ctx context.Context, blocks string) string {
 		if !out.OK || json.Unmarshal(out.Result, &stickers) != nil {
 			break
 		}
+		var writes []mongo.WriteModel
 		s.icons.mu.Lock()
 		for _, sticker := range stickers {
 			if _, asked := known[sticker.ID]; !asked || sticker.Emoji == "" {
 				continue
 			}
-			if s.icons.values == nil || len(s.icons.values) >= 2048 {
-				s.icons.values = make(map[string]string)
-			}
 			known[sticker.ID] = html.EscapeString(sticker.Emoji)
-			s.icons.values[sticker.ID] = known[sticker.ID]
+			s.icons.put(sticker.ID, known[sticker.ID])
+			if s.DB != nil {
+				writes = append(writes, mongo.NewUpdateOneModel().SetFilter(M{"_id": sticker.ID}).SetUpdate(M{"$set": M{"emoji": sticker.Emoji}}).SetUpsert(true))
+			}
 		}
 		s.icons.mu.Unlock()
+		if len(writes) > 0 {
+			if _, err := s.DB.Collection("go_custom_emoji_v1").BulkWrite(ctx, writes); err != nil {
+				log.Printf("stage=emoji_cache_write error_type=%T", err)
+			}
+		}
 	}
 	return generatedIcon.ReplaceAllStringFunc(blocks, func(tag string) string {
 		id := generatedIcon.FindStringSubmatch(tag)[1]
@@ -67,4 +104,12 @@ func (s *Server) resolveIcons(ctx context.Context, blocks string) string {
 		}
 		return `<tg-emoji emoji-id="` + id + `">` + known[id] + `</tg-emoji>`
 	})
+}
+
+// Caller holds c.mu.
+func (c *emojiCache) put(id, emoji string) {
+	if c.values == nil || len(c.values) >= 2048 {
+		c.values = make(map[string]string)
+	}
+	c.values[id] = emoji
 }

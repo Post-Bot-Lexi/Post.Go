@@ -50,6 +50,10 @@ func (s *Server) rootPage(ctx context.Context, uid int64, u Update, p M) (string
 			if heading == "<b><u>"+panelHeading("Replace media")+"</u></b>" {
 				p["text"] = "<i>" + heading + "</i>\n\n" + body
 			} else {
+				// A direct /ongoing page becomes a prompt only after removing Back.
+				if heading == "<b><u>"+panelHeading("Ongoing")+"</u></b>" && (strings.HasPrefix(body, "<i>Link saved.") || strings.HasPrefix(body, "<i>Post saved.") || strings.HasPrefix(body, "<i>Delivery complete.")) {
+					body = "<i>✨ " + strings.TrimPrefix(body, "<i>")
+				}
 				p["text"] = body
 			}
 			if fresh {

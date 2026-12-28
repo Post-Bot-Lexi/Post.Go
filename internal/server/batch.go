@@ -196,6 +196,14 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 		if e := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&cursor); e != nil {
 			return "", nil, e
 		}
+		if cursor.Edited < 0 || cursor.Edited > len(b.Posts) {
+			return "", nil, errors.New("invalid edit checkpoint")
+		}
+		for _, i := range cursor.Failures {
+			if i < 0 || i >= cursor.Edited {
+				return "", nil, errors.New("invalid failed edit position")
+			}
+		}
 		for i := cursor.Edited; i < len(b.Posts); i++ {
 			post := b.Posts[i]
 			out := s.api(ctx, method, post)
@@ -206,7 +214,11 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 				if out.Code == 400 || out.Code == 403 {
 					cursor.Failures = append(cursor.Failures, i)
 				} else {
-					b.Posts = b.Posts[i:]
+					remaining := make([]M, 0, len(cursor.Failures)+len(b.Posts)-i)
+					for _, failed := range cursor.Failures {
+						remaining = append(remaining, b.Posts[failed])
+					}
+					b.Posts = append(remaining, b.Posts[i:]...)
 					return show("Check edit", fmt.Sprintf("Check post %v in %v. Verify the edit and permissions before retrying.", post["message_id"], post["chat_id"]), []M{button("ʀᴇᴛʀʏ", "batch_apply")}, back)
 				}
 			}

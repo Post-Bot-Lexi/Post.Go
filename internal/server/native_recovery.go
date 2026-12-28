@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"strconv"
 	"strings"
@@ -47,6 +50,13 @@ func (s *Server) recoverNative(ctx context.Context, uid int64) bool {
 	p := q.view(uid, "")
 	p["message_id"] = ui.Mid
 	for ctx.Err() == nil {
+		if s.botGate.Wait(ctx) != nil {
+			return true
+		}
+		pending := M{"bot": s.Bot, "user": uid, "due": cancelPriority, "state": M{"$in": []string{"ready", "cancelling"}}}
+		if err := s.inbox().FindOne(ctx, pending, options.FindOne().SetProjection(M{"_id": 1})).Err(); !errors.Is(err, mongo.ErrNoDocuments) {
+			return true
+		}
 		check := s.taskKey(uid)
 		check["queue.revision"] = q.Revision
 		if col.FindOne(ctx, check).Err() != nil {

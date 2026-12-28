@@ -27,6 +27,7 @@ type ongConfig struct {
 	Template     ongoing.Template
 }
 type conversation struct {
+	OngoingOffset   int `bson:",omitempty"`
 	LinkIndex       int
 	ButtonOnly      bool `bson:",omitempty"`
 	CountPost       bool
@@ -276,8 +277,8 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		return show(ongDestinations(uid, c, "Destination removed."), conversation{})
 	}
 	if f.Step == "review" && (action == "ong_retry" || action == "ong_posted") {
-		if action == "ong_posted" && len(f.Config.Destinations) > 0 {
-			f.Config.Destinations = f.Config.Destinations[1:]
+		if action == "ong_posted" && f.OngoingOffset < len(f.Config.Destinations) {
+			f.OngoingOffset++
 		}
 		return s.publishOng(ctx, v, mid, f)
 	}
@@ -303,6 +304,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 			text, _ := b["text"].(string)
 			if strings.TrimSpace(text) != "" && utf8.RuneCountInString(text) <= 64 {
 				saved := M{"text": text}
+				if icon, ok := b["icon_custom_emoji_id"].(string); ok && icon != "" {
+					saved["icon_custom_emoji_id"] = icon
+				}
 				switch b["style"] {
 				case "success", "primary", "danger":
 					saved["style"] = b["style"]
@@ -320,7 +324,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 			f.Link = link
 		} else if f.Link == "" && link != "" && m.OriginID == 0 && m.Text != "" && len(m.Photo) == 0 && len(strings.Fields(m.Text)) == 1 {
 			f.Link = link
-			return prompt("Link saved. Send the post to publish with this button.")
+			return prompt("✨ Link saved. Send the post to publish with this button.")
 		} else {
 			if t := f.Config.Template; t.Text != "" {
 				if len(m.Photo) == 0 {
@@ -336,7 +340,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 			}
 			f.Source = m.ID
 			if f.Link == "" {
-				return prompt("Post saved. Send the link to use for the button on this post.")
+				return prompt("✨ Post saved. Send the link to use for the button on this post.")
 			}
 		}
 		return s.publishOng(ctx, v, mid, f)
@@ -372,8 +376,11 @@ func (s *Server) copyOngoing(ctx context.Context, v Entry, mid int64, f conversa
 		p["_flow"] = f
 		return "editMessageText", p, nil
 	}
+	if f.OngoingOffset < 0 || f.OngoingOffset > len(f.Config.Destinations) {
+		return "", nil, errors.New("invalid ongoing checkpoint")
+	}
 	for i, d := range f.Config.Destinations {
-		if done[d.ID] {
+		if i < f.OngoingOffset || done[d.ID] {
 			continue
 		}
 		if d.ID >= 0 {
@@ -399,8 +406,12 @@ func (s *Server) copyOngoing(ctx context.Context, v Entry, mid int64, f conversa
 				}
 			}
 			f.Step = "review"
-			f.Config.Destinations = f.Config.Destinations[i:]
-			return result(fmt.Sprintf("Check destination %d before continuing. Did the post arrive?", d.ID), []M{button("ᴘᴏsᴛᴇᴅ", "ong_posted"), button("ɴᴏᴛ ᴘᴏsᴛᴇᴅ", "ong_retry")}, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
+			f.OngoingOffset = i
+			name := d.Title
+			if name == "" {
+				name = fmt.Sprint(d.ID)
+			}
+			return result(fmt.Sprintf("Check destination %s before continuing. Did the post arrive?", html.EscapeString(name)), []M{button("ᴘᴏsᴛᴇᴅ", "ong_posted"), button("ɴᴏᴛ ᴘᴏsᴛᴇᴅ", "ong_retry")}, []M{button("❮❮ ʙᴀᴄᴋ", "root")})
 		}
 		res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$push": M{"delivered": d.ID, "receipts": M{"chat": d.ID, "message": sent.ID}}})
 		if e != nil {

@@ -98,3 +98,37 @@ func TestStrictLinks(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+type stalledPeer struct{ *fake }
+
+func (stalledPeer) Command(ctx context.Context, bot, cmd string, id int64) error {
+	if bot == "Slow" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+func (stalledPeer) Inbox(context.Context, string) ([]session.Post, error) {
+	return []session.Post{{ID: 2, Text: "Send me the anime episode"}}, nil
+}
+func TestCheckpointWhilePeerBlocked(t *testing.T) {
+	c := fixture()
+	c.Bots = []string{"Fast", "Slow"}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	stop := errors.New("checkpoint")
+	p := Progress{Groups: []Allocation{{Bot: "Fast", CommandID: 1}, {Bot: "Slow", CommandID: 2}}}
+	_, err := c.Collect(ctx, stalledPeer{&fake{}}, &p, func(p Progress) error {
+		if p.Groups[0].Prompt {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) || ctx.Err() != nil {
+		t.Fatal(err)
+	}
+	p.Groups[0].Count = -1
+	if _, err = c.Collect(ctx, &fake{}, &p, nil); err == nil {
+		t.Fatal("accepted invalid checkpoint")
+	}
+}

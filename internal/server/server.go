@@ -276,6 +276,11 @@ func (s *Server) Init(ctx context.Context) (initErr error) {
 		{Keys: bson.D{{Key: "bot", Value: 1}, {Key: "user", Value: 1}, {Key: "seq", Value: 1}}},
 		{Keys: bson.D{{Key: "expires", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)},
 	})
+	if err == nil && s.NativeQueues && s.Features == nil {
+		// This phase only performs idempotent database writes. No Telegram call has started.
+		stage = "recover unfinished cancellations"
+		_, err = s.inbox().UpdateMany(ctx, M{"bot": s.Bot, "state": "cancelling"}, M{"$set": M{"state": "ready", "due": cancelPriority}})
+	}
 	if err == nil {
 		// Single Render instance. A crash after a worker handoff is ambiguous.
 		stage = "recover uncertain deliveries"
@@ -533,6 +538,10 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := Entry{fmt.Sprintf("%d:%d", s.Bot, *u.ID), s.Bot, uid, *u.ID, b, "ready", time.Unix(0, 0), 0}
+	if s.NativeQueues && s.Features == nil && s.cancellation(v) {
+		// Sort pending cancellations ahead of unclaimed commands, even after a restart.
+		v.Due = cancelPriority
+	}
 	if s.nativeSeal != nil {
 		v.Raw = s.nativeSeal.Seal([]byte{0}, nil, v.Raw, []byte(v.Key))
 	}

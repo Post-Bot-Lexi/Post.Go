@@ -835,7 +835,7 @@ func TestChangeRangePromptsAndStart(t *testing.T) {
 	h.command("None")
 	check("SOURCE MESSAGES\nForward the FIRST and LAST message", false)
 	h.forward(101)
-	check("FIRST forward saved. Now forward the LAST message from the same chat; the range will be saved for Start.", false)
+	check("✨ FIRST forward saved. Now forward the LAST message from the same chat; the range will be saved for Start.", false)
 	h.forward(102)
 	check("Task 1 saved in sequence.", true)
 }

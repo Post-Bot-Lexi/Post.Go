@@ -145,7 +145,10 @@ func (s *Server) linkWorkflow(ctx context.Context, v Entry, action string, m *Me
 			indices = append(indices, i)
 		}
 	}
-	if state.Position >= len(indices) {
+	if state.Position < 0 || state.Position > len(indices) {
+		return "", nil, fmt.Errorf("invalid link edit position")
+	}
+	if state.Position == len(indices) {
 		g.Step = "results"
 		g.Failed = state.Rejected
 		if g.Undo {
@@ -167,6 +170,9 @@ func (s *Server) linkWorkflow(ctx context.Context, v Entry, action string, m *Me
 		return show("Link results", fmt.Sprintf("%s %d posts. Failed edits · %d. Posts without matching links were left unchanged.", verb, len(state.Updated), len(state.Rejected)), append(rows, back)...)
 	}
 	idx := indices[state.Position]
+	if idx < 0 || idx >= len(g.Posts) {
+		return "", nil, fmt.Errorf("invalid link edit source")
+	}
 	src := decodePost(g.Posts[idx])
 	var method string
 	var p M

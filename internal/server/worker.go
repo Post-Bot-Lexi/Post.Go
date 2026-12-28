@@ -633,6 +633,10 @@ func (s *Server) process(ctx context.Context, v Entry) {
 				out = s.api(ctx, method, p)
 			}
 			m, extra, confirmed = deliveryReceipt(out, p)
+			if !confirmed && method == "editMessageText" && out.Code == 400 && strings.Contains(strings.ToLower(out.Description), "message is not modified") {
+				m.ID, _ = p["message_id"].(int64)
+				confirmed = m.ID > 0
+			}
 			if !confirmed {
 				log.Printf("update=%d stage=telegram method=%s code=%d retry_after=%d reason=%s", v.Seq, method, out.Code, out.Parameters.Wait, replyReason(out))
 				// Only a definitive rejection of a menu permits a different text-only response.
@@ -859,7 +863,11 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 			return Entry{}, 0, e
 		}
 		delete(prior, "cancelling")
-		res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "ready", "due": v.Due}, M{"$set": M{"state": "sending", "started": time.Now(), "cancelling": cancel}, "$inc": M{"attempt": 1}})
+		phase := "sending"
+		if cancel && s.NativeQueues && s.Features == nil {
+			phase = "cancelling"
+		}
+		res, e := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "ready", "due": v.Due}, M{"$set": M{"state": phase, "started": time.Now(), "cancelling": cancel}, "$inc": M{"attempt": 1}})
 		if e != nil {
 			return Entry{}, 0, e
 		}
@@ -869,18 +877,14 @@ func (s *Server) next(ctx context.Context) (Entry, time.Duration, error) {
 				log.Printf("update=%d stage=claim blocked=prior_review", v.Seq)
 			}
 			if cancel {
-				prior["state"] = M{"$in": []string{"ready", "awaiting"}}
-				_, err := s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "done", "cancelled": true, "expires": time.Now().Add(7 * 24 * time.Hour)}, "$unset": M{"raw": "", "progress": "", "videos": ""}})
-				if err != nil {
-					s.finish(ctx, v, "ready", M{"due": time.Now().Add(time.Second)})
-					return Entry{}, 0, err
-				}
-				// Retain review evidence while releasing the input lane. The separate
-				// delivery journal continues to fence any uncertain external side effect.
-				prior["state"] = "review"
-				if _, err = s.inbox().UpdateMany(ctx, prior, M{"$set": M{"state": "held"}}); err != nil {
-					s.finish(ctx, v, "ready", M{"due": time.Now().Add(time.Second)})
-					return Entry{}, 0, err
+				if err := s.fenceCancellation(ctx, v, prior, phase == "cancelling"); err != nil {
+					// Only a database-only claim may be replayed after an ambiguous write.
+					retry := time.Now().Add(time.Second)
+					if phase == "cancelling" {
+						retry = cancelPriority
+					}
+					_, resetErr := s.inbox().UpdateOne(context.WithoutCancel(ctx), M{"_id": v.Key, "state": phase}, M{"$set": M{"state": "ready", "due": retry}})
+					return Entry{}, 0, errors.Join(err, resetErr)
 				}
 			}
 			return v, 0, nil

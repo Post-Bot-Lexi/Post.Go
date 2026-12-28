@@ -165,6 +165,9 @@ func (s *Server) saveSeason(ctx context.Context, id int64, number string, chat, 
 }
 func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, closePicker func() error) (string, M, bool, error) {
 	parts := strings.Split(p.Page, ":")
+	if len(parts) < 3 {
+		return "", nil, true, fmt.Errorf("invalid directory page")
+	}
 	uid := p.User
 	parent := "dir:list:" + parts[2]
 	var id int64
@@ -341,7 +344,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 	out, e := s.directoryPage(ctx, uid, p.Panel, parent)
 	if notice != "" && e == nil {
 		out["_keep"] = true
-		s.nested(ctx, "sendMessage", autoPrompt(uid, notice))
+		out["_linkPrompt"] = notice
 	}
 	return "editMessageText", out, true, e
 }
@@ -513,7 +516,9 @@ func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action string,
 		if e == nil {
 			p["_keep"] = true
 		}
-		s.nested(ctx, "sendMessage", autoPrompt(uid, reason))
+		if e == nil {
+			p["_linkPrompt"] = reason
+		}
 		return "editMessageText", p, e
 	}
 	if err = s.saveSeason(ctx, id, fmt.Sprint(n), source, post); err != nil {
@@ -525,7 +530,7 @@ func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action string,
 		p["_keep"] = true
 	}
 	if e == nil {
-		s.nested(ctx, "sendMessage", autoPrompt(uid, "✨ Chat details saved."))
+		p["_linkPrompt"] = "✨ Chat details saved."
 	}
 	return "editMessageText", p, e
 }

@@ -493,8 +493,7 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 			return "", nil, e
 		}
 		if op == "sample" {
-			s.autoSample(ctx, uid, draft, k)
-			return "", nil, nil
+			return "", nil, s.autoSample(ctx, uid, mid, draft, k)
 		}
 		if c.Revision != ui.Flow.LinkIndex || s.applyBackup(ctx, uid, draft, c) != nil {
 			back("auto_settings")
@@ -513,8 +512,7 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 		v := autoValue(c, k)
 		switch op {
 		case "preview":
-			s.autoSample(ctx, uid, c, k)
-			return "", nil, nil
+			return "", nil, s.autoSample(ctx, uid, mid, c, k)
 		case "f":
 			body, r := autoField(c, k)
 			return show(autoLabel[k], body, r)
@@ -671,22 +669,36 @@ func commaList(text string) []string {
 	}
 	return out
 }
-func (s *Server) autoSample(ctx context.Context, uid int64, c taskSettings, k string) {
+func (s *Server) autoSample(ctx context.Context, uid, mid int64, c taskSettings, k string) error {
+	var ids []int64
+	var failure error
+	send := func(method string, p M) {
+		if failure != nil {
+			return
+		}
+		m, extra, ok := deliveryReceipt(s.nested(ctx, method, p), p)
+		if !ok {
+			failure = fmt.Errorf("sample delivery unconfirmed")
+			return
+		}
+		ids = append(ids, m.ID)
+		ids = append(ids, extra...)
+	}
 	switch v := autoValue(c, k).(type) {
 	case []extraItem:
 		for _, item := range v {
 			if method, p, e := item.request(uid); e == nil {
-				s.nested(ctx, method, p)
+				send(method, p)
 			}
 		}
 	case string:
 		if v != "" {
-			s.nested(ctx, "sendPhoto", M{"chat_id": uid, "photo": v})
+			send("sendPhoto", M{"chat_id": uid, "photo": v})
 		}
 	case *formatTemplate:
 		p := M{"chat_id": uid}
 		if c.applyFormat(p, Message{Caption: "Example\nSeason: 1\nEpisodes: 12"}, map[string]string{"Heading": "heading", "Counter": "episode", "Poster": "poster", "Video": "video"}[k], 0, 0) != nil {
-			return
+			return nil
 		}
 		if caption, ok := p["caption"]; ok {
 			p["text"] = caption
@@ -696,8 +708,19 @@ func (s *Server) autoSample(ctx context.Context, uid int64, c taskSettings, k st
 				delete(p, "caption_entities")
 			}
 		}
-		s.nested(ctx, "sendMessage", p)
+		send("sendMessage", p)
 	}
+	if len(ids) > 0 {
+		key := s.taskKey(uid)
+		key["mid"] = mid
+		var old struct{ PreviewExtra []int64 }
+		if err := s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, key, M{"$set": M{"previewextra": ids}}).Decode(&old); err != nil {
+			s.cleanAuto(ctx, uid, mid, ids...)
+			return err
+		}
+		s.cleanAuto(ctx, uid, mid, old.PreviewExtra...)
+	}
+	return failure
 }
 
 func settingsPanel(uid int64, title, body string, rows ...[]M) M {
