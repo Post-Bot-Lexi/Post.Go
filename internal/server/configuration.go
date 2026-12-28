@@ -34,9 +34,9 @@ var fields = map[string]settingField{
 	"links_chat":   {"ʟɪɴᴋs ᴄʜᴀɴɴᴇʟ", "Select the channel where the File Bots publish links.", 1},
 	"caption_chat": {"ᴅᴇsᴛɪɴᴀᴛɪᴏɴ", "Select a channel or group.", 1},
 	"audio":        {"ᴀᴜᴅɪᴏ", "Send the default audio line value, up to 80 characters.", 0},
-	"branding":     {"ʙʀᴀɴᴅɪɴɢ", "Send the attribution value, up to 80 characters.", 0},
+	"branding":     {"ʙʀᴀɴᴅɪɴɢ", "Send the default attribution for your posts, up to 80 characters.", 0},
 	"helpers":      {"ғɪʟᴇ ʙᴏᴛs", "Send up to 8 compatible File Bot usernames in order, separated by commas.", 0},
-	"button_url":   {"ʙᴜᴛᴛᴏɴ ʟɪɴᴋ", "Send the public HTTP or HTTPS link for Caption.", 0},
+	"button_url":   {"ʙᴜᴛᴛᴏɴ ʟɪɴᴋ", "Send the public HTTP or HTTPS link for the Caption quality button.", 0},
 }
 var helperName = regexp.MustCompile(`(?i)^[a-z][a-z0-9_]{1,28}bot$`)
 

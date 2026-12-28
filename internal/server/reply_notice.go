@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"log"
 	"strings"
 )
@@ -47,6 +50,12 @@ func (s *Server) commandNotice(ctx context.Context, v Entry, mid int64, body str
 		s.finish(ctx, v, "held", M{"reason": "status prompt unconfirmed"})
 		return
 	}
-	s.cleanAuto(ctx, v.User, sent.ID, mid)
+	// A status prompt may replace an earlier notice, never the active delivery panel.
+	var previous struct{ Notice int64 }
+	err := s.DB.Collection("go_panels_v1").FindOneAndUpdate(ctx, s.taskKey(v.User), M{"$set": M{"notice": sent.ID}}, options.FindOneAndUpdate().SetUpsert(true).SetProjection(M{"notice": 1})).Decode(&previous)
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		log.Printf("update=%d stage=notice_tracking error_type=%T", v.Seq, err)
+	}
+	s.cleanAuto(ctx, v.User, sent.ID, mid, previous.Notice)
 	s.finish(ctx, v, "done", M{"mid": sent.ID})
 }

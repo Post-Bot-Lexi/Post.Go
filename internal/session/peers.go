@@ -18,6 +18,7 @@ import (
 // Peers only lives inside a WithAccount callback. Never reuse an access hash
 // with another account or retain unrelated chat metadata between jobs.
 type Peers struct {
+	channelMu     sync.Mutex
 	botMu         sync.Mutex
 	bots          map[int64]bool
 	MetadataBatch int
@@ -32,6 +33,12 @@ func (p *Peers) Channel(ctx context.Context, id int64) (tg.InputPeerClass, error
 	}
 	if id > -1000000000000 {
 		return &tg.InputPeerChat{ChatID: -id}, nil
+	}
+	// Concurrent helper requests share a single account-local dialog scan.
+	p.channelMu.Lock()
+	defer p.channelMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if p.channels == nil {
 		found := map[int64]*tg.InputPeerChannel{}

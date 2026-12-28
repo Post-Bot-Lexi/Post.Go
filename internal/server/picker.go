@@ -177,11 +177,13 @@ func (s *Server) dismiss(ctx context.Context, p Picker) bool {
 	if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.ID <= 0 {
 		return false
 	}
-	// Bulk deletion can silently skip a missing message. Delete the temporary
-	// keyboard reset explicitly and include it in cleanup if that fails.
-	ids := []int64{p.Opening}
-	if !s.nested(ctx, "deleteMessage", M{"chat_id": p.User, "message_id": m.ID}).OK {
-		ids = append(ids, m.ID)
+	// Both messages are in the same private chat. Telegram skips already deleted IDs.
+	if s.nested(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": []int64{m.ID, p.Opening}}).OK {
+		return true
 	}
-	return s.nested(ctx, "deleteMessages", M{"chat_id": p.User, "message_ids": ids}).OK
+	// If Telegram rejects the batch, still remove the invisible helper first.
+	if !s.nested(ctx, "deleteMessage", M{"chat_id": p.User, "message_id": m.ID}).OK {
+		return false
+	}
+	return s.nested(ctx, "deleteMessage", M{"chat_id": p.User, "message_id": p.Opening}).OK
 }

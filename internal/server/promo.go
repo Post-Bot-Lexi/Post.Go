@@ -107,23 +107,20 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 			summary = "Delivery complete.\n" + summary
 		}
 		if record.Uncertain && record.Offset < len(f.Recipients) {
-			summary += fmt.Sprintf(" Check chat %d before resending. Its delivery is unconfirmed. The remaining queue is paused for review.", f.Recipients[record.Offset])
+			summary += fmt.Sprintf(" Check %s before resending. Its delivery is unconfirmed. The remaining queue is paused for review.", chatList(f.Recipients[record.Offset:record.Offset+1], f.RecipientTitles))
 		}
 		if len(record.Failed) > 0 {
-			summary += "\n\nFailed chat IDs:"
+			summary += "\n\nFailed chats:"
 		}
 		for i, id := range record.Failed {
 			if i == 20 {
 				summary += fmt.Sprintf("\nAdditional failures: %d", len(record.Failed)-20)
 				break
 			}
-			summary += fmt.Sprintf("\n%d", id)
+			summary += "\n" + chatList([]int64{id}, f.RecipientTitles)
 			if i < len(record.Reasons) {
 				summary += ": " + html.EscapeString(record.Reasons[i])
 			}
-		}
-		if len(record.Failed) == 0 && !record.Uncertain {
-			summary = "✨ " + summary
 		}
 		if record.Uncertain {
 			p := autoPrompt(v.User, summary+" Use /cancel to close this review.")

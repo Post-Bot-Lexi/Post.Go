@@ -390,10 +390,14 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(400)
 			return
 		}
+		src := u.Channel
 		if u.Edited != nil {
-			s.buttons.remember(u.Edited, *u.ID, true)
-		} else {
-			s.buttons.remember(u.Channel, *u.ID, false)
+			src = u.Edited
+		}
+		if err := s.buttons.remember(src, *u.ID, u.Edited != nil); err != nil {
+			log.Printf("update=%d stage=source_keyboard error_type=%T", *u.ID, err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
 		io.WriteString(w, "OK")
 		return
@@ -506,7 +510,10 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			key["mid"] = cb.Message.ID
 			key["actions"] = cb.Data
 			key["flow.step"] = "promo_source"
-			if s.DB.Collection("go_panels_v1").FindOne(r.Context(), key).Err() != nil {
+			if err := s.DB.Collection("go_panels_v1").FindOne(r.Context(), key, options.FindOne().SetProjection(M{"_id": 1})).Err(); err != nil {
+				if !errors.Is(err, mongo.ErrNoDocuments) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
 				return
 			}
 			u.Message = &Message{Text: "/cancel"}

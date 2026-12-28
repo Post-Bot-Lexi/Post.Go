@@ -46,7 +46,7 @@ func TestPicker(t *testing.T) {
 		t.Fatal("selection")
 	}
 	p.Opening = 33
-	if !s.dismiss(t.Context(), p) || calls != 7 {
+	if !s.dismiss(t.Context(), p) || calls != 6 {
 		t.Fatal("cleanup")
 	}
 }
@@ -108,7 +108,7 @@ func TestPickerRoundTrip(t *testing.T) {
 	}
 	dispatch(fmt.Sprintf(`{"update_id":44,"message":{"from":{"id":7},"chat":{"id":7,"type":"private"},"chat_shared":{"request_id":%d,"chat_id":-42}}}`, saved.Picker.Channel))
 	dispatch(strings.NewReplacer("42", "45", "/start", "/done").Replace(update))
-	if strings.Join(methods, " ") != "sendMessage deleteMessages answerCallbackQuery editMessageText sendMessage getChat getChatMember getChatMember editMessageText sendMessage deleteMessage deleteMessages editMessageText deleteMessages" {
+	if strings.Join(methods, " ") != "sendMessage deleteMessages answerCallbackQuery editMessageText sendMessage getChat getChatMember getChatMember editMessageText sendMessage deleteMessages editMessageText deleteMessages" {
 		t.Fatal(methods)
 	}
 	ids, e = s.defaults(ctx)
@@ -138,10 +138,10 @@ func TestPickerCleanupRetriesResetID(t *testing.T) {
 	s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
 		b, _ := io.ReadAll(r.Body)
 		calls = append(calls, path.Base(r.URL.Path)+" "+string(b))
-		result := []string{`{"ok":true,"result":{"message_id":555}}`, `{"ok":false,"description":"delete failed"}`, `{"ok":true,"result":true}`}[len(calls)-1]
+		result := []string{`{"ok":true,"result":{"message_id":555}}`, `{"ok":false,"description":"delete failed"}`, `{"ok":true,"result":true}`, `{"ok":true,"result":true}`}[len(calls)-1]
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(result))}, nil
 	})}
-	if !s.dismiss(t.Context(), p) || len(calls) != 3 || !strings.Contains(calls[0], "\"text\":\"\u2063\"") || !strings.Contains(calls[0], `"remove_keyboard":true`) || !strings.Contains(calls[1], `"message_id":555`) || !strings.Contains(calls[2], `"message_ids":[33,555]`) {
+	if !s.dismiss(t.Context(), p) || len(calls) != 4 || !strings.Contains(calls[0], "\"text\":\"\u2063\"") || !strings.Contains(calls[0], `"remove_keyboard":true`) || !strings.Contains(calls[1], `"message_ids":[555,33]`) || !strings.Contains(calls[2], `"message_id":555`) || !strings.Contains(calls[3], `"message_id":33`) {
 		t.Fatal(calls)
 	}
 }

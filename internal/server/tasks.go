@@ -71,6 +71,8 @@ type workQueue struct {
 	Active, Revision int64
 }
 type taskUI struct {
+	Notice       int64
+	Actions      []string
 	PreviewState previewState
 	LinkPrompt   int64
 	Closing      Picker
@@ -123,7 +125,7 @@ func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
 	q.Boot = s.Boot
 	mid := q.Jobs[len(q.Jobs)-1].Mid
 	set := M{"queue": q, "mid": mid}
-	unset := M{"actions": "", "flow": "", "linkprompt": ""}
+	unset := M{"actions": "", "flow": "", "linkprompt": "", "notice": ""}
 	if q.Kind != "edit" || q.Jobs[0].Edit == nil {
 		unset["data"] = ""
 		unset["preview"] = ""
@@ -223,7 +225,7 @@ func (q *workQueue) view(uid int64, note string) M {
 		rows = append(rows, []M{button(label, fmt.Sprintf("job:%d:%s", q.Revision, action))})
 	}
 	back := func() {
-		if q.Kind == "change" && (q.Step == "last" || q.Step == "optional_cover" || q.Step == "ready") || strings.HasPrefix(q.Kind, "copy_") || q.Kind == "auto" && q.Step == "ready" {
+		if q.Step != "ready" && (q.Kind == "change" && (q.Step == "last" || q.Step == "optional_cover") || strings.HasPrefix(q.Kind, "copy_")) {
 			return
 		}
 		add("❮❮ ʙᴀᴄᴋ", "back")
@@ -312,7 +314,7 @@ func (q *workQueue) view(uid int64, note string) M {
 			body = "Send a new caption or type None to keep the original. Use {count} for numbering, {quality} for resolution or {qualityd} for a label such as 480p [SD]."
 		}
 	case "starters":
-		body = fmt.Sprintf("Starter messages for this AnimeT process. Send any message type. Save up to 20. Use /cancel to cancel.\n\nSaved: %d/20", len(j.Posts))
+		body = fmt.Sprintf("Starter messages for this Anime process. Send any message type. Save up to 20. Use /cancel to cancel.\n\nSaved: %d/20", len(j.Posts))
 		if len(j.Posts) > 0 {
 			add("Continue to Posts", "posts")
 			add("No Starters", "no_starters")
@@ -328,7 +330,7 @@ func (q *workQueue) view(uid int64, note string) M {
 				body = fmt.Sprintf("%d posts saved. Add another post or tap Save Process to continue.", n)
 			}
 			if n >= 5 {
-				body = "5 posts saved. Tap Save Process."
+				body = "All five posts are saved. Tap Save Process to review this Anime task."
 			}
 			if n > 0 {
 				add("Save Process", "done")
@@ -449,7 +451,7 @@ func (q *workQueue) view(uid int64, note string) M {
 	if q.Kind == "change" && q.Step == "optional_cover" && note == "" {
 		title = "<b><u><i>" + panelHeading("Cover image") + "</i></u></b>"
 		if len(q.Jobs) > 1 {
-			title = fmt.Sprintf("<i>Task %d of 100</i>\n<b><u><i>COVER IMAGE</i></u></b>", len(q.Jobs))
+			title = fmt.Sprintf("<i>Task %d of 100</i>\n%s", len(q.Jobs), title)
 		}
 		return M{"chat_id": uid, "text": title + "\n\n<i>" + body + "</i>", "parse_mode": "HTML"}
 	}
@@ -513,10 +515,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	}
 	if home {
 		cb := u.Callback
-		key := s.taskKey(uid)
-		key["mid"] = cb.Message.ID
-		key["actions"] = cb.Data
-		if reuseCopy && (ui.Flow.Step != "copy_complete" || len(ui.Flow.Recipients) == 0) || !newCommand || cb.Message.From.ID != s.Bot || q != nil || s.DB.Collection("go_panels_v1").FindOne(ctx, key).Err() != nil {
+		if reuseCopy && (ui.Flow.Step != "copy_complete" || len(ui.Flow.Recipients) == 0) || !newCommand || cb.Message.From.ID != s.Bot || q != nil || ui.Mid != cb.Message.ID || !slices.Contains(ui.Actions, cb.Data) {
 			finish("done")
 			return true
 		}
@@ -543,6 +542,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			return true
 		}
 		return false
+	}
+	if q != nil && len(q.Jobs) == 0 {
+		s.commandNotice(ctx, v, 0, "This queue contains no tasks. Use /cancel to clear it before starting another task.")
+		return true
 	}
 	if q != nil && q.Active == v.Seq && q.Step == "running" {
 		s.runQueue(ctx, v, q)
@@ -661,7 +664,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			*j = jobInput{Mid: j.Mid}
 			q.Step = "edit_target"
 			q.Home = true
-			editNotice = "Edit cancelled. The original post was not changed."
+			editNotice = "✨ Edit cancelled. The original post was not changed."
 		case q.Kind == "edit" && j.Edit != nil && j.Edit.Space != "" && (action == "edit_buttons" || strings.HasPrefix(action, "layout:") || (action == "" && q.Step == "edit_layout")):
 			alternate, err = s.editLayout(ctx, uid, q, j, action, m, v.Seq)
 			if err != nil {
@@ -1353,7 +1356,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			return true
 		}
 		payload := q.Setup.keyboard()
-		if !strings.HasPrefix(q.Kind, "copy_") && q.pickerParent() != "" {
+		if q.pickerParent() != "" {
 			pickerControls(payload, pickerBack)
 		}
 		opening := s.nested(ctx, "sendMessage", payload)
@@ -1369,7 +1372,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		finish("review")
 		return true
 	}
-	var remove []int64
+	remove := []int64{ui.Notice}
 	if editNotice != "" {
 		result := s.nested(ctx, "sendMessage", autoPrompt(uid, editNotice))
 		var prompt Message

@@ -97,10 +97,10 @@ func (s *Server) linkWorkflow(ctx context.Context, v Entry, action string, m *Me
 					g.Mappings = append(g.Mappings, replacementPair{a, b})
 					g.Old = ""
 				} else {
-					note = "Choose a detected username and a different replacement.\\n"
+					note = "Choose a detected username and a different replacement.\n"
 				}
 			} else {
-				note = "Send two usernames or select one of the detected names.\\n"
+				note = "Send two usernames or select one of the detected names.\n"
 			}
 		}
 		if action != "owner:apply" || len(g.Mappings) == 0 {
@@ -110,7 +110,7 @@ func (s *Server) linkWorkflow(ctx context.Context, v Entry, action string, m *Me
 				if len(rows) >= 40 {
 					break
 				}
-				body += fmt.Sprintf("\\n@%s · %d links", name, stats[strings.ToLower(name)])
+				body += fmt.Sprintf("\n@%s · %d links", name, stats[strings.ToLower(name)])
 				for _, pair := range g.Mappings {
 					if strings.EqualFold(name, pair.Old) {
 						body += " → @" + pair.New

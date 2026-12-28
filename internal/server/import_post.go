@@ -157,14 +157,16 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 	return show(p)
 }
 
+func targetLabel(t M) string {
+	if name, _ := t["title"].(string); strings.TrimSpace(name) != "" {
+		return name
+	}
+	return fmt.Sprint(t["id"])
+}
 func destinationLabels(d Draft) string {
 	var names []string
 	for _, t := range d.Data.Targets {
-		name, _ := t["title"].(string)
-		if name == "" {
-			name = fmt.Sprint(t["id"])
-		}
-		names = append(names, name)
+		names = append(names, targetLabel(t))
 	}
 	if len(names) == 0 {
 		return "Not set"

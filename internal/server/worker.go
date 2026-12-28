@@ -671,7 +671,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 					if u.Message != nil && u.Message.OriginID == 0 && !u.Message.privateForward() && strings.HasPrefix(u.Message.Text, "/") && u.Message.Text != "/done" {
 						fields["root"] = root
 					}
-					unset := M{"queue": "", "data": "", "closing": "", "linkprompt": ""}
+					unset := M{"queue": "", "data": "", "closing": "", "linkprompt": "", "notice": ""}
 					preserve := method == "editMessageText" && (live != "" || keepPreview || linkPrompt != "")
 					if !preserve {
 						unset["preview"] = ""
@@ -709,7 +709,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							source = 0
 							input = 0
 						}
-						cleanup = append(cleanup, old.Mid, old.LinkPrompt, input, source)
+						cleanup = append(cleanup, old.Mid, old.LinkPrompt, old.Notice, input, source)
 						if !preserve {
 							cleanup = append(cleanup, old.Preview)
 							cleanup = append(cleanup, old.PreviewExtra...)

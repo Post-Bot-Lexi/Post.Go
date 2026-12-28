@@ -111,9 +111,11 @@ func (s *Server) openPicker(ctx context.Context, uid, mid int64, ong bool, page,
 		if err != nil {
 			return err
 		}
+		p.Titles = map[string]string{}
 		for _, d := range targets {
 			if id, ok := reference(fmt.Sprint(d["id"])).(int64); ok {
 				p.Selected = append(p.Selected, id)
+				p.Titles[fmt.Sprint(id)], _ = d["title"].(string)
 			}
 		}
 	}
@@ -234,6 +236,8 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 				next = "details"
 			case p.Ongoing:
 				next = "ong_targets"
+			case p.Page == "auto_settings" && s.NativeQueues && autoGroupID(p.Field) >= 0:
+				next = "as:f:" + p.Field
 			case p.Field != "":
 				next = p.Page
 			case strings.HasPrefix(p.Page, "targets:"):
@@ -268,9 +272,9 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			if err := closePicker(); err != nil {
 				return "", nil, true, err
 			}
-			out := panel(uid, "All Promo", fmt.Sprintf("Destinations saved · %d\nSend one message to copy to the selected chats. Use /cancel to stop delivery.", len(p.Selected)), []M{button("Back", "allpromo")})
+			out := panel(uid, "All Promo", fmt.Sprintf("Destinations saved · %d\nSend one message to copy to the selected chats. Use /cancel to stop delivery.", len(p.Selected)), []M{button("Cancel", "promo_cancel")}, []M{button("Back", "allpromo")})
 			out["message_id"] = p.Panel
-			out["_flow"] = conversation{Step: "promo_source", Recipients: p.Selected}
+			out["_flow"] = conversation{Step: "promo_source", Recipients: p.Selected, RecipientTitles: p.Titles}
 			return "editMessageText", out, true, nil
 		}
 		original := p
@@ -328,7 +332,7 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 				body = "No saved destinations. Select a chat or go back."
 			}
 			for i, t := range targets {
-				body += fmt.Sprintf("\n%d · %v", i+1, t["id"])
+				body += fmt.Sprintf("\n%d · %s", i+1, targetLabel(t))
 			}
 			if _, err := col.UpdateOne(ctx, key, M{"$set": M{"picker.removing": len(targets) > 0}}); err != nil {
 				return "", nil, true, err
@@ -424,6 +428,10 @@ func (s *Server) routePicker(ctx context.Context, uid int64, m *Message, action 
 			}
 			if e = closePicker(); e != nil {
 				return "", nil, true, e
+			}
+			if p.Page == "auto_settings" && s.NativeQueues && autoGroupID(p.Field) >= 0 {
+				method, response, err := s.autoMenu(ctx, uid, p.Panel, "as:f:"+p.Field, nil)
+				return method, response, true, err
 			}
 			response, e := s.configPanel(ctx, uid, p.Page, "Saved.\n")
 			if e != nil {

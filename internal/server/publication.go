@@ -38,38 +38,35 @@ func (s *Server) reviewDraft(ctx context.Context, uid, mid int64, pid string) (s
 		}
 		return show("Add valid text or media and check the post layout before publishing.")
 	}
-	var ids []int64
-	for _, t := range draft.Data.Targets {
-		id, e := strconv.ParseInt(fmt.Sprint(t["id"]), 10, 64)
-		if e == nil && id < 0 && !slices.Contains(ids, id) {
-			ids = append(ids, id)
+	targets := draft.Data.Targets
+	if targets == nil {
+		targets, err = s.postDefaults(ctx, uid)
+		if err != nil {
+			return "", nil, err
 		}
 	}
-	if len(ids) == 0 && draft.Data.Targets == nil {
-		defaults, e := s.postDefaults(ctx, uid)
-		if e != nil {
-			return "", nil, e
-		}
-		for _, d := range defaults {
-			id, e := strconv.ParseInt(fmt.Sprint(d["id"]), 10, 64)
-			if e == nil && id < 0 && !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
+	var ids []int64
+	titles := map[string]string{}
+	for _, target := range targets {
+		id, e := strconv.ParseInt(fmt.Sprint(target["id"]), 10, 64)
+		if e == nil && id < 0 && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+			titles[fmt.Sprint(id)] = targetLabel(target)
 		}
 	}
 	if len(ids) == 0 {
 		return show("Choose destinations before publishing this draft.", []M{button("ᴅᴇꜱᴛɪɴᴀᴛɪᴏɴ", "targets:"+pid)})
 	}
 	if len(ids) > 10 {
-		return show("Choose up to ten destinations for this draft.")
+		return show("Reduce the destination list to ten chats before publishing this draft.")
 	}
 	delete(p, "chat_id")
 	text := "Confirm publication of the saved version to these destinations."
 	for _, id := range ids {
-		text += fmt.Sprintf("\n%d", id)
+		text += "\n" + chatList([]int64{id}, titles)
 	}
 	method, panelData, err := show(text, []M{button("ᴘᴜʙʟɪꜱʜ", "publish:"+pid)})
-	panelData["_flow"] = conversation{Step: "publication", Link: pid, Recipients: ids, Rendered: p, CountPost: countTokenInTitle(draft.Data.Title + "\n" + draft.Data.Heading + "\n" + draft.Data.Body)}
+	panelData["_flow"] = conversation{Step: "publication", Link: pid, Recipients: ids, RecipientTitles: titles, Rendered: p, CountPost: countTokenInTitle(draft.Data.Title + "\n" + draft.Data.Heading + "\n" + draft.Data.Body)}
 	return method, panelData, err
 }
 
@@ -83,7 +80,7 @@ func (s *Server) publishNow(ctx context.Context, v Entry, mid int64, pid string)
 		return "", nil, err
 	}
 	if ui.Flow.Step == "publication" {
-		if ui.Flow.Source != v.Seq {
+		if ui.Flow.Source != v.Seq || ui.Flow.Link != pid {
 			return "", nil, errors.New("publication already in progress")
 		}
 	} else {
@@ -98,8 +95,9 @@ func (s *Server) publishNow(ctx context.Context, v Entry, mid int64, pid string)
 		if err != nil || r.MatchedCount != 1 {
 			return "", nil, errors.New("publication changed")
 		}
+		ui.Flow = f
 	}
-	return s.publishDraft(ctx, v, mid, pid)
+	return s.publishFrozen(ctx, v, mid, pid, ui.Flow)
 }
 
 func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid string) (string, M, error) {
@@ -111,6 +109,9 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 	if state.Mid != mid || f.Step != "publication" || f.Link != pid || len(f.Recipients) == 0 || deliveryMethod(f.Rendered) == "" {
 		return "", nil, errors.New("stale publication")
 	}
+	return s.publishFrozen(ctx, v, mid, pid, f)
+}
+func (s *Server) publishFrozen(ctx context.Context, v Entry, mid int64, pid string, f conversation) (string, M, error) {
 	var row struct {
 		Published []int64
 		Uncertain bool
@@ -122,7 +123,7 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 		return "", nil, errors.New("unconfirmed publication")
 	}
 	parts := planParts(f.Rendered)
-	if len(parts) == 0 {
+	if len(parts) == 0 || len(row.Published) > len(parts)*len(f.Recipients) {
 		return "", nil, errors.New("invalid publication plan")
 	}
 	i := len(row.Published) / len(parts)
@@ -143,7 +144,7 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 		}
 		sent, _, confirmed := deliveryReceipt(r, payload)
 		if !confirmed {
-			p := autoPrompt(v.User, fmt.Sprintf("Publication to %d is unconfirmed. Check that chat before resending. Use /cancel to close the review.", f.Recipients[i]))
+			p := autoPrompt(v.User, fmt.Sprintf("Publication to %s is unconfirmed. Check that chat before resending. Use /cancel to close the review.", chatList([]int64{f.Recipients[i]}, f.RecipientTitles)))
 			p["message_id"] = mid
 			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 			p["_hold"] = true
@@ -169,9 +170,9 @@ func (s *Server) publishDraft(ctx context.Context, v Entry, mid int64, pid strin
 		}
 		return "wait", M{"due": time.Now().UTC(), "published": append(row.Published, sent.ID), "targets": f.Recipients, "draft": pid}, nil
 	}
-	lines := []string{"✨ Your saved post was published to the following destinations."}
+	lines := []string{"Your saved post was published to the following destinations."}
 	for i, id := range f.Recipients {
-		lines = append(lines, fmt.Sprintf("%d · Message %d", id, row.Published[i*len(parts)]))
+		lines = append(lines, fmt.Sprintf("%s · Message %d", chatList([]int64{id}, f.RecipientTitles), row.Published[i*len(parts)]))
 	}
 	p := panel(v.User, "Publication complete", strings.Join(lines, "\n"), []M{button("❮❮ ʙᴀᴄᴋ", "draft:"+pid)})
 	p["message_id"] = mid

@@ -14,6 +14,7 @@ import (
 	"mime/multipart"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -81,11 +82,11 @@ func (s *Server) visitor(ctx context.Context, uid int64) M {
 	switch x := doc["non_user_message"].(type) {
 	case string:
 		if x != "" {
-			return M{"chat_id": uid, "text": x, "link_preview_options": M{"is_disabled": true}}
+			return visitorPrompt(uid, x, nil)
 		}
 	case M:
 		if t, ok := x["text"].(string); ok && t != "" {
-			return M{"chat_id": uid, "text": t, "link_preview_options": M{"is_disabled": true}, "entities": x["entities"]}
+			return visitorPrompt(uid, t, x["entities"])
 		}
 	}
 	return deny
@@ -211,7 +212,7 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 	case "nonuser_message_settings":
 		if g.Step == "write" {
 			if m == nil || strings.TrimSpace(m.Text) == "" {
-				return show("Non-user message", "Message cannot be empty.", []M{button("Back", "root")})
+				return show("Non-user message", "Send the text that visitors should see when they contact this bot.", []M{button("Back", "root")})
 			}
 			var entities []M
 			if len(m.TextEntities) > 0 && json.Unmarshal(m.TextEntities, &entities) != nil {
@@ -301,4 +302,43 @@ func (s *Server) exportData(ctx context.Context, v Entry, mid int64) (string, M,
 	p["message_id"] = mid
 	p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 	return "editMessageText", p, nil
+}
+
+// Add italic styling without rewriting the saved text or shifting its UTF-16 entities.
+// Telegram forbids nesting formatting inside code and preformatted blocks.
+func visitorPrompt(uid int64, text string, entities any) M {
+	p := M{"chat_id": uid, "text": text, "link_preview_options": M{"is_disabled": true}, "entities": entities}
+	length := len(utf16.Encode([]rune(text)))
+	var spans []struct {
+		Type           string
+		Offset, Length int
+	}
+	raw, err := json.Marshal(entities)
+	if err != nil || json.Unmarshal(raw, &spans) != nil {
+		return p
+	}
+	var rows []json.RawMessage
+	if json.Unmarshal(raw, &rows) != nil {
+		return p
+	}
+	start := 0
+	add := func(end int) {
+		if end > start {
+			b, _ := json.Marshal(M{"type": "italic", "offset": start, "length": end - start})
+			rows = append(rows, b)
+		}
+	}
+	for _, span := range spans {
+		if span.Type != "code" && span.Type != "pre" && span.Type != "italic" {
+			continue
+		}
+		if span.Offset < start || span.Length < 0 || span.Offset > length-span.Length {
+			return p
+		}
+		add(span.Offset)
+		start = span.Offset + span.Length
+	}
+	add(length)
+	p["entities"] = rows
+	return p
 }

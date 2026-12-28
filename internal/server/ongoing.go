@@ -27,20 +27,21 @@ type ongConfig struct {
 	Template     ongoing.Template
 }
 type conversation struct {
-	LinkIndex  int
-	ButtonOnly bool `bson:",omitempty"`
-	CountPost  bool
-	AlbumID    string
-	AlbumItems []albumPart
-	Grant      ownerGrant
-	Recipients []int64
-	Plan       sequence
-	Batch      editBatch
-	Step       string
-	Source     int64
-	Link       string
-	Rendered   M
-	Config     ongConfig
+	LinkIndex       int
+	ButtonOnly      bool `bson:",omitempty"`
+	CountPost       bool
+	AlbumID         string
+	AlbumItems      []albumPart
+	Grant           ownerGrant
+	Recipients      []int64
+	RecipientTitles map[string]string `bson:",omitempty"`
+	Plan            sequence
+	Batch           editBatch
+	Step            string
+	Source          int64
+	Link            string
+	Rendered        M
+	Config          ongConfig
 }
 type uiState struct {
 	Mid  int64

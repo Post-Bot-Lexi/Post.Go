@@ -824,7 +824,7 @@ func TestChangeRangePromptsAndStart(t *testing.T) {
 			if !start && len(rows) != 0 {
 				t.Fatal(rows)
 			}
-			if start && (len(rows) != 1 || len(rows[0].([]any)) != 1 || rows[0].([]any)[0].(map[string]any)["text"] != "ꜱᴛᴀʀᴛ") {
+			if start && (len(rows) != 2 || rows[1].([]any)[0].(map[string]any)["style"] != "primary" || len(rows[0].([]any)) != 1 || rows[0].([]any)[0].(map[string]any)["text"] != "ꜱᴛᴀʀᴛ") {
 				t.Fatal(rows)
 			}
 			return

@@ -76,10 +76,10 @@ func (s *Server) accountPanel(ctx context.Context, uid, mid int64, action string
 	switch action {
 	case "mt_login":
 		title = "New MTProto login"
-		return show("1. Get API_ID and API_HASH from my.telegram.org/apps.\n2. On your own computer run python -m scripts.mtproto_auth and sign in locally.\n3. Save API_ID, API_HASH and the resulting MT_SESSION in Render. Restart and verify here.\nNever send credentials in chat.", back)
+		return show("1. Get API_ID and API_HASH from my.telegram.org/apps.\n2. On your own computer run go run ./cmd/mtproto-auth and sign in locally.\n3. Save API_ID, API_HASH and the resulting MT_SESSION in Render. Restart and verify here.\nNever send credentials in chat.", back)
 	case "mt_replace":
 		title = "Use a saved MT_SESSION"
-		return show("Save the existing Telethon StringSession as MT_SESSION alongside API_ID and API_HASH in Render. Restart the service and use Existing Session. You can check the session locally with python -m scripts.mtproto_auth --existing.\nNever send credentials in chat.", back)
+		return show("Save the existing Telethon StringSession as MT_SESSION alongside API_ID and API_HASH in Render. Restart the service and use Existing Session. You can check the session locally with go run ./cmd/mtproto-auth --existing.\nNever send credentials in chat.", back)
 	case "mt_disconnect":
 		if e := s.installationSet(ctx, "verified", M{"disabled": key}); e != nil {
 			return "", nil, e
