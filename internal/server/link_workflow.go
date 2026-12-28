@@ -130,7 +130,7 @@ func (s *Server) linkWorkflow(ctx context.Context, v Entry, action string, m *Me
 		Position          int
 		Updated, Rejected []int
 	}
-	if err := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&state); err != nil {
+	if err := s.checkpoint(ctx, v, &state, "position", "updated", "rejected"); err != nil {
 		return "", nil, err
 	}
 	var indices []int

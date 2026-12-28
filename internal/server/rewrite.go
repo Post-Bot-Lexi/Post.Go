@@ -12,9 +12,6 @@ var telegramName = regexp.MustCompile(`(?i)(?:\b(?:https?://)?(?:www\.)?(?:t\.me
 
 // Only replace complete Telegram username components. Track UTF-16 boundaries
 // while rewriting, including formatting spans which wrap several links.
-func renameUser(text, old, newName string) (string, func(int) int) {
-	return renameMapped(text, []replacementPair{{old, newName}})
-}
 func renameMapped(text string, pairs []replacementPair) (string, func(int) int) {
 	type edit struct{ start, end, size int }
 	var edits []edit
@@ -53,9 +50,6 @@ func renameMapped(text string, pairs []replacementPair) (string, func(int) int) 
 		}
 		return pos + delta
 	}
-}
-func rewritePost(m Message, old, newName string) (string, M, error) {
-	return rewriteMapped(m, []replacementPair{{old, newName}})
 }
 func rewriteMapped(m Message, pairs []replacementPair) (string, M, error) {
 	src, raw, key, field, method := m.Text, m.TextEntities, "text", "entities", "editMessageText"

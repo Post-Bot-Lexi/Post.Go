@@ -18,7 +18,7 @@ type scheduledPost struct {
 func (s *Server) runScheduled(ctx context.Context, v Entry) {
 	var job scheduledPost
 	var row struct{ Published []int64 }
-	if !s.Owners[v.User] || json.Unmarshal(v.Raw, &job) != nil || deliveryMethod(job.Payload) == "" || s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&row) != nil {
+	if !s.Owners[v.User] || json.Unmarshal(v.Raw, &job) != nil || deliveryMethod(job.Payload) == "" || s.checkpoint(ctx, v, &row, "published") != nil {
 		s.finish(ctx, v, "review", M{})
 		return
 	}

@@ -363,7 +363,7 @@ func (s *Server) copyOngoing(ctx context.Context, v Entry, mid int64, f conversa
 		Delivered []int64
 		Uncertain int64
 	}
-	if e := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&progress); e != nil {
+	if e := s.checkpoint(ctx, v, &progress, "delivered", "uncertain"); e != nil {
 		return "", nil, e
 	}
 	done := map[int64]bool{}

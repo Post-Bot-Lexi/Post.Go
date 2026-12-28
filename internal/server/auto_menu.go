@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"os"
 	"reflect"
@@ -62,6 +63,25 @@ func autoValue(c taskSettings, k string) any {
 		return nil
 	}
 	return reflect.ValueOf(c.Format).FieldByName(k).Interface()
+}
+func autoSummary(c taskSettings, k string) string {
+	v := autoValue(c, k)
+	var ids []int64
+	switch x := v.(type) {
+	case []int64:
+		ids = x
+	case int64:
+		if k != "links_chat" {
+			return describeAuto(v)
+		}
+		ids = []int64{x}
+	default:
+		return describeAuto(v)
+	}
+	if len(ids) == 0 {
+		return "None"
+	}
+	return html.UnescapeString(chatList(ids, c.Titles))
 }
 func describeAuto(v any) string {
 	switch x := v.(type) {
@@ -438,14 +458,14 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 		}
 		body := fmt.Sprintf("Go %s · Revision %d\nCommit %s\n", strings.TrimPrefix(runtime.Version(), "go"), c.Revision, sha)
 		for _, key := range strings.Fields("Heading Counter Video Poster PosterPhoto VideoCover SeasonExtras EpisodeExtras ScanBatch ScanWorkers MediaWorkers ScanProgress EpisodeProgress MetadataBatch PromptTimeout CountTimeout ForwardDelay Columns EpisodePrefixes SeasonPrefixes Qualities change_chats anime_chats links_chat helpers ShowSeason ShowEpisode Above AllowDocuments audio branding") {
-			body += fmt.Sprintf("\n%s · %.72s", autoLabel[key], describeAuto(autoValue(c, key)))
+			body += fmt.Sprintf("\n%s · %.72s", autoLabel[key], autoSummary(c, key))
 		}
 		back("auto_settings")
 		return show("Current settings", body, rows)
 	case "backup":
 		rows = append(rows, []M{button("Export", "backup:save"), button("Import", "backup:load")})
 		var hist struct{ Versions []struct{ Revision int } }
-		if s.DB.Collection("settings").FindOne(ctx, M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}).Decode(&hist) == nil {
+		if s.DB.Collection("settings").FindOne(ctx, M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}, options.FindOne().SetProjection(M{"versions.revision": 1})).Decode(&hist) == nil {
 			var bs []M
 			for n, v := range hist.Versions {
 				if n == 10 {
@@ -641,7 +661,7 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 		for _, key := range g.keys {
 			val := autoValue(candidate, key)
 			if !reflect.DeepEqual(val, autoValue(c, key)) {
-				changes = append(changes, fmt.Sprintf("%s · %.85s", autoLabel[key], describeAuto(val)))
+				changes = append(changes, fmt.Sprintf("%s · %.85s", autoLabel[key], autoSummary(candidate, key)))
 			}
 		}
 	}

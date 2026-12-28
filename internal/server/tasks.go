@@ -57,7 +57,17 @@ type jobInput struct {
 	Posts                                        [][]byte
 	FirstButtons, LastButtons                    []byte
 }
+type queueVersion struct {
+	revision, active int64
+	step             string
+}
+
+func (q *workQueue) version() queueVersion { return queueVersion{q.Revision, q.Active, q.Step} }
+
+var errQueueChanged = errors.New("queue changed")
+
 type workQueue struct {
+	expected         queueVersion
 	Boot, Resume     string
 	Home             bool
 	PreviousCopy     []int64
@@ -119,6 +129,9 @@ func (s *Server) readUI(ctx context.Context, uid int64) (taskUI, error) {
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		err = nil
 	}
+	if ui.Queue != nil {
+		ui.Queue.expected = ui.Queue.version()
+	}
 	return ui, err
 }
 func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
@@ -134,7 +147,23 @@ func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
 		set["data"] = q.Jobs[0].editData()
 		unset["previewextra"] = ""
 	}
-	_, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, s.taskKey(uid), M{"$set": set, "$unset": unset}, options.UpdateOne().SetUpsert(true))
+	// A stale draft must never overwrite a newer step or recreate a cancelled queue.
+	key := s.taskKey(uid)
+	create := q.expected == (queueVersion{})
+	if create {
+		key["queue"] = nil
+	} else {
+		key["queue.revision"] = q.expected.revision
+		key["queue.active"] = q.expected.active
+		key["queue.step"] = q.expected.step
+	}
+	r, err := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": set, "$unset": unset}, options.UpdateOne().SetUpsert(create))
+	if mongo.IsDuplicateKeyError(err) || err == nil && r.MatchedCount == 0 && r.UpsertedCount == 0 {
+		return errQueueChanged
+	}
+	if err == nil {
+		q.expected = q.version()
+	}
 	return err
 }
 func taskStart(k string) string {
@@ -571,6 +600,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		}
 		raw, _ := json.Marshal(d)
 		q = &workQueue{Kind: cmd, Home: home}
+		if ui.Queue != nil {
+			q.expected = ui.Queue.expected
+		}
 		if cmd == "copy_messages" && ui.Flow.Step == "copy_complete" {
 			q.PreviousCopy = slices.Clone(ui.Flow.Recipients)
 			q.Home = false
@@ -596,8 +628,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				}
 			}
 			if e != nil || busy {
-				s.nested(ctx, "sendMessage", autoPrompt(uid, "Check the previous Auto delivery before starting a new queue."))
-				finish("done")
+				var input int64
+				if m != nil {
+					input = m.ID
+				}
+				s.commandNotice(ctx, v, input, checkpointNotice)
 				return true
 			}
 		}
@@ -1353,7 +1388,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		q.Setup.Opening = helper.ID
 	}
 
-	if s.saveQueue(ctx, uid, q) != nil {
+	if err := s.saveQueue(ctx, uid, q); err != nil {
+		if errors.Is(err, errQueueChanged) {
+			if method == "sendMessage" {
+				s.cleanAuto(ctx, uid, ui.Mid, j.Mid)
+			}
+			finish("done")
+			return true
+		}
 		finish("review")
 		return true
 	}

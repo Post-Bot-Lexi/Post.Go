@@ -208,7 +208,7 @@ func (s *Server) returnHome(ctx context.Context, v Entry, mid int64, q *workQueu
 
 func (s *Server) legacyNotice(ctx context.Context, uid int64) time.Time {
 	if pending, err := s.hasCheckpoint(ctx, uid); err == nil && pending {
-		return s.notifyCheckpoint(ctx, uid, inputs{Key: fmt.Sprintf("%d:%d", s.Bot, uid)})
+		return s.notifyCheckpoint(ctx, uid)
 	}
 	return time.Time{}
 }

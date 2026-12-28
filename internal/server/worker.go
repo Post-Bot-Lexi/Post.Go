@@ -573,12 +573,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		if s.NativeQueues && u.Callback == nil && s.queueUpdate(ctx, v, u) {
 			return
 		}
-		if !s.NativeQueues {
-			if handled, state, set := s.autoInput(ctx, v, u); handled {
-				s.finish(ctx, v, state, set)
-				return
-			}
-		}
+
 	}
 	method, p, e := s.payload(ctx, v, u)
 	state := "done"
@@ -651,11 +646,6 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			set["mid"] = m.ID
 			if hold {
 				state = "review"
-			}
-			if !s.NativeQueues && u.Message != nil && u.Message.OriginID == 0 && s.Owners[v.User] && switchesFeature(u.Message.Text) {
-				if err := s.leaveAuto(ctx, v.User, m.ID); err != nil {
-					state = "review"
-				}
 			}
 			if s.canPost(ctx, v.User) {
 				var cleanup []int64
@@ -784,6 +774,16 @@ func (s *Server) process(ctx context.Context, v Entry) {
 	}
 	s.finish(ctx, v, state, set)
 }
+
+// Read only the checkpoint fields needed by this step. The encrypted update,
+// source media and unrelated receipts may be much larger than the cursor.
+func (s *Server) checkpoint(ctx context.Context, v Entry, dst any, fields ...string) error {
+	projection := M{"_id": 0}
+	for _, field := range fields {
+		projection[field] = 1
+	}
+	return s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}, options.FindOne().SetProjection(projection)).Decode(dst)
+}
 func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 	if state == "review" || state == "held" || (state == "done" && v.Attempt == 0) {
 		log.Printf("update=%d stage=inbox state=%s response_recorded=%t", v.Seq, state, set["mid"] != nil)
@@ -907,12 +907,7 @@ func (s *Server) Run(ctx context.Context) {
 				return
 			}
 			for {
-				var due time.Time
-				if s.NativeQueues {
-					due = s.legacyNotice(ctx, uid)
-				} else {
-					due = s.recoverOwner(ctx, uid)
-				}
+				due := s.legacyNotice(ctx, uid)
 				if due.IsZero() {
 					return
 				}

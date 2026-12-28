@@ -69,3 +69,53 @@ func TestAutoBackupCompatibility(t *testing.T) {
 		t.Fatal(h.ui().Queue.Config)
 	}
 }
+
+func TestBackupNavigationAndStaleReview(t *testing.T) {
+	h := newNative(t)
+	setupAutoMenu(t, h)
+	ctx := t.Context()
+	if e := h.installationSet(ctx, "chat_titles", M{"-100333": "News & <Links>", "-100123": "Processing HQ", "-100111": "Final channel"}); e != nil {
+		t.Fatal(e)
+	}
+	h.command("/auto_settings")
+	tap := h.harness.tap
+	tap("as:view")
+	if text := fmt.Sprint(h.calls); !strings.Contains(text, "Processing HQ") || !strings.Contains(text, "Final channel") || !strings.Contains(text, "News &amp; &lt;Links&gt;") {
+		t.Fatal(text)
+	}
+	tap("auto_settings")
+	tap("as:backup")
+	tap("backup:load")
+	mid := h.ui().Mid
+	tap("as:backup")
+	if h.ui().Mid != mid {
+		t.Fatal("navigation replaced the panel")
+	}
+	h.command("/auto")
+	prior := h.ui().Queue.Config
+	next := prior
+	next.Audio = "English"
+	if e := h.applyBackup(ctx, 7, next, prior); e != nil {
+		t.Fatal(e)
+	}
+	h.command("/auto_settings")
+	tap("as:backup")
+	tap("backup:version:0")
+	if h.ui().Flow.Step != "restore" {
+		t.Fatal(h.calls)
+	}
+	if err := h.installationSet(ctx, "go_auto_revision", prior.Revision+2); err != nil {
+		t.Fatal(err)
+	}
+	tap("backup:apply")
+	if !strings.Contains(fmt.Sprint(h.calls), "changed after this preview") {
+		t.Fatal(h.calls)
+	}
+	if err := h.applyBackup(ctx, 7, prior, prior); err == nil {
+		t.Fatal("accepted stale revision")
+	}
+	doc, err := h.installation(ctx)
+	if err != nil || doc["go_auto_audio"] != "English" {
+		t.Fatal(doc, err)
+	}
+}

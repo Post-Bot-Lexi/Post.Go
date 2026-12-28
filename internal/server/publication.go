@@ -116,7 +116,7 @@ func (s *Server) publishFrozen(ctx context.Context, v Entry, mid int64, pid stri
 		Published []int64
 		Uncertain bool
 	}
-	if err := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&row); err != nil {
+	if err := s.checkpoint(ctx, v, &row, "published", "uncertain"); err != nil {
 		return "", nil, err
 	}
 	if row.Uncertain {

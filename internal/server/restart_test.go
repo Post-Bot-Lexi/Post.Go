@@ -25,6 +25,7 @@ func TestAutoProcessRestart(t *testing.T) {
 		}
 		defer c.Disconnect(context.Background())
 		s := setup(t)
+		s.NativeQueues = true
 		s.Owners = map[int64]bool{7: true}
 		s.DB = c.Database(name)
 		if e := s.Init(t.Context()); e != nil {
@@ -32,23 +33,23 @@ func TestAutoProcessRestart(t *testing.T) {
 		}
 		sends := 0
 		s.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
-			if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			if strings.HasSuffix(r.URL.Path, "/editMessageText") {
 				b, _ := io.ReadAll(r.Body)
-				if !strings.Contains(string(b), "Aᴜᴛᴏ · ʀᴇᴄᴏᴠᴇʀʏ") {
+				if !strings.Contains(string(b), "job:") {
 					t.Fatal("unexpected message")
 				}
 				sends++
 			}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{"message_id":755}}`))}, nil
 		})}
-		s.RecoverAuto(t.Context())
-		s.RecoverAuto(t.Context())
+		s.recoverNative(t.Context(), 7)
+		s.recoverNative(t.Context(), 7)
 		if fmt.Sprint(sends) != os.Getenv("POST_TEST_RECOVERY_COUNT") {
 			t.Fatal(sends)
 		}
 		return
 	}
-	h := fixture(t)
+	h := newNative(t)
 	h.command("/auto")
 	h.forward(15)
 	run := func(want string) {
@@ -58,8 +59,9 @@ func TestAutoProcessRestart(t *testing.T) {
 			t.Fatal(e, string(b))
 		}
 	}
+	mid := h.ui().Mid
 	run("1")
-	if d := h.state(); d.Panel != 755 || d.Draft.First != 15 || d.Step != "last" || d.Boot == h.Boot {
+	if d := h.ui(); d.Mid != mid || d.Queue.Jobs[0].First != 15 || d.Queue.Step != "resume" || d.Queue.Resume != "last" || d.Queue.Boot == h.Boot {
 		t.Fatal(d)
 	}
 	h.command("/cancel")

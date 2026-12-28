@@ -139,7 +139,7 @@ func (s *Server) captionFlow(ctx context.Context, v Entry, mid int64, m *Message
 		Review   bool
 	}
 	filter := M{"_id": v.Key, "state": "sending"}
-	if e := s.inbox().FindOne(ctx, filter).Decode(&saved); e != nil {
+	if e := s.checkpoint(ctx, v, &saved, "progress", "review"); e != nil {
 		return "", nil, e
 	}
 	if saved.Progress != nil {

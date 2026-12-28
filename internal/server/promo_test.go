@@ -60,6 +60,9 @@ func TestPromoWait(t *testing.T) {
 			report = true
 		}
 	}
+	if err := h.inbox().FindOne(t.Context(), M{"state": "done", "promo_receipts.0.chat": -1001, "promo_receipts.1.chat": -1002, "promo_receipts.2.chat": -10073, "promo_receipts.2.message": M{"$gt": 0}}).Err(); err != nil {
+		t.Fatal("missing broadcast receipts", err)
+	}
 	if fmt.Sprint(ids) != "[-1001 -1002 -1002 -10073]" || !report {
 		t.Fatal(h.calls)
 	}

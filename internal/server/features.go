@@ -68,13 +68,11 @@ func (s *Server) featureEditor(m *http.ServeMux) {
 }
 
 type envelope struct {
-	ID           *int64       `json:"update_id"`
-	Message      *Message     `json:"message"`
-	Callback     *Callback    `json:"callback_query"`
-	Post         *Message     `json:"channel_post"`
-	Edited       *Message     `json:"edited_channel_post"`
-	Widget       *widgetQuery `json:"widget_query"`
-	SharedWidget *widgetQuery `json:"shared_widget_query"`
+	ID       *int64    `json:"update_id"`
+	Message  *Message  `json:"message"`
+	Callback *Callback `json:"callback_query"`
+	Post     *Message  `json:"channel_post"`
+	Edited   *Message  `json:"edited_channel_post"`
 }
 
 func (s *Server) admit(raw []byte) (Entry, error) {
@@ -83,7 +81,7 @@ func (s *Server) admit(raw []byte) (Entry, error) {
 		return Entry{}, errors.New("invalid update")
 	}
 	count := 0
-	for _, has := range []bool{u.Message != nil, u.Callback != nil, u.Post != nil, u.Edited != nil, u.Widget != nil, u.SharedWidget != nil} {
+	for _, has := range []bool{u.Message != nil, u.Callback != nil, u.Post != nil, u.Edited != nil} {
 		if has {
 			count++
 		}
@@ -124,15 +122,6 @@ func (s *Server) admit(raw []byte) (Entry, error) {
 			return Entry{}, nil
 		}
 		uid = m.Chat.ID
-	case u.Widget != nil || u.SharedWidget != nil:
-		q := u.Widget
-		if q == nil {
-			q = u.SharedWidget
-		}
-		uid = q.From.ID
-		if uid <= 0 || q.ID == "" || !s.Owners[uid] {
-			return Entry{}, nil
-		}
 	default:
 		return Entry{}, nil
 	}

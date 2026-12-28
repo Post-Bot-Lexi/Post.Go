@@ -144,7 +144,7 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 		Season   int
 		Progress deliveryCursor
 	}
-	if err := s.inbox().FindOne(ctx, query, options.FindOne().SetProjection(M{"videos": 0, "raw": 0})).Decode(&row); err != nil || row.Progress.Job >= len(q.Jobs) {
+	if err := s.inbox().FindOne(ctx, query, options.FindOne().SetProjection(M{"videos": 0, "raw": 0})).Decode(&row); err != nil || row.Progress.Job < 0 || row.Progress.Job >= len(q.Jobs) {
 		s.finish(ctx, v, "review", M{})
 		return
 	}

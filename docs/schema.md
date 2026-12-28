@@ -4,15 +4,22 @@ One bot per database. Use only disposable data in this draft. Python readback an
 
 | Collection | Keys and responsibility |
 |---|---|
-| go_inbox_v1 | Bot and update ID string. Indexed state, due date and sequence. Conditional claim before dispatch. Only completed records get expiry after seven days. Review or stranded sending entries block later work for that user until reconciled. |
-| go_panels_v1, go_pickers_v1 | Bot and owner key, active message, allowed callback values, picker IDs and selections. |
-| go_auto_input_v1 | Bot and owner key, revision, boot stamp, panel, draft and ordered seasons. Native document replaced only on matched revision. A queued entry contains source bounds, original details bytes and optional BSON policy. Input cancellation clears temporary content and retains a tombstone. BSON document size remains a limit. |
-| go_auto_runs_v1 | Embedded key of bot, owner and run. Immutable operation list, revision, attempt, due time and confirmed results. Every result append requires the previous revision. No automatic resend after unknown outcome. |
-| settings, feature_settings | Read installation, fall back to legacy installation, copy missing installation on explicit Post settings save. Only post_chat changes on existing installation. Auto snapshot reads settings/auto. Legacy auto_settings and ongoing_settings need compatibility work. |
-| drafts | Native drafts scoped by go_bot plus admin_id and id. Targeted data updates. Existing shared Python admin_id zero is deliberately left untouched until ownership and rollback testing. |
-| auto_jobs_temp, auto_job_items_temp | Active Python headers block a new Auto command. Items, mappings and legacy checkpoints are never converted. |
-| telegram_rate_limits, process_cancel_fences, converted_media_ids | Existing Python retry, cancellation and media data untouched. No shared cross-runtime fencing. |
+| go_inbox_v1 | Bot and update ID. Records encrypted input, due time, cancellation, delivery cursor, helper progress, receipts and review status. Successful broadcast receipts include chat and message IDs. Completed entries expire after seven days. |
+| go_panels_v1 | Owner and bot key. Stores the current panel, actions, active flow, prompt IDs, queue and job snapshots. Existing queue writes match revision, active update and step. |
+| go_pickers_v1 | Picker request IDs, selection, keyboard opening and cancellation state. Some task pickers live in the corresponding panel queue. |
+| go_review_notices_v1 | Boot claim and retry deadline for prior checkpoint notices. |
+| go_auto_runs_v1 | Earlier operation journal. Existing unresolved records still block unsafe replay. Native delivery progress lives in the inbox. |
+| settings, feature_settings | Installation settings, Auto configuration, saved revisions and fallback configuration. |
+| drafts | Configured owners share owner and admin_id zero drafts. The bot scope also accepts older drafts without go_bot. |
+| auto_jobs_temp, auto_job_items_temp | Python compatibility. Eligible queued tasks require explicit import. Ambiguous deliveries remain blocked. |
+| telegram_rate_limits | Bot API and MTProto deadlines, restored at startup. |
+| converted_media_ids, bot_source_keyboards, go_custom_emoji_v1, bot_profiles | Converted Telegram file IDs, source keyboards, emoji fallback text and bot profile. |
+| go_owner_failures_v1 | Owner operation failure records. |
 | anime_sessions, anime_task_queues, anime_task_queue_items, anime_generated_links | Instance-specific prefixes possible. Drain and reconcile first. |
 | change_task_queues, change_task_queue_items, copy_task_queue_items, scan_tasks, scam_tasks, addadmin_temporary_states, allpromo_pending | No replay or schema changes. Reconcile pending effects before switching. |
 
 The Python Mongo adapter also holds transient state in memory including runtime_scheduled_tasks. Audit delayed sends, permissions and pending cleanup independently of MongoDB backups. No conversion, broad TTL changes or cleanup of legacy records. TestMongo verifies preservation of an ObjectID and an integer beyond exact float64 precision. A complete PyMongo round trip for dates, nulls, indexes and all legacy documents is outstanding.
+
+## Recovery boundary
+
+The retired Go input runner is no longer used. No existing database collections are dropped. Check any pre-native drafts before migration. Runtime connections, locks, timers, per-session peer lookups and unconfirmed upload buffers stay in memory. MongoDB records the logical work, not a snapshot of the Go process. A crash between Telegram acceptance and the receipt write can require manual review. A cancellation claim can be repeated during its database-only phase. A send with an unknown outcome cannot be safely repeated.

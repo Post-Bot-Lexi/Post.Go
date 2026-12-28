@@ -136,8 +136,6 @@ type Server struct {
 	Features        *Features
 	verifyAccount   func(context.Context) (int64, error)
 	Boot            string
-	runs            sync.Map
-	StartAuto       func(context.Context, int64, []Season) error
 	Config
 	DB     *mongo.Database
 	Wake   chan struct{}
@@ -207,19 +205,12 @@ type Callback struct {
 	}
 	Message Message
 }
-type widgetQuery struct {
-	ID   string             `json:"id"`
-	Data json.RawMessage    `json:"data"`
-	From struct{ ID int64 } `json:"from"`
-}
 type Update struct {
-	Channel      *Message     `json:"channel_post,omitempty"`
-	Edited       *Message     `json:"edited_channel_post,omitempty"`
-	ID           *int64       `json:"update_id"`
-	Message      *Message     `json:"message,omitempty"`
-	Callback     *Callback    `json:"callback_query,omitempty"`
-	Widget       *widgetQuery `json:"widget_query,omitempty"`
-	SharedWidget *widgetQuery `json:"shared_widget_query,omitempty"`
+	Channel  *Message  `json:"channel_post,omitempty"`
+	Edited   *Message  `json:"edited_channel_post,omitempty"`
+	ID       *int64    `json:"update_id"`
+	Message  *Message  `json:"message,omitempty"`
+	Callback *Callback `json:"callback_query,omitempty"`
 }
 type Entry struct {
 	Key            string `bson:"_id"`
@@ -322,28 +313,6 @@ func (s *Server) signal() {
 	default:
 	}
 }
-func (s *Server) answerWidgetQuery(ctx context.Context, q *widgetQuery) {
-	if q == nil || q.ID == "" || q.From.ID <= 0 || !s.Owners[q.From.ID] {
-		return
-	}
-	data := json.RawMessage([]byte{34, 34})
-	if len(q.Data) > 0 {
-		data = q.Data
-	}
-	result, err := json.Marshal(M{"ok": true, "data": data})
-	if err != nil {
-		return
-	}
-	s.nested(ctx, "answerWidgetQuery", M{"widget_query_id": q.ID, "data": string(result)})
-}
-
-func firstWidgetQuery(u *Update) *widgetQuery {
-	if u.Widget != nil {
-		return u.Widget
-	}
-	return u.SharedWidget
-}
-
 func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	if s.Required {
 		if s.Secret == "" {
@@ -380,7 +349,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	events := 0
-	for _, present := range []bool{u.Message != nil, u.Callback != nil, u.Channel != nil, u.Edited != nil, u.Widget != nil, u.SharedWidget != nil} {
+	for _, present := range []bool{u.Message != nil, u.Callback != nil, u.Channel != nil, u.Edited != nil} {
 		if present {
 			events++
 		}
@@ -404,11 +373,6 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		io.WriteString(w, "OK")
-		return
-	}
-	if q := firstWidgetQuery(&u); q != nil {
-		s.answerWidgetQuery(r.Context(), q)
 		io.WriteString(w, "OK")
 		return
 	}

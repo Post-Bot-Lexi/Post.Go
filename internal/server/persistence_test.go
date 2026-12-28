@@ -1,9 +1,13 @@
 package server
 
 import (
+	"context"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func TestCancellationSurvivesRestart(t *testing.T) {
@@ -155,4 +159,63 @@ func TestSuccessAfterRootNavigation(t *testing.T) {
 	if _, err := s.rootPage(t.Context(), 7, Update{Message: &Message{Text: "/ongoing"}}, p); err != nil || !strings.HasPrefix(p["text"].(string), "<i>✨ ") {
 		t.Fatal(p, err)
 	}
+}
+
+func TestDuplicatePickerSkipsTelegram(t *testing.T) {
+	s := setup(t)
+	p := Picker{User: 7, Selected: []int64{-100123}}
+	if err := s.selectDestination(t.Context(), &p, 7, 0, int64(-100123), 10); err != errDuplicateDestination {
+		t.Fatal(err)
+	}
+}
+func TestRestartAcrossNativeCommands(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	for _, cmd := range strings.Fields("start post edit anime change auto copy_message copy_messages caption replace_media ongoing allpromo font_changer details settings post_settings auto_settings anime_settings change_settings mtproto_settings file_bots_settings ong_settings nonuser_message_settings export replace_links cancel") {
+		h.command("/" + cmd)
+		before := h.ui()
+		if before.Mid <= 0 {
+			t.Fatal(cmd, "missing panel")
+		}
+		fresh := setup(t)
+		fresh.NativeQueues = true
+		fresh.DB = h.DB
+		fresh.Client = h.Client
+		if err := fresh.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		after, err := fresh.readUI(ctx, 7)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatal(cmd, "lost saved state", err)
+		}
+		if before.Queue != nil && before.Queue.Setup.Opening > 0 && after.Queue.Setup.Opening != before.Queue.Setup.Opening {
+			t.Fatal(cmd, "lost opening prompt")
+		}
+	}
+}
+
+func TestSharedDeadlineExtensionAndCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate deadlineGate
+		start := time.Now()
+		gate.Extend(t.Context(), start.Add(90000*time.Second))
+		done := make(chan error, 9)
+		for range 8 {
+			go func() { done <- gate.Wait(t.Context()) }()
+		}
+		child, cancel := context.WithCancel(t.Context())
+		go func() { done <- gate.Wait(child) }()
+		synctest.Wait()
+		gate.Extend(t.Context(), start.Add(90012*time.Second))
+		gate.Extend(t.Context(), start.Add(time.Second))
+		cancel()
+		if err := <-done; err != context.Canceled || !time.Now().Equal(start) {
+			t.Fatal(err, time.Since(start))
+		}
+		for range 8 {
+			if err := <-done; err != nil || time.Since(start) != 90012*time.Second {
+				t.Fatal(err, time.Since(start))
+			}
+		}
+	})
 }

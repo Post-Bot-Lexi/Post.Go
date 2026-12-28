@@ -87,15 +87,14 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 	if m == nil || f.Step != "promo_source" || len(f.Recipients) == 0 {
 		return "", nil, nil
 	}
-	col := s.inbox()
-	key := M{"_id": v.Key, "state": "sending"}
+
 	var record struct {
 		Reasons   []string
 		Offset    int
 		Failed    []int64
 		Uncertain bool
 	}
-	if err := col.FindOne(ctx, key).Decode(&record); err != nil {
+	if err := s.checkpoint(ctx, v, &record, "offset", "failed", "reasons", "uncertain"); err != nil {
 		return "", nil, err
 	}
 	if record.Offset < 0 || record.Offset > len(f.Recipients) {
@@ -165,6 +164,9 @@ func (s *Server) promo(ctx context.Context, v Entry, mid int64, m *Message, f co
 	switch {
 	case out.OK && json.Unmarshal(out.Result, &sent) == nil && sent.ID > 0:
 		fields["last_receipt"] = sent.ID
+		// Save the destination and message together with the offset in the
+		// existing inbox transition. Later successes cannot erase older receipts.
+		fields[fmt.Sprintf("promo_receipts.%d", record.Offset)] = M{"chat": dest, "message": sent.ID}
 	case !out.OK && out.Code >= 400 && out.Code < 500 && out.Code != 429:
 		fields["failed"] = append(record.Failed, dest)
 		fields["reasons"] = append(record.Reasons, out.Description)

@@ -110,6 +110,9 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 	if p.User != uid || !s.Owners[uid] && (!strings.HasPrefix(p.Page, "targets:") || !s.canPost(ctx, uid)) || ref == nil || len(p.Selected) >= limit || requestID != 0 && requestID != p.Channel && requestID != p.Group {
 		return invalid
 	}
+	if id, ok := ref.(int64); ok && slices.Contains(p.Selected, id) {
+		return errDuplicateDestination
+	}
 	var chat struct {
 		ID                    int64
 		Type, Title, Username string

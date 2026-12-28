@@ -6,7 +6,7 @@
 
 ## Auto command and recovery
 
-All inputs below are private owner messages. The destination code is in internal/server/autoinput.go. Tests use the HTTP handler, MongoDB and a fake Bot API transport. TestAutoProcessRestart starts two new Go test processes against the same disposable database, one before cancellation and one after. Other startup tests replace the boot ID in memory. No real Telegram account or Render redeploy was used.
+All inputs below are private owner messages. Native queue handling lives in internal/server/tasks.go and internal/server/deliver.go. Tests use the HTTP handler, MongoDB and a fake Bot API transport. TestAutoProcessRestart starts two new Go test processes against the same disposable database, one before cancellation and one after. Other startup tests replace the boot ID in memory. No real Telegram account or Render redeploy was used.
 
 | Python behavior | Input and expected result | Persistence | Go evidence | Scope |
 |---|---|---|---|---|
@@ -15,12 +15,12 @@ All inputs below are private owner messages. The destination code is in internal
 | auto._queue_controls | Reopen queued status or begin another range. Repeating during the next range preserves the first season | Separate draft and ordered seasons | TestAutoQueueRepeat | Native queue |
 | auto.recover_pending | Skip same-boot input, offer Continue or removal on a new boot. Continue retains the first source ID | Boot stamp, panel ID, revision | TestAutoBoot | Native queue |
 | auto._advance_queue | Competing Start callbacks require the same owner, panel and current revision. Running status cannot relaunch | Conditional running transition | TestAutoStartOnce | Injected worker only |
-| auto._cancel | Cancel drafts and queued seasons even when acknowledgement fails. Reject stale writes | Cancelled tombstone | TestAutoCancelFailedReply, TestAutoCancellationDuringReset, TestAutoBoot | Input only |
+| auto._cancel | Cancel drafts and queued seasons even when acknowledgement fails. Reject stale writes | Inbox cancellation and queue invalidation | TestAutoCancelFailedReply, TestAutoCancellationDuringReset, TestAutoBoot | Input only |
 | auto._recovery_panel | Warn on prior journal or Python active work, never replay it from /auto | Existing records untouched | TestAutoCheckpoint, TestAutoLegacyUncertain | Manual reconciliation |
 | auto._episode_number, _quality, _season_number | Normalize styled input and validate complete slots or infer a fully blank range | In memory | TestMetadata, TestScan | Selected aliases only |
 | auto._scan_range, _advance_queue | Ordered processing, helper, final, first pin. Repeated wait and uncertain send handling | Journal revision and ordered results | TestDrain, TestAmbiguous, TestJournal | Synthetic pipeline |
 
-**Execution boundary.** The binary accepts ranges and stores details. Its StartAuto hook has no production adapter. Start reports an unavailable worker and keeps the queue. The model has no live scan, media processing, helper account, link repair, reports or real posting. Caption validation and configuration snapshots are partial. Python records block execution and are never imported as Go inputs. A crashed running task stays held. A failed startup notice can be reopened by command. Other commands do not implement the complete supersession lifecycle. Multi-instance boot coordination, recovery after Mongo failures, callback deadlines, per-task Skip, running cancellation and the full 24-rule suite remain release blockers.
+**Execution boundary.** Native Start claims the saved queue with a conditional MongoDB write. TestAutoStartOnce exercises concurrent claims. TestAutoProcessRestart runs a second process against the same disposable database. Live Telegram throughput and end-to-end Python equivalence require separate verification.
 
 ## Other workflows
 

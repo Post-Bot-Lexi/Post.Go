@@ -193,7 +193,7 @@ func (s *Server) batch(ctx context.Context, v Entry, m *Message, action string, 
 			Edited   int
 			Failures []int
 		}
-		if e := s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}).Decode(&cursor); e != nil {
+		if e := s.checkpoint(ctx, v, &cursor, "edited", "failures"); e != nil {
 			return "", nil, e
 		}
 		if cursor.Edited < 0 || cursor.Edited > len(b.Posts) {

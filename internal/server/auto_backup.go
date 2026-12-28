@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"io"
@@ -264,6 +265,7 @@ func (s *Server) applyBackup(ctx context.Context, uid int64, c, prior taskSettin
 	if !s.Owners[uid] {
 		return errors.New("unauthorized")
 	}
+	titles := map[string]string{}
 	for _, route := range []struct {
 		ids   []int64
 		field string
@@ -275,6 +277,9 @@ func (s *Server) applyBackup(ctx context.Context, uid int64, c, prior taskSettin
 		for _, id := range route.ids {
 			if e := s.selectDestination(ctx, &p, uid, 0, id, 8); e != nil {
 				return e
+			}
+			if p.Title != "" {
+				titles[fmt.Sprint(id)] = p.Title
 			}
 		}
 	}
@@ -299,15 +304,37 @@ func (s *Server) applyBackup(ctx context.Context, uid int64, c, prior taskSettin
 	if e != nil {
 		return e
 	}
+	if len(titles) > 0 {
+		names := chatTitles(current)
+		if names == nil {
+			names = map[string]string{}
+		}
+		for id, name := range titles {
+			names[id] = name
+		}
+		set["chat_titles"] = names
+	}
+	// A Python installation can have a nonzero settings.auto revision
+	// without a native revision. Match the actual installation value.
+	match := M{"_id": "installation", "go_auto_revision": current["go_auto_revision"]}
+	if value, ok := current["go_auto_revision"]; ok && value != nil {
+		n, err := strconv.Atoi(fmt.Sprint(value))
+		if err != nil || n > prior.Revision {
+			return errors.New("settings revision changed")
+		}
+	}
 	delete(current, "_id")
 	for key := range set {
 		delete(current, key)
 	}
-	filter := M{"_id": fmt.Sprintf("auto_history:%d", s.Bot)}
-	if _, e = s.DB.Collection("settings").UpdateOne(ctx, filter, M{"$push": M{"versions": M{"$each": []M{{"revision": prior.Revision, "data": old, "time": time.Now().UTC(), "owner": uid}}, "$position": 0, "$slice": 10}}}, options.UpdateOne().SetUpsert(true)); e != nil {
+	filter := M{"_id": fmt.Sprintf("auto_history:%d", s.Bot), "versions.revision": M{"$ne": prior.Revision}}
+	if _, e = s.DB.Collection("settings").UpdateOne(ctx, filter, M{"$push": M{"versions": M{"$each": []M{{"revision": prior.Revision, "data": old, "time": time.Now().UTC(), "owner": uid}}, "$position": 0, "$slice": 10}}}, options.UpdateOne().SetUpsert(true)); e != nil && !mongo.IsDuplicateKeyError(e) {
 		return e
 	}
-	_, e = s.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, M{"$set": set, "$setOnInsert": current}, options.UpdateOne().SetUpsert(true))
+	result, e := s.DB.Collection("settings").UpdateOne(ctx, match, M{"$set": set, "$setOnInsert": current}, options.UpdateOne().SetUpsert(match["go_auto_revision"] == nil))
+	if e == nil && result.MatchedCount+result.UpsertedCount == 0 {
+		return errors.New("settings revision changed")
+	}
 	return e
 }
 
@@ -315,8 +342,12 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 	if !s.Owners[uid] {
 		return "", nil, errors.New("owner required")
 	}
+	parent := "as:backup"
+	if action == "backup:input" {
+		parent = "backup:load"
+	}
 	show := func(body string, flow conversation, rows ...[]M) (string, M, error) {
-		p := panel(uid, "Auto backup", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", "auto_settings")})...)
+		p := panel(uid, "Auto backup", body, append(rows, []M{button("❮❮ ʙᴀᴄᴋ", parent)})...)
 		p["message_id"] = mid
 		p["_flow"] = flow
 		return "editMessageText", p, nil
@@ -336,6 +367,7 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 	if e = s.autoSnapshot(ctx, d, &current); e != nil {
 		return "", nil, e
 	}
+	current.Titles = chatTitles(d)
 	var raw []byte
 	index := -1
 	if raw, ok := strings.CutPrefix(action, "backup:version:"); ok {
@@ -382,6 +414,9 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 		if err != nil || ui.Mid != mid || ui.Flow.Step != "restore" {
 			return "", nil, err
 		}
+		if ui.Flow.LinkIndex != current.Revision {
+			return show("Auto settings changed after this preview. Review the backup again before restoring it.", conversation{})
+		}
 		raw = []byte(ui.Flow.Link)
 	}
 	candidate, err := parseBackup(raw)
@@ -394,7 +429,7 @@ func (s *Server) backupPage(ctx context.Context, uid, mid int64, action string, 
 		}
 		return show("✨ Settings restored. New Auto tasks will use this configuration.", conversation{})
 	}
-	return show(fmt.Sprintf("Review the destinations and File Bots before replacing your Auto settings.\nProcessing · %v\nDelivery · %v\nLinks · %d\nFile Bots · %s\nQualities · %s", chatList(candidate.Processing, current.Titles), chatList(candidate.Final, current.Titles), candidate.Links, html.EscapeString(strings.Join(candidate.Helpers, ", ")), strings.Join(candidate.keys(), ", ")), conversation{Step: "restore", Link: string(raw)}, []M{button("ʀᴇꜱᴛᴏʀᴇ", "backup:apply")})
+	return show(fmt.Sprintf("Review the destinations and File Bots before replacing your Auto settings.\nProcessing · %v\nDelivery · %v\nLinks · %s\nFile Bots · %s\nQualities · %s", chatList(candidate.Processing, current.Titles), chatList(candidate.Final, current.Titles), chatList([]int64{candidate.Links}, current.Titles), html.EscapeString(strings.Join(candidate.Helpers, ", ")), strings.Join(candidate.keys(), ", ")), conversation{Step: "restore", Link: string(raw), LinkIndex: current.Revision}, []M{button("ʀᴇꜱᴛᴏʀᴇ", "backup:apply")})
 }
 
 // Policy fields retained for Python backups without separate editor controls.

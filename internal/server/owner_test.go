@@ -60,7 +60,7 @@ func TestNativeExpiredPassword(t *testing.T) {
 func TestReplaceTelegramLinks(t *testing.T) {
 	m := Message{OriginID: -1007, OriginMessage: 99, Text: "😀 t.me/OldName X", TextEntities: json.RawMessage(`[{"offset":3,"length":12,"type":"bold"},{"offset":16,"length":1,"type":"text_link","url":"tg://resolve?domain=OldName"}]`)}
 	m.Markup.Rows = [][]M{{{"text": "Original", "url": "https://t.me/OldName?start=x"}}}
-	method, p, e := rewritePost(m, "OldName", "NewLongName")
+	method, p, e := rewriteMapped(m, []replacementPair{{"OldName", "NewLongName"}})
 	if e != nil || method != "editMessageText" || p["text"] != "😀 t.me/NewLongName X" {
 		t.Fatal(p, e)
 	}

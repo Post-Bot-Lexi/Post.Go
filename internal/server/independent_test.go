@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,58 +8,60 @@ import (
 )
 
 func TestAuditSwitch(t *testing.T) {
-	h := fixture(t)
+	h := newNative(t)
 	h.command("/auto")
 	h.forward(52)
 	h.command("/post")
-	if h.state().Step == "last" {
-		h.forward(90)
-		t.Errorf("after /post, next forward moved old Auto to %s", h.state().Step)
+	if h.ui().Queue != nil {
+		t.Fatal("stale auto input")
 	}
 }
 func TestAuditBootFlood(t *testing.T) {
 	h := fixture(t)
-	h.queue()
-	h.Boot = "new"
+	ctx := t.Context()
 	h.fail = `{"ok":false,"parameters":{"retry_after":60}}`
-	h.calls = nil
-	h.RecoverAuto(t.Context())
-	h.RecoverAuto(t.Context())
-	if len(h.calls) != 1 {
-		t.Fatal("early recovery retry")
+	due := h.notifyCheckpoint(ctx, 7)
+	if due.IsZero() || !h.notifyCheckpoint(ctx, 7).Equal(due) || len(h.calls) != 1 {
+		t.Fatal(h.calls)
 	}
 	h.expireFlood()
-	if _, err := h.inputStore().UpdateOne(t.Context(), M{}, M{"$set": M{"recovery_due": time.Now().Add(-time.Second)}}); err != nil {
+	if _, err := h.DB.Collection("go_review_notices_v1").UpdateOne(ctx, h.taskKey(7), M{"$set": M{"due": time.Now().Add(-time.Second)}}); err != nil {
 		t.Fatal(err)
 	}
-	h.RecoverAuto(t.Context())
-	if len(h.calls) < 2 {
-		t.Errorf("recovery calls=%d boot marked=%v", len(h.calls), h.state().Boot == h.Boot)
+	h.notifyCheckpoint(ctx, 7)
+	h.notifyCheckpoint(ctx, 7)
+	if len(h.calls) != 2 {
+		t.Fatal(h.calls)
 	}
 }
 func TestAuditCancelRunning(t *testing.T) {
-	h := fixture(t)
+	h := newNative(t)
 	h.queue()
-	h.StartAuto = func(context.Context, int64, []Season) error { return nil }
-	h.autoInput(t.Context(), Entry{User: 7}, callback(h.state(), "start"))
+	h.tap("start")
+	if h.ui().Queue.Step != "running" {
+		t.Fatal(h.ui())
+	}
 	h.command("/cancel")
-	if h.state().Step != "cancelled" {
-		t.Errorf("after cancel step=%s", h.state().Step)
+	if h.ui().Queue != nil {
+		t.Fatal("still running")
 	}
 }
 func TestAuditWrongRange(t *testing.T) {
-	h := fixture(t)
+	h := newNative(t)
 	h.command("/auto")
 	h.forward(50)
 	h.forward(40)
-	id := h.next
+	id := h.ui().Mid
+	if h.calls[0].Method != "editMessageText" || h.calls[0].Body["message_id"] != float64(id) {
+		t.Fatal(h.calls)
+	}
 	h.forward(53)
-	if len(h.calls) != 2 || !strings.Contains(fmt.Sprint(h.calls[1].Body["message_ids"]), fmt.Sprint(id)) {
+	if len(h.calls) != 2 || h.calls[0].Method != "editMessageText" || h.calls[0].Body["message_id"] != float64(id) || !strings.Contains(fmt.Sprint(h.calls[0].Body["text"]), "STEP 3/3") || h.calls[1].Method != "deleteMessages" {
 		t.Errorf("validation prompt %d not cleaned when progressing %v", id, h.calls)
 	}
 }
 func TestAuditAutoFailedInput(t *testing.T) {
-	h := fixture(t)
+	h := newNative(t)
 	h.command("/auto")
 	h.command("unrecognizable")
 	if len(h.calls) == 0 {
@@ -99,7 +100,7 @@ func TestAuditLegacyOnly(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	h.RecoverAuto(t.Context())
+	h.legacyNotice(t.Context(), 7)
 	if len(h.calls) == 0 {
 		t.Error("no notification on legacy-only pending task")
 	}
@@ -114,19 +115,20 @@ func TestAuditOtherCommands(t *testing.T) {
 	}
 }
 
-// Preview builds must keep the queue intact while the live runner is absent.
 func TestUnavailableRunnerPreservesQueue(t *testing.T) {
-	h := fixture(t)
+	h := newNative(t)
 	h.queue()
-	before := h.state()
-	h.calls = nil
-	h.autoInput(t.Context(), Entry{User: 7}, callback(before, "start"))
-	after := h.state()
-	if after.Revision != before.Revision || after.Step != "queued" || len(after.Queue) != 1 || after.Queue[0].ID != before.Queue[0].ID || !strings.Contains(fmt.Sprint(h.calls), "unavailable") {
-		t.Fatal(after, h.calls)
+	q := h.ui().Queue
+	q.Config.Helpers = nil
+	if err := h.saveQueue(t.Context(), 7, q); err != nil {
+		t.Fatal(err)
+	}
+	h.tap("start")
+	after := h.ui().Queue
+	if after.Step != "ready" || after.Active != 0 || len(after.Jobs) != 1 || after.Jobs[0].First != q.Jobs[0].First {
+		t.Fatal(after)
 	}
 }
-
 func TestFreshPanelCleanup(t *testing.T) {
 	h := fixture(t)
 	h.command("/start")
