@@ -339,6 +339,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		c.Phase = "deliver"
 	case "probe":
+		if q.Kind == "auto" || q.Kind == "change" {
+			if !x.probeBatch() {
+				return
+			}
+			break
+		}
 		id := x.j.First + int64(c.Index)
 		m, ok := x.call("forwardMessage", M{"from_chat_id": x.j.Chat, "message_id": id, "chat_id": v.User, "disable_notification": true})
 		if !ok {
@@ -902,7 +908,11 @@ func (x *execution) deliver() bool {
 				c.Phase = "episode_progress"
 			}
 		} else if j.First > 0 && !j.Detect {
-			c.Phase = "probe"
+			if len(c.Buffered) > 0 {
+				c.Probe, c.Buffered = c.Buffered[0], c.Buffered[1:]
+			} else {
+				c.Phase = "probe"
+			}
 		}
 	}
 	if c.Pin > 0 {

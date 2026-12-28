@@ -343,6 +343,9 @@ func TestNativeScanRetryAndSkip(t *testing.T) {
 			})
 			h.tap("start")
 			for range 7 {
+				if h.inbox().FindOne(t.Context(), M{"state": "awaiting", "user": 7}).Err() == nil {
+					break
+				}
 				h.advance()
 			}
 			bad = false

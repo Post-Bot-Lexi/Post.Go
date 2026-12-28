@@ -101,6 +101,8 @@ type deliveryCursor struct {
 	Sources                                  []auto.Source
 	Index, Target, Part, Sent, Extra, Offset int
 	Probe                                    []byte
+	Probes                                   []probeSlot `bson:"probes,omitempty"`
+	Buffered                                 [][]byte    `bson:"buffered,omitempty"`
 	Receipts                                 []helpers.Input
 	Links                                    []helpers.Link
 	Progress                                 helpers.Progress

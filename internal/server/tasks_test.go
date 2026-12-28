@@ -41,6 +41,8 @@ func newNative(t *testing.T) *nativeTest {
 		return save(helpers.Progress{Assigned: true})
 	}
 	h.Client = &http.Client{Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		var p M
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			t.Fatal(err)
@@ -501,6 +503,9 @@ func TestRepairPendingAuto(t *testing.T) {
 			}
 			h.tap("start")
 			for range 4 {
+				if h.inbox().FindOne(t.Context(), M{"state": "awaiting", "user": 7}).Err() == nil {
+					break
+				}
 				h.advance()
 			}
 			if h.videos != 0 || h.ui().Mid != id || !strings.Contains(fmt.Sprint(h.calls), "Episode 01 1080p") {
