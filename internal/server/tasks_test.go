@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"io"
 	"net/http"
 	"path"
@@ -397,6 +398,31 @@ func TestNativeAnimeLinks(t *testing.T) {
 				h.tap("done")
 				want = []string{"low", "mid", "high"}
 			} else {
+				// Simulate the source scan and real helper matcher rather than
+				// injecting positional links without provenance.
+				h.collectLinks = func(ctx context.Context, cfg helpers.Config, c *deliveryCursor, save helpers.Save) error {
+					keys := []string{"480", "720", "1080"}
+					if !cfg.Strict || len(cfg.Items) != len(keys) {
+						t.Fatal(cfg)
+					}
+					var replies []session.Post
+					for i := range cfg.Items {
+						cfg.Items[i].Caption = fmt.Sprintf("Episode 01 %sp", keys[i])
+						item := cfg.Items[i]
+						replies = append([]session.Post{{ID: item.ID, Text: fmt.Sprintf("%s https://t.me/FileBot?start=%d", item.Caption, item.ID)}}, replies...)
+					}
+					if err := orderAnimeSources(cfg.Items, keys, cfg.Labels); err != nil {
+						return err
+					}
+					c.Receipts = cfg.Items
+					c.SourceVerified = true
+					var err error
+					c.Links, err = cfg.Match(nil, replies)
+					if err != nil {
+						return err
+					}
+					return save(helpers.Progress{Assigned: true})
+				}
 				h.forward(100)
 				h.forward(102)
 			}
@@ -415,7 +441,7 @@ func TestNativeAnimeLinks(t *testing.T) {
 						if i == 3 {
 							url = "https://example.org/more"
 						}
-						if row[i].(map[string]any)["url"] != url {
+						if !sameLink(fmt.Sprint(row[i].(map[string]any)["url"]), url) {
 							t.Fatal(row)
 						}
 					}
