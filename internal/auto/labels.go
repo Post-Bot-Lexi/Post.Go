@@ -18,8 +18,9 @@ type label struct {
 	re        *regexp.Regexp
 }
 type Labels struct {
-	custom     []label
-	ep, season []*regexp.Regexp
+	correctQuality bool
+	custom         []label
+	ep, season     []*regexp.Regexp
 }
 
 var word = regexp.MustCompile(`^[\pL\pN_ -]+$`)

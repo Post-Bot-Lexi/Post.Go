@@ -50,8 +50,9 @@ func (x *execution) validateAuto() bool {
 	c := &x.c
 	if x.j.Detect {
 		seen := map[string]bool{}
+		scanner := auto.Labels{}.ForEpisodeScan()
 		for _, src := range c.Sources {
-			slot, _ := auto.Parse(src.Caption)
+			slot, _ := scanner.Parse(src.Caption)
 			if slot.Quality != "" {
 				seen[slot.Quality] = true
 			}
@@ -88,6 +89,7 @@ func (x *execution) validateAuto() bool {
 		x.hold("Check the source labels in Auto settings.")
 		return false
 	}
+	labels = labels.ForEpisodeScan()
 	first := 0
 	var season, total int
 	if x.j.SeasonFormat {
@@ -190,7 +192,7 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 		s.finish(ctx, v, "review", M{})
 		return
 	}
-	slot, season := labels.Parse(m.Caption)
+	slot, season := labels.ForEpisodeScan().Parse(m.Caption)
 	if !q.Config.Format.accepts(*m) || slot != row.Missing || season < 0 || season > 0 && row.Season > 0 && season != row.Season {
 		c.Missing = row.Missing
 		p := c.recoveryPanel(v.User, job.Mid, "Check the caption and season. ")

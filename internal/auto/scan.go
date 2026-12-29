@@ -93,6 +93,9 @@ func (l Labels) Parse(s string) (Slot, int) {
 		}
 	}
 	matches := resolution.FindAllString(s, -1)
+	if l.correctQuality {
+		matches = append(matches, bareResolutions(s, len(fields) > 0)...)
+	}
 	if len(l.custom) > 0 {
 		s = strings.ReplaceAll(strings.ReplaceAll(s, "full hd", "fhd"), "ultra hd", "uhd")
 		for _, v := range l.custom {
@@ -116,6 +119,9 @@ func (l Labels) Parse(s string) (Slot, int) {
 			q = "2160"
 		default:
 			q = strings.TrimRightFunc(q, func(r rune) bool { return !unicode.IsDigit(r) })
+		}
+		if l.correctQuality {
+			q = correctedQuality(q)
 		}
 		if slot.Quality != "" && q != slot.Quality {
 			slot.Quality = ""
