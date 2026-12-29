@@ -51,9 +51,6 @@ func TestWebhook(t *testing.T) {
 			t.Fatal(w.Code, v.want)
 		}
 	}
-	if !denial(7)["link_preview_options"].(M)["is_disabled"].(bool) {
-		t.Fatal("preview")
-	}
 	for _, path := range []string{"/alarm-clock", "/api/alarms/list", "/widgets", "/reset"} {
 		w := httptest.NewRecorder()
 		s.Routes().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
@@ -178,5 +175,29 @@ func TestPanelActions(t *testing.T) {
 	a := panelActions(p, 234)
 	if len(a) != 1 || a[0] != "234:root" {
 		t.Fatal(a)
+	}
+}
+
+func TestDefaultNonUserReply(t *testing.T) {
+	got := denial(7)
+	const want = "⛔ Aᴄᴄᴇss ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.\nᴘʟᴇᴀsᴇ ᴄᴏɴᴛᴀᴄᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ.\n~ Lᴇxɪ"
+	if got["text"] != want || got["link_preview_options"].(M)["is_disabled"] != true {
+		t.Fatal(got)
+	}
+	entities := got["entities"].([]M)
+	if len(entities) != 3 || entities[2]["url"] != "https://t.me/lexxiowner" {
+		t.Fatal(entities)
+	}
+	// All characters in this reply occupy one UTF-16 code unit each.
+	for i, kind := range []string{"bold", "italic", "text_link"} {
+		e := entities[i]
+		start, size := e["offset"].(int), e["length"].(int)
+		expected := "Lᴇxɪ"
+		if i == 0 {
+			expected = want
+		}
+		if e["type"] != kind || string([]rune(want)[start:start+size]) != expected {
+			t.Fatal(e)
+		}
 	}
 }

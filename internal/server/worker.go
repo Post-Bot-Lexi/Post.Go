@@ -108,9 +108,19 @@ func plainControls(v M) M {
 	return nil
 }
 func denial(uid int64) M {
-	const msg = "Access is unavailable.\nPlease contact the developer.\n~ Lexi"
-	off := len(utf16.Encode([]rune(msg))) - 4
-	return M{"chat_id": uid, "text": msg, "entities": []M{{"type": "italic", "offset": 0, "length": off + 4}, {"type": "bold", "offset": off, "length": 4}, {"type": "text_link", "offset": off, "length": 4, "url": "https://t.me/lexxiowner"}}, "link_preview_options": M{"is_disabled": true}}
+	const prefix = "⛔ Aᴄᴄᴇss ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.\nᴘʟᴇᴀsᴇ ᴄᴏɴᴛᴀᴄᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ.\n~ "
+	const name = "Lᴇxɪ"
+	off := len(utf16.Encode([]rune(prefix)))
+	size := len(utf16.Encode([]rune(name)))
+	return M{
+		"chat_id": uid, "text": prefix + name,
+		"entities": []M{
+			{"type": "bold", "offset": 0, "length": off + size},
+			{"type": "italic", "offset": off, "length": size},
+			{"type": "text_link", "offset": off, "length": size, "url": "https://t.me/lexxiowner"},
+		},
+		"link_preview_options": M{"is_disabled": true},
+	}
 }
 
 // This builder is for internal controls only. Published keyboards retain
