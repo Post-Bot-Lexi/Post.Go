@@ -180,7 +180,7 @@ func TestPanelActions(t *testing.T) {
 
 func TestDefaultNonUserReply(t *testing.T) {
 	got := denial(7)
-	const want = "⛔ Aᴄᴄᴇss ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.\nᴘʟᴇᴀsᴇ ᴄᴏɴᴛᴀᴄᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ.\n~ Lᴇxɪ"
+	const want = "⛔ Aᴄᴄᴇss Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ.\nPʟᴇᴀsᴇ Cᴏɴᴛᴀᴄᴛ Tʜᴇ Dᴇᴠᴇʟᴏᴘᴇʀ.\n~ Lᴇxɪ"
 	if got["text"] != want || got["link_preview_options"].(M)["is_disabled"] != true {
 		t.Fatal(got)
 	}

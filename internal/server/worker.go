@@ -108,7 +108,7 @@ func plainControls(v M) M {
 	return nil
 }
 func denial(uid int64) M {
-	const prefix = "⛔ Aᴄᴄᴇss ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ.\nᴘʟᴇᴀsᴇ ᴄᴏɴᴛᴀᴄᴛ ᴛʜᴇ ᴅᴇᴠᴇʟᴏᴘᴇʀ.\n~ "
+	const prefix = "⛔ Aᴄᴄᴇss Nᴏᴛ Aᴠᴀɪʟᴀʙʟᴇ.\nPʟᴇᴀsᴇ Cᴏɴᴛᴀᴄᴛ Tʜᴇ Dᴇᴠᴇʟᴏᴘᴇʀ.\n~ "
 	const name = "Lᴇxɪ"
 	off := len(utf16.Encode([]rune(prefix)))
 	size := len(utf16.Encode([]rune(name)))
