@@ -235,12 +235,22 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		if u.Message == nil {
 			return "", nil, nil
 		}
-		return "sendMessage", s.visitor(ctx, v.User), nil
+		method, body := s.visitorRequest(ctx, v.User)
+		return method, body, nil
 	}
 	if m := u.Message; m.privateForward() {
 		ui, err := s.readUI(ctx, v.User)
-		if err != nil || ui.Flow.Step != "post_import" && ui.Flow.Step != "capture" && ui.Flow.Step != "layout_import" && ui.Flow.Step != "batch_media" && ui.Flow.Step != "batch_collect" {
+		if err != nil {
 			return "", nil, err
+		}
+		switch ui.Flow.Step {
+		case "protected":
+			if ui.Flow.Grant.Action != "nonuser_message_settings" || ui.Flow.Grant.Step != "write" {
+				return "", nil, nil
+			}
+		case "post_import", "capture", "layout_import", "batch_media", "batch_collect", "ending:auto_settings:edit", "ending:anime_settings:edit":
+		default:
+			return "", nil, nil
 		}
 		return s.ongoing(ctx, v, m, "", ui.Mid)
 	}
@@ -335,6 +345,12 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 		p["_details"] = action
 		p["message_id"] = mid
 		return "editMessageText", p, nil
+	}
+	if mid > 0 && strings.HasPrefix(action, "ending:") {
+		return s.endingPage(ctx, v.User, mid, action, nil)
+	}
+	if action == "visitor" && mid > 0 {
+		return s.visitorPage(ctx, v.User, mid, false)
 	}
 	if ownerAction(action) {
 		return s.ownerPanel(ctx, v, mid, action, nil, conversation{})
@@ -474,7 +490,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			[]M{button("Anime", "anime_settings"), button("Change", "change_settings")},
 			[]M{button("Ongoing", "ong_settings"), button("Caption", "caption_settings")},
 			[]M{button("MTProto", "mtproto_settings"), button("File Bots", "file_bots_settings")},
-			[]M{button("Chats", "dir:list:0")}, back)
+			[]M{button("Chats", "dir:list:0")}, []M{button("Non-user message", "visitor")}, back)
 	case "post_settings":
 		targets, err := s.postDefaults(ctx, v.User)
 		if err != nil {
@@ -605,6 +621,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		state = "ready"
 		set = p
 	} else if method != "" {
+		savedPreview, _ := p["_savedPreview"].(previewReply)
+		delete(p, "_savedPreview")
 		linkPrompt, _ := p["_linkPrompt"].(string)
 		delete(p, "_linkPrompt")
 		keepPreview, _ := p["_keepPreview"].(bool)
@@ -632,7 +650,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			}
 		}
 		var actions []string
-		if !preview {
+		if !preview && s.Owners[v.User] {
 			actions = panelActions(p, v.Seq)
 		}
 		var out reply
@@ -643,7 +661,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			m, extra, confirmed = s.previewSequence(ctx, v.User, p)
 		} else {
 			// These handlers have already committed a change. Retry only their response.
-			if live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":as:save") || strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":fmt:")) {
+			if savedPreview.Method != "" || live != "" || flow.Step == "protected" || u.Callback != nil && (strings.Contains(u.Callback.Data, ":as:save") || strings.Contains(u.Callback.Data, ":backup:") || strings.Contains(u.Callback.Data, ":owner:") || strings.Contains(u.Callback.Data, ":postop:") || strings.Contains(u.Callback.Data, ":fmt:")) {
 				out = s.nested(ctx, method, p)
 			} else {
 				out = s.api(ctx, method, p)
@@ -687,7 +705,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 						fields["root"] = root
 					}
 					unset := M{"queue": "", "data": "", "closing": "", "linkprompt": "", "notice": ""}
-					preserve := method == "editMessageText" && (live != "" || keepPreview || linkPrompt != "")
+					preserve := method == "editMessageText" && (live != "" || keepPreview || linkPrompt != "" && savedPreview.Method == "" && !(u.Callback != nil && strings.Contains(u.Callback.Data, ":ending:")))
 					if !preserve {
 						unset["preview"] = ""
 						unset["previewextra"] = ""
@@ -730,6 +748,9 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							cleanup = append(cleanup, old.PreviewExtra...)
 						}
 					}
+				}
+				if e == nil && savedPreview.Method != "" {
+					e = s.showReplyPreview(ctx, v.User, m.ID, savedPreview)
 				}
 				if e == nil && linkPrompt != "" {
 					// Link prompts and the draft preview have separate lifetimes.

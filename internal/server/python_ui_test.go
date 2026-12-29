@@ -167,6 +167,12 @@ func TestPythonUI(t *testing.T) {
 						t.Errorf("panel body must be meaningful copy at least 48 characters: %q", got.Text)
 					}
 				}
+				switch name {
+				case "settings":
+					want.Rows = withSharedControl(want.Rows, "visitor")
+				case "settings_auto", "settings_anime", "auto_settings", "anime_settings":
+					want.Rows = withSharedControl(want.Rows, "ending")
+				}
 				if !reflect.DeepEqual(got.Rows, want.Rows) {
 					t.Errorf("rows: %v want %v", got.Rows, want.Rows)
 				}

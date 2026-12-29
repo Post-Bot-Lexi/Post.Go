@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
+
 	"mime/multipart"
 	"strings"
 	"time"
@@ -67,29 +67,8 @@ func (s *Server) setGeneral(ctx context.Context, k string, val any) error {
 }
 
 func (s *Server) visitor(ctx context.Context, uid int64) M {
-	deny := denial(uid)
-	doc, e := s.general(ctx)
-	if e != nil {
-		return deny
-	}
-	if raw, ok := doc["non_user_message"].(bson.D); ok {
-		v := M{}
-		for _, el := range raw {
-			v[el.Key] = el.Value
-		}
-		doc["non_user_message"] = v
-	}
-	switch x := doc["non_user_message"].(type) {
-	case string:
-		if x != "" {
-			return visitorPrompt(uid, x, nil)
-		}
-	case M:
-		if t, ok := x["text"].(string); ok && t != "" {
-			return visitorPrompt(uid, t, x["entities"])
-		}
-	}
-	return deny
+	_, p := s.visitorRequest(ctx, uid)
+	return p
 }
 
 func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action string, m *Message, f conversation) (string, M, error) {
@@ -149,6 +128,9 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		}
 		if !s.trustedPass {
 			if m == nil {
+				if action == "nonuser_message_settings" && mid > 0 {
+					return show("Password required", "Send the owner password within two minutes to change the visitor reply.", []M{button("Back", "visitor")})
+				}
 				return show("Password required", "Send the password within two minutes or use /cancel.")
 			}
 			if m.OriginID != 0 || m.Text == "" || !s.matchesPassword(m.Text) {
@@ -210,36 +192,18 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		}
 		return s.exportData(ctx, v, mid)
 	case "nonuser_message_settings":
-		if g.Step == "write" {
-			if m == nil || strings.TrimSpace(m.Text) == "" {
-				return show("Non-user message", "Send the text that visitors should see when they contact this bot.", []M{button("Back", "root")})
+		if g.Step == "write" && m != nil {
+			raw, err := s.captureReply(m)
+			if err != nil {
+				return show("Non-user message", "Send one text message, photo, video, GIF or file with its caption and buttons.", []M{button("Back", "visitor")})
 			}
-			var entities []M
-			if len(m.TextEntities) > 0 && json.Unmarshal(m.TextEntities, &entities) != nil {
-				return stop("The message formatting could not be saved.")
+			if err = s.setGeneral(ctx, "non_user_message", M{"content": raw, "text": m.Text}); err != nil {
+				return "", nil, err
 			}
-			if e := s.setGeneral(ctx, "non_user_message", M{"text": m.Text, "entities": entities}); e != nil {
-				return "", nil, e
-			}
-			out := s.ownerHome(uid)
-			out["message_id"] = mid
-			out["_flow"] = conversation{}
-			return "editMessageText", out, nil
-		}
-		doc, e := s.general(ctx)
-		if e != nil {
-			return "", nil, e
-		}
-		var saved struct{ Text string }
-		raw, _ := json.Marshal(doc["non_user_message"])
-		if json.Unmarshal(raw, &saved) != nil {
-			_ = json.Unmarshal(raw, &saved.Text)
-		}
-		if saved.Text == "" {
-			saved.Text = fmt.Sprint(denial(uid)["text"])
+			return s.visitorPage(ctx, uid, mid, true)
 		}
 		g.Step = "write"
-		return show("Non-user message", "Current Message:\n"+html.EscapeString(saved.Text)+"\n\nEdit the reply shown to people who do not have access.", []M{button("Back", "root")})
+		return show("Non-user message", "Send or forward one new reply with its formatting, media and buttons.", []M{button("Back", "visitor")})
 	}
 	return stop("This action requires a verified Telegram account.")
 }

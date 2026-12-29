@@ -127,6 +127,19 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 		}
 		p = autoPrompt(uid, body)
 		p["_details"] = action
+	case "remove":
+		if len(parts) != 5 {
+			return nil, errors.New("invalid season")
+		}
+		n, err := strconv.Atoi(parts[4])
+		if err != nil || n < 1 || strconv.Itoa(n) != parts[4] {
+			return nil, errors.New("invalid season number")
+		}
+		_, err = s.DB.Collection("chats").UpdateOne(ctx, M{"_id": id}, M{"$unset": M{"seasons." + parts[4]: ""}})
+		if err != nil {
+			return nil, err
+		}
+		return s.directoryPage(ctx, uid, mid, fmt.Sprintf("dir:view:%d:%d", offset, id))
 	case "view":
 		rows, e := s.directory(ctx, M{"_id": id}, 1)
 		if e != nil || len(rows) == 0 {
@@ -134,12 +147,36 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 		}
 		r := rows[0]
 		body := fmt.Sprintf("%s · %d\n%s\nReview this chat or update its saved season message.", r.Name, id, r.Link)
+		var numbers []int
 		for k, v := range r.Seasons {
-			if v.Expires > time.Now().Unix() {
-				body += fmt.Sprintf("\nSeason %s · Message %d", k, v.Message)
+			if n, err := strconv.Atoi(k); err == nil && n > 0 && v.Expires > time.Now().Unix() && v.Message > 0 {
+				numbers = append(numbers, n)
 			}
 		}
-		p = panel(uid, "Chat details", html.EscapeString(body), []M{button("Edit chat", fmt.Sprintf("dir:edit:%d:%d", offset, id))}, []M{button("Update season", fmt.Sprintf("dir:season:%d:%d", offset, id))}, []M{button("Back", fmt.Sprintf("dir:list:%d", offset))})
+		slices.Sort(numbers)
+		rowsUI := [][]M{{button("Edit chat", fmt.Sprintf("dir:edit:%d:%d", offset, id))}}
+		seasonRoute := fmt.Sprintf("dir:season:%d:%d", offset, id)
+		if len(numbers) == 0 {
+			rowsUI = append(rowsUI, []M{button("Add details", seasonRoute)})
+		} else {
+			controls := []M{button("Update season", seasonRoute)}
+			for _, n := range numbers {
+				body += fmt.Sprintf("\nSeason %d · Message %d", n, r.Seasons[strconv.Itoa(n)].Message)
+				label := "Remove"
+				if len(numbers) > 1 {
+					label = fmt.Sprintf("Remove season %d", n)
+				}
+				remove := button(label, fmt.Sprintf("dir:remove:%d:%d:%d", offset, id, n))
+				if len(numbers) == 1 {
+					controls = append(controls, remove)
+				} else {
+					rowsUI = append(rowsUI, []M{remove})
+				}
+			}
+			rowsUI = append(rowsUI, controls)
+		}
+		rowsUI = append(rowsUI, []M{button("Back", fmt.Sprintf("dir:list:%d", offset))})
+		p = panel(uid, "Chat details", html.EscapeString(body), rowsUI...)
 		p["link_preview_options"] = M{"is_disabled": true}
 	case "list":
 		rows, count, e := readPage[directoryChat](ctx, s.DB.Collection("chats"), M{"key": M{"$exists": true}}, bson.D{{Key: "_id", Value: 1}}, M{"name": 1}, int64(offset), 8)

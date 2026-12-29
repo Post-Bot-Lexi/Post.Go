@@ -436,6 +436,32 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if q.Kind == "anime" {
 			c.Phase = "deliver"
 		}
+	case "ending":
+		targets := x.j.Final
+		if len(targets) == 0 {
+			targets = q.Config.Final
+		}
+		if c.Target >= len(targets) {
+			x.hold("Check the final destinations.")
+			return
+		}
+		method, body, err := replayReply(q.Ending, targets[c.Target])
+		if err != nil {
+			x.hold("Check the saved last message.")
+			return
+		}
+		if _, ok := x.call(method, body); !ok {
+			return
+		}
+		c.Sent++
+		c.Target++
+		if c.Target == len(targets) {
+			c.Target = 0
+			c.Phase = "report"
+			if q.Kind == "auto" && x.j.Ongoing != nil {
+				c.Phase = "ongoing"
+			}
+		}
 	case "ongoing":
 		route := x.j.Ongoing
 		if route == nil || c.LastPoster <= 0 || c.Target >= len(route.Destinations) {
@@ -890,6 +916,9 @@ func (x *execution) deliver() bool {
 		}
 		if c.Index == n {
 			c.Phase = "report"
+			if q.Kind == "anime" && q.Ending != "" {
+				c.Phase = "ending"
+			}
 			if (strings.HasPrefix(q.Kind, "copy_") || q.Kind == "change") && j.First == 0 {
 				c.Index = 0
 				c.Phase = "clear_direct"
@@ -1172,7 +1201,10 @@ func (x *execution) publish() bool {
 			c.Target++
 			if c.Target == len(targets) {
 				c.Phase = "report"
-				if x.j.Ongoing != nil {
+				if x.q.Ending != "" {
+					c.Target = 0
+					c.Phase = "ending"
+				} else if x.j.Ongoing != nil {
 					c.Target = 0
 					c.Phase = "ongoing"
 				}

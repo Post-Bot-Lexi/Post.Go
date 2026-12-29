@@ -67,6 +67,7 @@ func (q *workQueue) version() queueVersion { return queueVersion{q.Revision, q.A
 var errQueueChanged = errors.New("queue changed")
 
 type workQueue struct {
+	Ending           string `bson:"ending,omitempty"`
 	expected         queueVersion
 	Boot, Resume     string
 	Home             bool
@@ -615,6 +616,9 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		if json.Unmarshal(raw, &q.Config) != nil {
 			finish("review")
 			return true
+		}
+		if cmd == "anime" || cmd == "auto" {
+			q.Ending, _ = d["shared_last_message"].(string)
 		}
 		q.Config.Titles = chatTitles(d)
 		q.newJob()

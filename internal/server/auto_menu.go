@@ -158,6 +158,7 @@ func autoRoot(uid int64, rev int) M {
 	rows.pairs(buttons)
 	rows = append(rows, []M{button("View Settings", "as:view"), button("Import / Export", "as:backup")})
 	rows.add("Reset Defaults", "as:defaults")
+	rows.add("Last message", "ending:auto_settings:view")
 	rows.add("Back", "settings")
 	return settingsPanel(uid, "Auto settings", fmt.Sprintf("Revision %d · Changes apply to newly queued tasks.", rev), rows...)
 }

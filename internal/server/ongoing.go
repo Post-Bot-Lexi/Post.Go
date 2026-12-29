@@ -145,6 +145,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 	if !s.Owners[uid] {
 		return "", nil, nil
 	}
+	if m != nil && strings.HasPrefix(f.Step, "ending:") {
+		return s.endingPage(ctx, uid, mid, f.Step, m)
+	}
 	if strings.HasPrefix(f.Step, "dir:season:") && m != nil {
 		return s.seasonInput(ctx, uid, mid, f.Step, m)
 	}

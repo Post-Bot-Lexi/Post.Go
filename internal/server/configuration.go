@@ -197,6 +197,9 @@ func (s *Server) configPanel(ctx context.Context, uid int64, key, note string) (
 	if key == "file_bots_settings" && len(keys) == 2 && hasSetting(doc["links_chat"]) {
 		rows = append(rows, []M{button("Delivery chats", "via:file_bots_settings")})
 	}
+	if key == "auto_settings" || key == "anime_settings" {
+		rows = append(rows, []M{button("Last message", "ending:"+key+":view")})
+	}
 	rows = append(rows, []M{button("Back", "settings")})
 	return settingsPanel(uid, title, body, rows...), nil
 }

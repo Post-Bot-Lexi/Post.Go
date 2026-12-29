@@ -109,6 +109,11 @@ func TestSettingsPythonSnapshots(t *testing.T) {
 			if got.Text != want.Text {
 				t.Errorf("%s text %q want %q", name, got.Text, want.Text)
 			}
+			if name == "auto" || name == "anime" || name == "as:root" {
+				want.Rows = withSharedControl(want.Rows, "ending")
+			} else if name == "settings" {
+				want.Rows = withSharedControl(want.Rows, "visitor")
+			}
 			if !reflect.DeepEqual(got.Rows, want.Rows) {
 				t.Errorf("%s rows %v want %v", name, got.Rows, want.Rows)
 			}
