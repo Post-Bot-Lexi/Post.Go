@@ -44,6 +44,7 @@ type jobInput struct {
 	Edit                                         *postEdit
 	CoverOnly                                    bool
 	Batch                                        bool
+	QualityRangeSet                              bool
 	LegacyID                                     string
 	LegacyUpdated                                time.Time
 	Snapshot                                     *taskSettings
@@ -313,7 +314,12 @@ func (q *workQueue) view(uid int64, note string) M {
 		if q.Kind == "change" {
 			title = "Source messages"
 			body = "Forward the FIRST and LAST message from the same source chat for automatic Range processing. Direct (non-forwarded) posts automatically process One by One. Use /cancel to stop."
-			body = "SOURCE MESSAGES\n" + body
+			if j.Detect && !j.SeasonFormat {
+				add("Expected qualities", "quality_setup")
+				back()
+			} else {
+				body = "SOURCE MESSAGES\n" + body
+			}
 		}
 	case "stream":
 		body = "Send the next post to deliver it immediately, or use /done to finish."
@@ -1137,6 +1143,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					note = "Choose a valid range in ascending order."
 				} else {
 					j.Shift = shift
+					j.QualityRangeSet = true
 					j.FromQuality = slices.Index(names, parts[0])
 					j.ToQuality = slices.Index(names, parts[1])
 					if q.Step == "quality_setup" {

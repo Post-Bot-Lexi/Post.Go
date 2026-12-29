@@ -490,7 +490,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 			[]M{button("Anime", "anime_settings"), button("Change", "change_settings")},
 			[]M{button("Ongoing", "ong_settings"), button("Caption", "caption_settings")},
 			[]M{button("MTProto", "mtproto_settings"), button("File Bots", "file_bots_settings")},
-			[]M{button("Chats", "dir:list:0")}, []M{button("Non-user message", "visitor")}, back)
+			[]M{button("Chats", "dir:list:0"), button("Non Users", "visitor")}, back)
 	case "post_settings":
 		targets, err := s.postDefaults(ctx, v.User)
 		if err != nil {

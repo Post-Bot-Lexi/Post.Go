@@ -144,8 +144,19 @@ func TestEpisodeScanDoesNotRequireTitle(t *testing.T) {
 // the exact comparison of every original button, style and position.
 func withSharedControl(rows [][][2]string, control string) [][][2]string {
 	label := "ʟᴀꜱᴛ ᴍᴇꜱꜱᴀɢᴇ"
-	if control == "visitor" {
-		label = "ɴᴏɴ-ᴜꜱᴇʀ ᴍᴇꜱꜱᴀɢᴇ"
+	if control == "visitor" || control == "delivery" {
+		anchor := "ᴅᴇʟɪᴠᴇʀʏ"
+		if control == "visitor" {
+			anchor = "ᴄʜᴀᴛꜱ"
+			label = "ɴᴏɴ ᴜꜱᴇʀꜱ"
+		}
+		for i, row := range rows {
+			if len(row) == 1 && row[0][0] == anchor {
+				rows[i] = append(row, [2]string{label, ""})
+				break
+			}
+		}
+		return rows
 	}
 	i := len(rows)
 	if i > 0 && len(rows[i-1]) > 0 && rows[i-1][0][0] == "❮❮ ʙᴀᴄᴋ" {

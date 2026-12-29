@@ -50,16 +50,30 @@ func (x *execution) validateAuto() bool {
 	c := &x.c
 	if x.j.Detect && x.q.Kind != "auto" && !x.j.SeasonFormat {
 		seen := map[string]bool{}
-		scanner := auto.Labels{}.ForEpisodeScan()
-		for _, src := range c.Sources {
-			slot, _ := scanner.Parse(src.Caption)
-			if slot.Quality != "" {
-				seen[slot.Quality] = true
+		names := []string{"480", "720", "1080", "2160"}
+		// An explicit range is an expectation, including qualities absent from every source.
+		if x.j.QualityRangeSet || x.j.ToQuality > 0 {
+
+			if x.j.FromQuality < 0 || x.j.FromQuality > x.j.ToQuality || x.j.ToQuality >= len(names) {
+				x.hold("Check the selected quality range.")
+				return false
+			}
+
+			for _, key := range names[x.j.FromQuality : x.j.ToQuality+1] {
+				seen[key] = true
+			}
+		} else {
+			scanner := auto.Labels{}.ForEpisodeScan()
+			for _, src := range c.Sources {
+				slot, _ := scanner.Parse(src.Caption)
+				if slot.Quality != "" {
+					seen[slot.Quality] = true
+				}
 			}
 		}
 		if len(seen) > 0 {
 			c.Detected = nil
-			for _, key := range []string{"480", "720", "1080", "2160"} {
+			for _, key := range names {
 				if !seen[key] {
 					continue
 				}
@@ -112,6 +126,8 @@ func (x *execution) validateAuto() bool {
 		}
 		season, _ = strconv.Atoi(details.Season)
 		total, _ = strconv.Atoi(details.Episodes)
+	} else if x.q.Kind == "change" {
+		_, season = labels.Parse(decodePost(x.j.Cover).Caption)
 	}
 	if err := checkSeriesSources(c.Sources); err != nil {
 		c.Phase = "scan_error"
@@ -120,7 +136,7 @@ func (x *execution) validateAuto() bool {
 	}
 	for _, src := range c.Sources {
 		slot, n := labels.Parse(src.Caption)
-		if (x.q.Kind == "auto" || x.j.SeasonFormat) && (n > 0 && season != n || total > 0 && slot.Episode > total) {
+		if season < 0 || n < 0 || season > 0 && n > 0 && season != n || total > 0 && slot.Episode > total {
 			c.Phase = "scan_error"
 			x.pauseForInput("", 0)
 			return false
@@ -144,7 +160,7 @@ func (x *execution) validateAuto() bool {
 	}
 	items, e := scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys, f.ScanBatch, f.ScanWorkers)
 	if e != nil {
-		slot, season, ok := missingSlot(labels, c.Sources, keys)
+		slot, sourceSeason, ok := missingSlot(labels, c.Sources, keys)
 		if !ok {
 			c.Phase = "scan_error"
 			x.pauseForInput("", 0)
@@ -152,11 +168,7 @@ func (x *execution) validateAuto() bool {
 		}
 		c.Phase = "validate"
 		c.Missing = slot
-		if season == 0 && (x.q.Kind == "auto" || x.j.SeasonFormat) {
-			details, _ := caption.Parse(decodePost(x.j.Cover).Caption)
-			season, _ = strconv.Atoi(details.Season)
-		}
-		x.pauseForInput("", season)
+		x.pauseForInput("", max(season, sourceSeason))
 		return false
 	}
 	for _, i := range items {

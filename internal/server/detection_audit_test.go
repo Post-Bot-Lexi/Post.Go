@@ -1,9 +1,11 @@
 package server
 
 import (
+	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
+	"strings"
 	"testing"
 )
 
@@ -80,5 +82,57 @@ func TestAuditAutoSeasonAndMissingQualityBeforeDelivery(t *testing.T) {
 		if p.Phase != "scan_error" && p.Phase != "validate" {
 			t.Fatal(p)
 		}
+	}
+}
+
+func TestChangeDetectionBeforeDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, caption, quality string
+		last                   int
+		want                   int
+	}{
+		{"details season", "Example\nSeason: 2\nEpisodes: 1", "", 102, 0},
+		{"details incomplete", "Example\nSeason: 1\nEpisodes: 1", "", 101, 0},
+		{"template season", "Season: 2\nEpisode {count} {quality}", "", 102, 0},
+		{"explicit missing", "Episode {count} {quality}", "480 1080", 101, 0},
+		{"explicit 480 only", "Episode {count} {quality}", "480 480", 101, 0},
+		{"explicit complete", "Episode {count} {quality}", "480 720", 101, 2},
+		{"automatic subset", "Episode {count} {quality}", "", 101, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newNative(t)
+			h.sourceSeason = 1
+			h.command("/change")
+			h.dispatch(M{"photo": []M{{"file_id": "cover"}}, "caption": tc.caption})
+			if tc.quality != "" {
+				if !strings.Contains(fmt.Sprint(h.calls), ":quality_setup") {
+					t.Fatal("missing quality range button")
+				}
+				h.tap("quality_setup")
+				h.command(tc.quality)
+			}
+			h.forward(100)
+			h.forward(tc.last)
+			h.tap("start")
+			if tc.want > 0 {
+				h.drain()
+			} else {
+				for range 12 {
+					if h.inbox().FindOne(t.Context(), M{"state": "awaiting", "user": 7}).Err() == nil || h.videos > 0 {
+						break
+					}
+					h.advance()
+				}
+				if h.videos == 0 {
+					p := h.paused()
+					if p.Phase != "scan_error" && p.Phase != "validate" {
+						t.Fatal(p.Phase)
+					}
+				}
+			}
+			if h.videos != tc.want {
+				t.Fatalf("delivered %d, expected %d", h.videos, tc.want)
+			}
+		})
 	}
 }
