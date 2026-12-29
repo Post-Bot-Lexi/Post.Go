@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,7 +32,7 @@ type Config struct {
 	Bots                               []string
 	Items                              []Input
 	Labels                             auto.Labels
-	Strict                             bool
+	Strict, Movie                      bool
 	PromptTimeout, CountTimeout, Delay time.Duration
 }
 type Link struct {
@@ -387,10 +386,10 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 				return nil, errors.New("invalid saved allocation")
 			}
 			assigned[idx] = true
-			slot, s := c.Labels.Parse(c.Items[idx].Caption)
+			slot, s := c.Labels.ForEpisodeScan().Parse(c.Items[idx].Caption)
 			k := key{slot, bot}
 			_, exists := expected[k]
-			if c.Strict && (exists || slot.Episode == 0 || slot.Quality == "") {
+			if c.Strict && (exists || !c.Movie && slot.Episode <= 0 || c.Movie && (slot.Episode != 0 || s != 0) || slot.Quality == "") {
 				return nil, errors.New("source labels missing or ambiguous")
 			}
 			expected[k] = idx
@@ -405,62 +404,57 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 	seen := map[string]int{}
 	ids := map[int64]bool{}
 	for _, p := range posts {
-		name, link := "", ""
-		for _, raw := range append(slices.Clone(p.Links), urlText.FindAllString(p.Text, -1)...) {
-			if !strings.Contains(strings.ToLower(raw), "?start=") {
-				continue
-			}
-			parts := deep.FindStringSubmatch(raw)
-			if len(parts) != 3 || !slices.ContainsFunc(c.Bots, func(b string) bool { return strings.EqualFold(b, parts[1]) }) {
-				return nil, fmt.Errorf("post %d has an unapproved link", p.ID)
-			}
-			name = strings.ToLower(parts[1])
-			norm := "https://t.me/" + name + "?start=" + parts[2]
-			if link != "" && link != norm {
-				return nil, fmt.Errorf("post %d has multiple links", p.ID)
-			}
-			link = norm
+		decoded, err := c.Decode(p)
+		if err != nil {
+			return nil, err
 		}
-		if link == "" {
+		if len(decoded) == 0 {
 			continue
 		}
-		if manual {
-			name = ""
-		}
-		idx := 0
-		if c.Strict {
-			slot, s := c.Labels.Parse(urlText.ReplaceAllString(p.Text, ""))
-			var ok bool
-			idx, ok = expected[key{slot, name}]
-			if !ok || s != 0 && season[idx] != 0 && season[idx] != s {
-				return nil, fmt.Errorf("unmatched labels on post %d", p.ID)
-			}
-		} else {
-			if _, dup := seen[link]; dup {
-				continue
-			}
-			q := byBot[name]
-			if len(q) == 0 {
-				return nil, fmt.Errorf("unexpected reply %d", p.ID)
-			}
-			idx = q[0]
-			byBot[name] = q[1:]
-		}
-		if old, ok := seen[link]; ok && old != idx {
-			return nil, fmt.Errorf("post %d reuses a different episode link", p.ID)
-		}
-		if result[idx].URL == link {
-			continue
-		}
-		if result[idx].URL != "" || p.ID <= 0 || ids[p.ID] {
-			return nil, fmt.Errorf("conflicting File Bot post %d", p.ID)
+		if p.ID <= 0 || ids[p.ID] {
+			return nil, errors.New("duplicate File Bot post")
 		}
 		ids[p.ID] = true
-		seen[link] = idx
-		if !c.Strict && c.Items[idx].Caption != "" {
-			p.Text += "\n" + c.Items[idx].Caption
+		for _, entry := range decoded {
+			name, link := entry.Bot, "https://t.me/"+entry.Bot+"?start="+strings.SplitN(entry.URL, "=", 2)[1]
+			if manual {
+				name = ""
+			}
+			idx := 0
+			if c.Strict {
+				slot, s := entry.Slot, entry.Season
+				var ok bool
+				idx, ok = expected[key{slot, name}]
+				if !ok || s != 0 && season[idx] != 0 && season[idx] != s {
+					return nil, fmt.Errorf("unmatched labels on post %d", p.ID)
+				}
+			} else {
+				if _, dup := seen[link]; dup {
+					continue
+				}
+				q := byBot[name]
+				if len(q) == 0 {
+					return nil, fmt.Errorf("unexpected reply %d", p.ID)
+				}
+				idx = q[0]
+				byBot[name] = q[1:]
+			}
+			if old, ok := seen[link]; ok && old != idx {
+				return nil, fmt.Errorf("post %d reuses a different episode link", p.ID)
+			}
+			if result[idx].URL == link {
+				continue
+			}
+			if result[idx].URL != "" {
+				return nil, fmt.Errorf("conflicting File Bot post %d", p.ID)
+			}
+
+			seen[link] = idx
+			if !c.Strict && c.Items[idx].Caption != "" {
+				p.Text += "\n" + c.Items[idx].Caption
+			}
+			result[idx] = Link{c.Items[idx].ID, p.ID, link, p.Text}
 		}
-		result[idx] = Link{c.Items[idx].ID, p.ID, link, p.Text}
 	}
 	for i, item := range result {
 		if item.URL == "" {

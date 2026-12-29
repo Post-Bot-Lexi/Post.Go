@@ -64,6 +64,9 @@ func animeProcessDetails(j jobInput, number int, status string) string {
 		}
 		if season == "" && strings.TrimSpace(parsed.Season) != "" {
 			season = "Season " + strings.TrimSpace(parsed.Season)
+			if parsed.Movie {
+				season = "Movie: " + parsed.Season
+			}
 		}
 		if countToken == "" {
 			if match := animeCountToken.FindStringSubmatch(text); len(match) > 0 {
@@ -110,7 +113,9 @@ func animeProcessDetails(j jobInput, number int, status string) string {
 	if countToken == "" {
 		lines[len(lines)-1] = "Count variable: None"
 	}
-	if countToken != "" {
+	if j.Movie {
+		lines = lines[:len(lines)-1]
+	} else if countToken != "" {
 		lines = append(lines, fmt.Sprintf("Starting episode: %d", countStart))
 	} else {
 		lines = append(lines, "Episode numbering: detected link IDs")
@@ -223,6 +228,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	q.useSnapshot(row.Progress.Job)
 	x := execution{s, ctx, v, q, row.Progress, q.Jobs[row.Progress.Job]}
 	c := &x.c
+	c.Movie = x.j.Movie
 	if len(c.Detected) > 0 {
 		q.Config.Format.Qualities = c.Detected
 	}
@@ -560,6 +566,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			start := c.Offset + 1
 			end := c.Offset + len(c.Order)/max(1, len(q.Config.Format.Qualities))
 			report = fmt.Sprintf("AUTO · TASK %d\n%s\n✨ Posted episodes %d–%d in order.", c.Job+1, queueName(x.j.Cover, 120, "Auto"), start, end)
+			if x.j.Movie {
+				report = fmt.Sprintf("AUTO · TASK %d\n%s\n✨ Movie delivered with %d quality links.", c.Job+1, queueName(x.j.Cover, 120, "Movie"), len(c.Links))
+			}
 			if remaining := len(q.Jobs) - c.Job - 1; remaining > 0 {
 				report += fmt.Sprintf("\nQueue: %d pending · 0 need attention.", remaining)
 			} else {
@@ -732,7 +741,15 @@ func (x *execution) deliver() bool {
 				p["cover"] = cover.Photo[len(cover.Photo)-1].ID
 			}
 		}
-		if q.Kind == "auto" || q.Kind == "change" && j.SeasonFormat && j.First > 0 {
+		if q.Kind == "change" && j.Movie && j.First == 0 {
+			row, err := q.Config.movieQuality(&j, &src)
+			if err != nil {
+				x.hold("Check the movie quality.")
+				return false
+			}
+			q.Config.Format.Qualities = []quality{row}
+		}
+		if q.Kind == "auto" || q.Kind == "change" && j.SeasonFormat && (j.First > 0 || j.Movie) {
 			if src.Document != nil && src.Video == nil {
 				method = "sendDocument"
 				p = M{"chat_id": dest, "document": src.Document.ID}
@@ -746,7 +763,7 @@ func (x *execution) deliver() bool {
 				return false
 			}
 		}
-		if q.Kind == "change" && (!j.SeasonFormat || j.First == 0) {
+		if q.Kind == "change" && !j.Movie && (!j.SeasonFormat || j.First == 0) {
 			caption, entities := cover.Caption, cover.Entities
 			if caption == "" {
 				caption, entities = cover.Text, cover.TextEntities
@@ -778,7 +795,7 @@ func (x *execution) deliver() bool {
 			}
 		}
 	}
-	if q.Kind == "anime" && c.Index >= j.Intro {
+	if q.Kind == "anime" && (c.Index >= j.Intro || j.Movie) {
 		if len(c.Links) > 0 && j.applyLinks(&src, ordinal, c.Links) != nil {
 			x.hold("Check generated links.")
 			return false
@@ -787,7 +804,7 @@ func (x *execution) deliver() bool {
 		if text == "" {
 			text, raw = src.Caption, src.Entities
 		}
-		if formatToken.MatchString(text) {
+		if !j.Movie && formatToken.MatchString(text) {
 			position, stage := j.qualityPosition(ordinal)
 			value, ents, e := expandPost(text, raw, position, stage)
 			if e != nil {
@@ -979,7 +996,7 @@ func (x *execution) links() error {
 		source = cfg.Processing[0]
 	}
 	labels, _ := cfg.Format.labels()
-	input := helpers.Config{Strict: x.q.Kind == "auto", Labels: labels, Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
+	input := helpers.Config{Strict: x.q.Kind == "auto" || x.j.Movie, Movie: x.j.Movie, Labels: labels, Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
 	if x.q.Kind == "auto" {
 		input.PromptTimeout = time.Duration(cfg.Format.PromptTimeout) * time.Second
 		input.CountTimeout = time.Duration(cfg.Format.CountTimeout) * time.Second
@@ -1015,7 +1032,39 @@ func (x *execution) links() error {
 			if len(x.j.Keys) == 0 || len(input.Items) == 0 || len(input.Items)%len(x.j.Keys) != 0 {
 				return errors.New("incomplete video range")
 			}
+			if x.j.Movie {
+				var details caption.Details
+				for _, raw := range x.j.Posts {
+					m := decodePost(raw)
+					details, _ = caption.Parse(m.Text + m.Caption)
+					if details.Movie {
+						break
+					}
+				}
+				var sources []auto.Source
+				byID := map[int64]helpers.Input{}
+				for _, item := range input.Items {
+					sources = append(sources, auto.Source{Chat: source, ID: item.ID, Caption: item.Caption})
+					byID[item.ID] = item
+				}
+				order, e := movieOrder(labels, sources, x.j.Keys, details)
+				if e != nil {
+					return e
+				}
+				for i, id := range order {
+					input.Items[i] = byID[id]
+				}
+			}
+			if !x.j.Movie {
+				if err := orderAnimeSources(input.Items, x.j.Keys, labels); err != nil {
+					return err
+				}
+			}
 			x.c.Receipts = input.Items
+		}
+		if x.q.Kind == "anime" && len(input.Items) > 0 {
+			slot, _ := labels.ForEpisodeScan().Parse(input.Items[0].Caption)
+			input.Strict = x.j.Movie || slot.Episode != 0 || slot.Quality != ""
 		}
 		if x.c.Phase == "recheck" {
 			first, last := x.c.CheckFirst, x.c.CheckLast
@@ -1083,7 +1132,10 @@ func (x *execution) publish() bool {
 	if c.Part == 0 && f.ShowSeason != nil && !*f.ShowSeason {
 		c.Part = 1
 	}
-	if c.Part == 2 && f.ShowEpisode != nil && !*f.ShowEpisode {
+	if !x.j.Movie && c.Part == 2 && f.ShowEpisode != nil && !*f.ShowEpisode {
+		c.Part = 3
+	}
+	if x.j.Movie && c.Part == 1 {
 		c.Part = 3
 	}
 	var e error
@@ -1103,7 +1155,12 @@ func (x *execution) publish() bool {
 	case 2:
 		method = "sendMessage"
 		p = M{"chat_id": dest}
-		e = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0, c.Offset)
+		if x.j.Movie {
+			_, p["text"] = moviePoster(cover)
+			p["parse_mode"] = "HTML"
+		} else {
+			e = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0, c.Offset)
+		}
 	case 3:
 		var row []M
 		for i, quality := range f.Qualities {
@@ -1112,7 +1169,7 @@ func (x *execution) publish() bool {
 		}
 		e = cfg.applyFormat(p, cover, "poster", c.Offset+c.Index, 0, c.Offset)
 		p["show_caption_above_media"] = f.Above
-		if f.PosterPhoto != "" {
+		if !x.j.Movie && f.PosterPhoto != "" {
 			p["photo"] = f.PosterPhoto
 		}
 		var rows [][]M
@@ -1125,7 +1182,7 @@ func (x *execution) publish() bool {
 			rows = append(rows, row[:k])
 			row = row[k:]
 		}
-		if f.Poster != nil {
+		if !x.j.Movie && f.Poster != nil {
 			rows = append(rows, f.Poster.Buttons...)
 		}
 		p["reply_markup"] = M{"inline_keyboard": rows}
@@ -1168,7 +1225,11 @@ func (x *execution) publish() bool {
 	}
 	switch c.Part {
 	case 0, 2:
-		c.Part++
+		if c.Part == 2 && x.j.Movie {
+			c.Part = 6
+		} else {
+			c.Part++
+		}
 	case 1:
 		c.Part = 2
 		if len(f.SeasonExtras) > 0 {
@@ -1176,7 +1237,11 @@ func (x *execution) publish() bool {
 		}
 	case 3:
 		c.Part = 6
-		if len(f.EpisodeExtras) > 0 {
+		if x.j.Movie {
+			if _, extra := moviePoster(cover); extra != "" {
+				c.Part = 2
+			}
+		} else if len(f.EpisodeExtras) > 0 {
 			c.Part = 5
 		}
 	case 4:

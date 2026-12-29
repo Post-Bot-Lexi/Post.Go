@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// ForEpisodeScan returns a copy. Link parsing, saved custom labels and
-// template rendering must not inherit episode-caption corrections.
+// ForEpisodeScan enables corrections for source and link matching on a copy.
+// Saved aliases and template rendering retain their original values.
 func (l Labels) ForEpisodeScan() Labels {
 	l.correctQuality = true
 	return l

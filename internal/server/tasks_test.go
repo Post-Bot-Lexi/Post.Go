@@ -19,6 +19,7 @@ type nativeTest struct {
 	failAt  int
 	failure string
 	videos  int
+	movie   bool
 }
 
 func newNative(t *testing.T) *nativeTest {
@@ -66,6 +67,9 @@ func newNative(t *testing.T) *nativeTest {
 		case "forwardMessage":
 			id := int(p["message_id"].(float64))
 			result = M{"message_id": h.next, "video": M{"file_id": fmt.Sprintf("file%d", id)}, "caption": fmt.Sprintf("Episode 01 %dp", []int{480, 720, 1080}[id%100]), "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Original Label", "url": "https://example.org"}}}}}
+			if h.movie {
+				result.(M)["caption"] = []string{"1080p", "490p", "700"}[id%100]
+			}
 		case "getChat":
 			result = M{"id": p["chat_id"], "type": "channel"}
 		case "getChatMember":

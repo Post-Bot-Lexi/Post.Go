@@ -90,6 +90,17 @@ func (x *execution) validateAuto() bool {
 		return false
 	}
 	labels = labels.ForEpisodeScan()
+	if x.j.Movie {
+		details, err := caption.Parse(decodePost(x.j.Cover).Caption)
+		order, e := movieOrder(labels, c.Sources, keys, details)
+		if err != nil || e != nil || c.Gap {
+			c.Phase = "scan_error"
+			x.pauseForInput("", 0)
+			return false
+		}
+		c.Order, c.Offset, c.Index, c.Sources, c.Phase = order, 0, 0, nil, "deliver"
+		return true
+	}
 	first := 0
 	var season, total int
 	if x.j.SeasonFormat {
@@ -232,6 +243,9 @@ func linkRequest(n, total int) string {
 func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query M, c deliveryCursor, job jobInput, m *Message) {
 	keys := job.Keys
 	if q.Kind == "auto" {
+		if len(c.Detected) > 0 {
+			q.Config.Format.Qualities = c.Detected
+		}
 		keys = q.Config.keys()
 	}
 	if len(keys) == 0 || len(c.Receipts) == 0 || len(c.Receipts)%len(keys) != 0 {
@@ -242,7 +256,7 @@ func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query 
 	job.Repeat = len(c.Receipts) / len(keys)
 	job.Manual = c.Resolved
 	labels, _ := q.Config.Format.labels()
-	items, e := linkInputs(m, q.Config.Helpers, labels)
+	items, e := linkInputs(m, q.Config.Helpers, job.Movie, labels)
 	valid := e == nil
 	for i := range items {
 		items[i].Episode -= c.Offset

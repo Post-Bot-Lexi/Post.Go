@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf16"
 
 	"github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/tg"
@@ -89,11 +90,11 @@ func (p *Peers) Bot(ctx context.Context, name string) (*tg.InputPeerUser, error)
 }
 
 type Post struct {
-	ID       int64
-	Text     string
-	Links    []string
-	Generate []byte
-	Video    bool
+	ID            int64
+	Text          string
+	Links, Labels []string
+	Generate      []byte
+	Video         bool
 }
 
 func VideoDocument(mime, name string) bool {
@@ -105,6 +106,22 @@ func VideoDocument(mime, name string) bool {
 		return true
 	}
 	return false
+}
+
+// Telegram entity offsets count UTF-16 code units, including emoji pairs.
+func LinkLabel(text string, offset, length int) string {
+	units := utf16.Encode([]rune(text))
+	if offset < 0 || length <= 0 || offset > len(units) || length > len(units)-offset {
+		return ""
+	}
+	a, b := offset, offset+length
+	for a > 0 && units[a-1] != '\n' {
+		a--
+	}
+	for b < len(units) && units[b] != '\n' {
+		b++
+	}
+	return string(utf16.Decode(units[a:b]))
 }
 func ReadMessage(m *tg.Message) Post {
 	item := Post{ID: int64(m.ID), Text: m.Message}
@@ -121,6 +138,7 @@ func ReadMessage(m *tg.Message) Post {
 	for _, entity := range m.Entities {
 		if link, ok := entity.(*tg.MessageEntityTextURL); ok {
 			item.Links = append(item.Links, link.URL)
+			item.Labels = append(item.Labels, LinkLabel(m.Message, link.Offset, link.Length))
 		}
 	}
 	if kb, ok := m.ReplyMarkup.(*tg.ReplyInlineMarkup); ok {
@@ -129,6 +147,7 @@ func ReadMessage(m *tg.Message) Post {
 				switch b := button.Type.(type) {
 				case *tg.InlineButtonTypeURL:
 					item.Links = append(item.Links, b.URL)
+					item.Labels = append(item.Labels, button.Text)
 				case *tg.InlineButtonTypeCallback:
 					if strings.Contains(strings.ToLower(button.Text), "generate links") {
 						item.Generate = b.Data

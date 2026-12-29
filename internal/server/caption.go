@@ -72,8 +72,8 @@ func captionPlan(m *Message, doc M) (sequence, error) {
 		add(f.Synopsis, false, false)
 	}
 	add(f.Video, true, false)
-	add(f.Counter, false, false)
 	if !d.Movie {
+		add(f.Counter, false, false)
 		add(f.Poster, true, true)
 	}
 	for _, r := range plan.Requests {

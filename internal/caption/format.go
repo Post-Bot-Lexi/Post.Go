@@ -28,7 +28,9 @@ func (d Details) Format(audio, branding, episode, quality, qualities string) For
 		label = "𝐌ᴏᴠɪᴇ:"
 	}
 	out.Heading = "<b><i>" + label + " " + season + "</i></b>"
-	out.Counter = "<b><i>Episode " + esc(episode) + "</i></b>"
+	if !d.Movie {
+		out.Counter = "<b><i>Episode " + esc(episode) + "</i></b>"
+	}
 	lines := []string{quote, Divider}
 	for _, line := range d.Fields {
 		k, _ := Field(line)

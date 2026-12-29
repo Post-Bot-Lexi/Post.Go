@@ -21,6 +21,9 @@ func (c *deliveryCursor) recoveryPanel(uid, mid int64, note string) M {
 	back := []M{btn("❮❮ ʙᴀᴄᴋ", "home")}
 	title := "Link recovery"
 	body := linkRequest(len(c.Resolved), len(c.Receipts))
+	if c.Movie {
+		body = fmt.Sprintf("Send one labelled File Bot link per movie quality. Verified links · %d of %d.", len(c.Resolved), len(c.Receipts))
+	}
 	var rows [][]M
 	switch c.Page {
 	case "regen":
@@ -39,6 +42,10 @@ func (c *deliveryCursor) recoveryPanel(uid, mid int64, note string) M {
 		if c.Phase == "scan_error" {
 			title = "Auto · Scan blocked"
 			body = "Check the source videos, episode numbers and qualities. Retry this task after correcting the source, or skip it."
+			if c.Movie {
+				title = "Movie · Scan blocked"
+				body = "Check the movie details and send one video per quality without episode or season numbers. Retry after correcting the source."
+			}
 		} else if c.Phase == "validate" {
 			title = "Missing quality"
 			body = repairText(c.Missing)

@@ -439,6 +439,13 @@ func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) erro
 			plain = m.Text
 		}
 		name, number := directoryIdentity(plain)
+		if j.Movie {
+			details, err := caption.Parse(plain)
+			if err != nil || !details.Movie {
+				continue
+			}
+			name, number = details.Title, 0
+		}
 		title, season = name, strconv.Itoa(number)
 		source = m
 		if directoryKey(title) != "" {

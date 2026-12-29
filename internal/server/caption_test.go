@@ -32,7 +32,7 @@ func TestCaptionOrder(t *testing.T) {
 		t.Fatal(h.calls)
 	}
 	h.command("Example\nMovie: The film\nDuration: 105m")
-	if len(h.calls) != 7 || h.calls[1].Body["reply_markup"] == nil {
+	if len(h.calls) != 6 || h.calls[1].Body["reply_markup"] == nil {
 		t.Fatal(h.calls)
 	}
 }

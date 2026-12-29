@@ -246,6 +246,12 @@ func (c taskSettings) applyFormat(p M, cover Message, part string, index, slot i
 	case "episode":
 		tmpl, body, field, ents = f.Counter, formats.Counter, "text", "entities"
 	}
+	if d.Movie {
+		tmpl = nil
+		if part == "poster" {
+			body, _ = moviePoster(cover)
+		}
+	}
 	delete(p, ents)
 	if tmpl == nil {
 		if body == "" || field == "caption" && caption.Visible(body) > 1024 {

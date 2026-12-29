@@ -32,7 +32,8 @@ type taskSettings struct {
 	Links           int64 `json:"links_chat"`
 }
 type jobInput struct {
-	SeasonFormat                                 bool
+	SeasonFormat, Movie                          bool
+	DirectQualities                              []string
 	Cached                                       bool
 	ArchiveChat                                  int64
 	ArchiveSeason                                string
@@ -95,6 +96,7 @@ type taskUI struct {
 }
 type deliveryCursor struct {
 	ArchiveID                                int64
+	Movie                                    bool
 	Detected                                 []quality
 	LastPoster                               int64
 	LastChat                                 int64
@@ -393,7 +395,9 @@ func (q *workQueue) view(uid int64, note string) M {
 		back()
 	case "bulk":
 		body = fmt.Sprintf("Send Telegram links labelled with the episode and quality. Saved links · %d", len(j.Manual))
-		if slot, ok := j.nextLink(); ok {
+		if j.Movie {
+			body = fmt.Sprintf("Send one File Bot link per movie quality, labelled with its resolution. Saved links · %d", len(j.Manual))
+		} else if slot, ok := j.nextLink(); ok {
 			body += fmt.Sprintf("\nNext link · Episode %02d · %sp", slot.Episode, slot.Quality)
 		}
 		add("ᴅᴏɴᴇ", "done")
@@ -416,8 +420,10 @@ func (q *workQueue) view(uid int64, note string) M {
 			body += fmt.Sprintf("\nSource range · %d–%d", j.First, j.Last)
 		}
 		if q.Kind == "anime" && len(j.Posts) > j.Intro {
-			body += fmt.Sprintf("\nTemplate repetitions · %d", max(1, j.Repeat))
-			add("ʀᴇᴘᴇᴛɪᴛɪᴏɴꜱ", "repeat")
+			if !j.Movie {
+				body += fmt.Sprintf("\nTemplate repetitions · %d", max(1, j.Repeat))
+				add("ʀᴇᴘᴇᴛɪᴛɪᴏɴꜱ", "repeat")
+			}
 			if len(j.templateQualities()) > 0 {
 				add("✚ ᴀᴅᴅ ʟɪɴᴋꜱ", "bulk")
 				add("ɢᴇɴᴇʀᴀᴛᴇ ʟɪɴᴋꜱ", "generate")
@@ -429,7 +435,7 @@ func (q *workQueue) view(uid int64, note string) M {
 				body += fmt.Sprintf("\nVideo range · %d–%d", j.LinkFirst, j.LinkLast)
 			}
 		}
-		if q.Kind == "anime" {
+		if q.Kind == "anime" && !j.Movie {
 			add("ǫᴜᴀʟɪᴛɪᴇꜱ", "qualities")
 		}
 		if q.Kind == "anime" || strings.HasPrefix(q.Kind, "copy_") {
@@ -790,6 +796,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				}
 			}
 			for _, job := range q.Jobs {
+				if q.Kind == "anime" && job.Movie && len(job.templateQualities()) > 0 && len(job.Manual) == 0 && job.LinkLast == 0 {
+					note = "Add or generate links for each movie quality before starting."
+					break
+				}
 				if len(job.Manual) > 0 {
 					if _, e := job.orderedLinks(); e != nil {
 						note = e.Error()
@@ -950,7 +960,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				q.Step = "ready"
 			}
 		case action == "repeat" && q.Kind == "anime" && q.Step == "ready" && len(j.Posts) > j.Intro:
-			q.Step = "repeat"
+			if j.Movie {
+				note = "Movies use one set of quality links."
+			} else {
+				q.Step = "repeat"
+			}
 		case action == "qualities" && (q.Kind == "change" || q.Kind == "anime") && q.Step == "ready":
 			q.Step = "qualities"
 		case action == "no_starters" && q.Step == "ready" && q.Kind == "anime":
@@ -995,6 +1009,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			j = &q.Jobs[len(q.Jobs)-1]
 			fallthrough
 		default:
+			if q.Kind == "change" && j.Movie && (q.Step == "direct" || q.Step == "stream" || q.Step == "first" && m.OriginID == 0 && replacement(m) != nil) {
+				row, err := q.Config.movieQuality(j, m)
+				if err != nil || slices.Contains(j.DirectQualities, row.Key) {
+					note = "Send one movie video per quality. Check its title, duration and resolution."
+					break
+				}
+				j.DirectQualities = append(j.DirectQualities, row.Key)
+			}
 			switch q.Step {
 			case "choose", "choose_final":
 				if m.OriginID == 0 && (strings.EqualFold(m.Text, "Confirm") || m.Text == "ᴄᴏɴғɪʀᴍ") {
@@ -1065,14 +1087,12 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					}
 				}
 			case "bulk":
-				items, e := linkInputs(m, q.Config.Helpers)
-				if e != nil && len(j.Keys) > 0 && fileLink.MatchString(strings.TrimSpace(m.Text)) {
-					if slot, ok := j.nextLink(); ok {
-						items, e = linkInputs(&Message{Text: fmt.Sprintf("Episode %d %sp %s", slot.Episode, slot.Quality, m.Text)}, q.Config.Helpers)
-					}
-				}
+				items, e := linkInputs(m, q.Config.Helpers, j.Movie, auto.Labels{})
 				if e != nil || !j.addLinks(items) {
 					note = "Check the helper, episode and quality. Each slot needs a unique link."
+					if j.Movie {
+						note = "Use a unique link from a configured File Bot for each movie quality."
+					}
 				} else {
 					note = "✨ Links saved."
 				}
@@ -1085,7 +1105,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					j.LinkFirst = id
 					j.LinkLast = 0
 					q.Step = "link_last"
-				} else if len(j.Keys) == 0 || chat != j.LinkChat || id < j.LinkFirst || id-j.LinkFirst >= 10000 {
+				} else if len(j.Keys) == 0 || chat != j.LinkChat || id < j.LinkFirst || id-j.LinkFirst >= 10000 || j.Movie && id-j.LinkFirst+1 != int64(len(j.Keys)) {
 					note = "Choose a complete range with all video qualities."
 				} else {
 					j.LinkLast = id
@@ -1154,8 +1174,14 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					q.Step = "optional_cover"
 				} else if q.Kind == "change" {
 					lower := strings.ToLower(input.Caption)
-					_, parseError := caption.Parse(input.Caption)
-					j.SeasonFormat = parseError == nil && !animeCountToken.MatchString(input.Caption)
+					details, parseError := caption.Parse(input.Caption)
+					if details.Movie && (parseError != nil || animeCountToken.MatchString(input.Caption)) {
+						note = "Send one movie title and its details without episode numbering."
+						q.Step = "cover"
+						break
+					}
+					j.Movie = parseError == nil && details.Movie
+					j.SeasonFormat = j.Movie || parseError == nil && !animeCountToken.MatchString(input.Caption)
 					j.Detect = j.SeasonFormat || animeCountToken.MatchString(input.Caption) || strings.Contains(lower, "quality")
 					if j.SeasonFormat {
 						settings := q.Config
@@ -1277,7 +1303,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					}
 				}
 			case "details":
-				if _, err := caption.Parse(m.Caption); err != nil || !imageCover(m) {
+				if details, err := caption.Parse(m.Caption); err != nil || !imageCover(m) {
 					switch {
 					case strings.TrimSpace(m.Caption+m.Text) == "":
 						note = "Season Details post needs its original text/caption. Send the original post with the cover image."
@@ -1287,6 +1313,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						note = "Season Details could not be read by the current /caption parser:\n" + err.Error()
 					}
 				} else {
+					j.Movie = details.Movie
 					j.Cover = taskBody(m)
 					q.Step = "ready"
 				}
@@ -1307,6 +1334,12 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					note = "Each task supports up to 20 starters and five template posts."
 					break
 				}
+				if q.Kind == "anime" {
+					if err := checkMoviePosts(j.Posts, m); err != nil {
+						note = err.Error()
+						break
+					}
+				}
 				j.Posts = append(j.Posts, taskBody(m))
 				keep = true
 			}
@@ -1314,7 +1347,18 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	}
 	j = &q.Jobs[len(q.Jobs)-1]
 	if q.Step == "ready" && (q.Kind == "auto" || q.Kind == "anime") {
-		if q.Kind == "anime" && j.Intro == 0 && len(j.Posts) > 0 && !j.Cached {
+		if q.Kind == "anime" {
+			j.Movie = false
+			for _, raw := range j.Posts {
+				post := decodePost(raw)
+				if details, err := caption.Parse(post.Caption + post.Text); err == nil && details.Movie {
+					j.Movie = true
+					j.Repeat = 1
+					break
+				}
+			}
+		}
+		if q.Kind == "anime" && !j.Movie && j.Intro == 0 && len(j.Posts) > 0 && !j.Cached {
 			m := decodePost(j.Posts[0])
 			if cached, ok := s.cachedSeason(ctx, uid, m.Caption+m.Text); ok {
 				j.Posts = append([][]byte{taskBody(&cached)}, j.Posts...)

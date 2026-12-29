@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"slices"
 	"strings"
 
@@ -12,87 +12,61 @@ import (
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 )
 
-var fileLink = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.)?t\.me/([a-z0-9_]{3,32})\?start=([a-z0-9_-]{1,64})`)
-
 type episodeLink struct {
 	Episode      int
 	Quality, URL string
 }
 
 func buttonQuality(text string) string {
-	slot, _ := auto.Parse("Quality: " + text)
+	slot, _ := auto.Labels{}.ForEpisodeScan().Parse("Quality: " + text)
 	return slot.Quality
 }
 
 // Identify slots by the visible episode and resolution. Never derive a
 // quality, episode or helper identity from an opaque start parameter.
-func linkInputs(m *Message, bots []string, custom ...auto.Labels) ([]episodeLink, error) {
-	text := m.Text + "\n" + m.Caption
-	var labels auto.Labels
-	if len(custom) > 0 {
-		labels = custom[0]
-	}
-	current, _ := labels.Parse(text)
-	var result []episodeLink
-	seen := map[string]bool{}
-	add := func(raw string, slot auto.Slot) error {
-		for _, hit := range fileLink.FindAllStringSubmatch(raw, -1) {
-			if !slices.ContainsFunc(bots, func(b string) bool { return strings.EqualFold(b, hit[1]) }) {
-				continue
-			}
-			url := "https://t.me/" + hit[1] + "?start=" + hit[2]
-			if seen[url] {
-				continue
-			}
-			if slot.Episode == 0 {
-				slot.Episode = current.Episode
-			}
-			if slot.Quality == "" {
-				slot.Quality = current.Quality
-			}
-			if slot.Episode < 1 || slot.Quality == "" {
-				return errors.New("missing episode or quality")
-			}
-			result = append(result, episodeLink{slot.Episode, slot.Quality, url})
-			seen[url] = true
+func linkInputs(m *Message, bots []string, movie bool, labels auto.Labels) ([]episodeLink, error) {
+	post := session.Post{Text: m.Text + "\n" + m.Caption}
+	for i, raw := range []json.RawMessage{m.TextEntities, m.Entities} {
+		var entities []struct {
+			URL            string
+			Offset, Length int
 		}
-		return nil
-	}
-	for line := range strings.SplitSeq(text, "\n") {
-		slot, _ := labels.Parse(fileLink.ReplaceAllString(line, ""))
-		if err := add(line, slot); err != nil {
-			return nil, err
+		if len(raw) > 0 && json.Unmarshal(raw, &entities) != nil {
+			return nil, errors.New("invalid entities")
 		}
-	}
-	for _, raw := range []json.RawMessage{m.TextEntities, m.Entities} {
-		var entities []M
-		if json.Unmarshal(raw, &entities) == nil {
-			for _, ent := range entities {
-				if url, ok := ent["url"].(string); ok {
-					if err := add(url, current); err != nil {
-						return nil, err
-					}
-				}
+		text := []string{m.Text, m.Caption}[i]
+		for _, ent := range entities {
+			if ent.URL != "" {
+				post.Links = append(post.Links, ent.URL)
+				post.Labels = append(post.Labels, session.LinkLabel(text, ent.Offset, ent.Length))
 			}
 		}
 	}
 	for _, row := range m.Markup.Rows {
 		for _, b := range row {
 			if url, ok := b["url"].(string); ok {
-				if err := add(url, auto.Slot{Episode: current.Episode, Quality: buttonQuality(fmt.Sprint(b["text"]))}); err != nil {
-					return nil, err
-				}
+				post.Links = append(post.Links, url)
+				post.Labels = append(post.Labels, fmt.Sprint(b["text"]))
 			}
 		}
 	}
-	if len(result) == 0 {
-		return nil, errors.New("missing configured links")
+	links, err := (helpers.Config{Strict: true, Movie: movie, Labels: labels, Bots: bots}).Decode(post)
+	if err != nil || len(links) == 0 {
+		return nil, errors.New("missing or ambiguous links")
 	}
-	return result, nil
+	var out []episodeLink
+	for _, l := range links {
+		out = append(out, episodeLink{max(1, l.Episode), l.Quality, l.URL})
+	}
+	return out, nil
 }
 func (j *jobInput) templateQualities() []string {
 	var keys []string
-	for _, raw := range j.Posts[j.Intro:] {
+	start := j.Intro
+	if j.Movie {
+		start = 0
+	}
+	for _, raw := range j.Posts[start:] {
 		m := decodePost(raw)
 		for _, row := range m.Markup.Rows {
 			for _, button := range row {
@@ -113,11 +87,14 @@ func (j *jobInput) templateQualities() []string {
 func (j *jobInput) addLinks(items []episodeLink) bool {
 	merged := slices.Clone(j.Manual)
 	for _, item := range items {
+		if !slices.Contains(j.Keys, item.Quality) || item.Episode < 1 || item.Episode > max(1, j.Repeat) {
+			return false
+		}
 		if slices.Contains(merged, item) {
 			continue
 		}
 		for _, prev := range merged {
-			if prev.URL == item.URL || prev.Quality == item.Quality && prev.Episode == item.Episode {
+			if sameLink(prev.URL, item.URL) || prev.Quality == item.Quality && prev.Episode == item.Episode {
 				return false
 			}
 		}
@@ -136,6 +113,9 @@ func (j *jobInput) orderedLinks() ([]helpers.Link, error) {
 		for _, key := range j.Keys {
 			slot := auto.Slot{Episode: episode, Quality: key}
 			if slots[slot] == "" {
+				if j.Movie {
+					return nil, fmt.Errorf("Missing movie link for %sp.", key)
+				}
 				return nil, fmt.Errorf("Missing episode %d at %sp.", episode, key)
 			}
 			links = append(links, helpers.Link{URL: slots[slot]})
@@ -172,4 +152,44 @@ func (j jobInput) nextLink() (auto.Slot, bool) {
 		}
 	}
 	return auto.Slot{}, false
+}
+
+// Keep the original order for legacy unlabelled ranges. Once a label is
+// present, validate every slot before forwarding anything to a helper.
+func orderAnimeSources(items []helpers.Input, keys []string, labels auto.Labels) error {
+	labels = labels.ForEpisodeScan()
+	var first int
+	var labelled bool
+	src := make([]auto.Source, len(items))
+	for i, item := range items {
+		slot, _ := labels.Parse(item.Caption)
+		if slot.Episode != 0 || slot.Quality != "" {
+			labelled = true
+		}
+		if slot.Episode > 0 && (first == 0 || first > slot.Episode) {
+			first = slot.Episode
+		}
+		src[i] = auto.Source{ID: int64(i + 1), Caption: item.Caption}
+	}
+	if !labelled {
+		return nil
+	}
+	if len(keys) == 0 {
+		return errors.New("missing template qualities")
+	}
+	order, err := labels.Scan(src, first, len(items)/len(keys), keys)
+	if err != nil {
+		return err
+	}
+	orig := slices.Clone(items)
+	for i, s := range order {
+		items[i] = orig[s.ID-1]
+	}
+	return nil
+}
+
+func sameLink(a, b string) bool {
+	left, x, _ := strings.Cut(a, "?start=")
+	right, y, _ := strings.Cut(b, "?start=")
+	return strings.EqualFold(left, right) && x == y
 }
