@@ -136,7 +136,13 @@ func (x *execution) validateAuto() bool {
 	}
 	c.Offset = max(0, first-1)
 	f := x.q.Config.Format
-	items, e := labels.ScanBatches(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys, f.ScanBatch, f.ScanWorkers)
+	scan := labels.ScanBatches
+	// repairInput stores owner-supplied replacements at IDs above the
+	// requested source range. Only that verified repair permits a gap.
+	if c.Gap && slices.ContainsFunc(c.Sources, func(src auto.Source) bool { return src.ID > x.j.Last }) {
+		scan = labels.ScanRepaired
+	}
+	items, e := scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys, f.ScanBatch, f.ScanWorkers)
 	if e != nil {
 		slot, season, ok := missingSlot(labels, c.Sources, keys)
 		if !ok {

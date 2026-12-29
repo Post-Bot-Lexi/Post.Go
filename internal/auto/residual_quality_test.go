@@ -49,3 +49,22 @@ func TestDetectionRandomizedGrid(t *testing.T) {
 		}
 	}
 }
+
+func TestResidualRepairedSourceIDs(t *testing.T) {
+	l := Labels{}.ForEpisodeScan()
+	src := []Source{{Chat: -1, ID: 100, Caption: "Episode 01 480p"}, {Chat: -1, ID: 102, Caption: "Episode 01 1080p"}, {Chat: -1, ID: 103, Caption: "Episode 01 720p"}}
+	keys := []string{"480", "720", "1080"}
+	if _, err := l.Scan(src, 1, 1, keys); err == nil {
+		t.Fatal("normal scan accepted source gap")
+	}
+	got, err := l.ScanRepaired(src, 1, 1, keys, 2, 2)
+	if err != nil || len(got) != 3 || got[0].ID != 100 || got[1].ID != 103 || got[2].ID != 102 {
+		t.Fatal(got, err)
+	}
+	for _, bad := range []Source{{Chat: -1, ID: 102, Caption: "Episode 01 720p"}, {Chat: -2, ID: 103, Caption: "Episode 01 720p"}, {Chat: -1, ID: 103, Caption: ""}, {Chat: -1, ID: 103, Caption: "Episode 01 480p"}} {
+		src[2] = bad
+		if _, err := l.ScanRepaired(src, 1, 1, keys, 2, 2); err == nil {
+			t.Fatal("accepted ambiguous repair", bad)
+		}
+	}
+}

@@ -171,6 +171,16 @@ func (l Labels) Scan(src []Source, first, count int, qualities []string) ([]Item
 	return l.ScanBatches(src, first, count, qualities, 1, 1)
 }
 func (l Labels) ScanBatches(src []Source, first, count int, qualities []string, batch, workers int) ([]Item, error) {
+	return l.scanBatches(src, first, count, qualities, batch, workers, true)
+}
+
+// ScanRepaired only accepts a fully labelled grid of unique source receipts.
+// The caller has explicitly repaired a gap, so the original source IDs need
+// not be consecutive. Blank-caption sequence fallback is never used here.
+func (l Labels) ScanRepaired(src []Source, first, count int, qualities []string, batch, workers int) ([]Item, error) {
+	return l.scanBatches(src, first, count, qualities, batch, workers, false)
+}
+func (l Labels) scanBatches(src []Source, first, count int, qualities []string, batch, workers int, contiguous bool) ([]Item, error) {
 	if first < 1 || count < 1 || len(qualities) == 0 || len(qualities) > MaxQualities || len(src)%len(qualities) != 0 || len(src)/len(qualities) != count {
 		return nil, fmt.Errorf("incomplete range of %d posts", len(src))
 	}
@@ -187,6 +197,9 @@ func (l Labels) ScanBatches(src []Source, first, count int, qualities []string, 
 			blank = false
 			break
 		}
+	}
+	if blank && !contiguous {
+		return nil, fmt.Errorf("repaired range requires explicit labels")
 	}
 	parsed := make([]Item, len(src))
 	if !blank {
@@ -217,10 +230,12 @@ func (l Labels) ScanBatches(src []Source, first, count int, qualities []string, 
 	}
 	seen := map[Slot]Item{}
 	detectedSeason := 0
+	ids := map[int64]bool{}
 	for i, p := range src {
-		if p.Chat != src[0].Chat || p.ID <= 0 || p.ID != src[0].ID+int64(i) {
+		if p.Chat != src[0].Chat || p.ID <= 0 || ids[p.ID] || contiguous && p.ID != src[0].ID+int64(i) {
 			return nil, fmt.Errorf("source gap at %d", src[0].ID+int64(i))
 		}
+		ids[p.ID] = true
 		slot, seasonID := parsed[i].Slot, parsed[i].Season
 		if blank {
 			slot = Slot{first + i/len(qualities), qualities[i%len(qualities)]}
