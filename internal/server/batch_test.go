@@ -36,7 +36,7 @@ func TestUnsafeEdits(t *testing.T) {
 		t.Fatal("foreign callback")
 	}
 	b := editBatch{Kind: "replace_media", Media: M{"type": "photo", "media": "new"}}
-	for _, m := range []Message{{Text: "private"}, {OriginID: -100, OriginMessage: 5, Text: strings.Repeat("a", 1025)}, {OriginID: -100, OriginMessage: 6, Audio: &fileInfo{"song"}, Album: "1"}} {
+	for _, m := range []Message{{Text: "private"}, {OriginID: -100, OriginMessage: 5, Text: strings.Repeat("a", 1025)}, {OriginID: -100, OriginMessage: 6, Audio: &fileInfo{ID: "song"}, Album: "1"}} {
 		if b.add(&m) == nil {
 			t.Fatal(m)
 		}

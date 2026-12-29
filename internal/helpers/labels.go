@@ -20,18 +20,25 @@ func (c Config) Decode(p session.Post) ([]LabelledLink, error) {
 	labels := c.Labels.ForEpisodeScan()
 	clean := urlText.ReplaceAllString(p.Text, "")
 	common, season := labels.Parse(clean)
+	if season < 0 {
+		return nil, errors.New("conflicting seasons in File Bot post")
+	}
 	var links []LabelledLink
 	bad := errors.New("invalid or ambiguous File Bot link")
 	add := func(raw, local string) error {
 		if !strings.Contains(strings.ToLower(raw), "?start=") {
 			return nil
 		}
-		parts := deep.FindStringSubmatch(raw)
+		parts := deep.FindStringSubmatch(strings.TrimRight(raw, ".,;:!)]}\"’”。，；！）】"))
 		if len(parts) != 3 || !slices.ContainsFunc(c.Bots, func(b string) bool { return strings.EqualFold(b, parts[1]) }) {
 			return bad
 		}
 		bot := strings.ToLower(parts[1])
-		slot, n := labels.Parse(urlText.ReplaceAllString(local, ""))
+		local = urlText.ReplaceAllString(local, "")
+		if labels.QualityConflict(local) {
+			return bad
+		}
+		slot, n := labels.Parse(local)
 		if slot.Episode == 0 {
 			slot.Episode = common.Episode
 		}
@@ -69,6 +76,13 @@ func (c Config) Decode(p session.Post) ([]LabelledLink, error) {
 			return nil, err
 		}
 	}
+	unique := map[string]bool{}
+	for _, link := range links {
+		unique[strings.ToLower(link.Bot)+"?"+strings.SplitN(link.URL, "=", 2)[1]] = true
+	}
+	if len(unique) == 1 && (labels.QualityConflict(clean) || common.Episode < 0) {
+		return nil, bad
+	}
 	if !c.Strict && len(links) > 1 {
 		for _, v := range links[1:] {
 			if v.URL != links[0].URL {
@@ -77,4 +91,10 @@ func (c Config) Decode(p session.Post) ([]LabelledLink, error) {
 		}
 	}
 	return links, nil
+}
+
+// ValidLink validates persisted delivery URLs without modifying their payload.
+func ValidLink(raw string, bots []string) bool {
+	parts := deep.FindStringSubmatch(raw)
+	return len(parts) == 3 && slices.ContainsFunc(bots, func(b string) bool { return strings.EqualFold(b, parts[1]) })
 }

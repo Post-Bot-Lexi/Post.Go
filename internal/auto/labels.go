@@ -26,7 +26,9 @@ type Labels struct {
 var word = regexp.MustCompile(`^[\pL\pN_ -]+$`)
 var pixels = regexp.MustCompile(`^[0-9]+p$`)
 
-func normalize(s string) string { return strings.Map(fold, norm.NFKC.String(s)) }
+func normalize(s string) string {
+	return strings.ReplaceAll(strings.Map(fold, norm.NFKC.String(s)), "_", " ")
+}
 func NewLabels(rows []Quality, episodes, seasons []string) (Labels, error) {
 	var l Labels
 	bad := errors.New("invalid or overlapping source labels")

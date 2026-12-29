@@ -33,6 +33,7 @@ type Config struct {
 	Items                              []Input
 	Labels                             auto.Labels
 	Strict, Movie                      bool
+	ExpectedSeason                     int
 	PromptTimeout, CountTimeout, Delay time.Duration
 }
 type Link struct {
@@ -370,6 +371,7 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 	}
 	expected := map[key]int{}
 	season := make([]int, len(c.Items))
+	expectedSeason := c.ExpectedSeason
 	byBot := map[string][]int{}
 	assigned := map[int]bool{}
 	manual := len(groups) == 0
@@ -387,6 +389,10 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 			}
 			assigned[idx] = true
 			slot, s := c.Labels.ForEpisodeScan().Parse(c.Items[idx].Caption)
+			if s < 0 || s > 0 && expectedSeason > 0 && s != expectedSeason {
+				return nil, errors.New("conflicting source seasons")
+			}
+			expectedSeason = max(expectedSeason, s)
 			k := key{slot, bot}
 			_, exists := expected[k]
 			if c.Strict && (exists || !c.Movie && slot.Episode <= 0 || c.Movie && (slot.Episode != 0 || s != 0) || slot.Quality == "") {
@@ -399,6 +405,13 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 	}
 	if len(assigned) != len(c.Items) {
 		return nil, errors.New("incomplete allocation")
+	}
+	if !c.Strict {
+		for _, indices := range byBot {
+			if len(indices) > 1 {
+				return nil, errors.New("ambiguous unlabelled File Bot mapping")
+			}
+		}
 	}
 	result := make([]Link, len(c.Items))
 	seen := map[string]int{}
@@ -421,6 +434,10 @@ func (c Config) Match(groups []Allocation, posts []session.Post) ([]Link, error)
 				name = ""
 			}
 			idx := 0
+			if entry.Season < 0 || entry.Season > 0 && expectedSeason > 0 && entry.Season != expectedSeason {
+				return nil, errors.New("conflicting File Bot season")
+			}
+			expectedSeason = max(expectedSeason, entry.Season)
 			if c.Strict {
 				slot, s := entry.Slot, entry.Season
 				var ok bool

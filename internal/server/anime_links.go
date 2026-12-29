@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
@@ -15,6 +17,7 @@ import (
 type episodeLink struct {
 	Episode      int
 	Quality, URL string
+	Season       int
 }
 
 func buttonQuality(text string) string {
@@ -56,7 +59,7 @@ func linkInputs(m *Message, bots []string, movie bool, labels auto.Labels) ([]ep
 	}
 	var out []episodeLink
 	for _, l := range links {
-		out = append(out, episodeLink{max(1, l.Episode), l.Quality, l.URL})
+		out = append(out, episodeLink{Episode: max(1, l.Episode), Quality: l.Quality, URL: l.URL, Season: l.Season})
 	}
 	return out, nil
 }
@@ -86,6 +89,16 @@ func (j *jobInput) templateQualities() []string {
 }
 func (j *jobInput) addLinks(items []episodeLink) bool {
 	merged := slices.Clone(j.Manual)
+	season, err := j.expectedSeason()
+	if err != nil {
+		return false
+	}
+	for _, item := range append(slices.Clone(merged), items...) {
+		if item.Season < 0 || item.Season != 0 && season != 0 && item.Season != season {
+			return false
+		}
+		season = max(season, item.Season)
+	}
 	for _, item := range items {
 		if !slices.Contains(j.Keys, item.Quality) || item.Episode < 1 || item.Episode > max(1, j.Repeat) {
 			return false
@@ -104,8 +117,13 @@ func (j *jobInput) addLinks(items []episodeLink) bool {
 	return true
 }
 func (j *jobInput) orderedLinks() ([]helpers.Link, error) {
+	copy := *j
+	copy.Manual = nil
+	if !copy.addLinks(j.Manual) {
+		return nil, errors.New("conflicting saved links")
+	}
 	slots := map[auto.Slot]string{}
-	for _, l := range j.Manual {
+	for _, l := range copy.Manual {
 		slots[auto.Slot{Episode: l.Episode, Quality: l.Quality}] = l.URL
 	}
 	var links []helpers.Link
@@ -162,8 +180,8 @@ func orderAnimeSources(items []helpers.Input, keys []string, labels auto.Labels)
 	var labelled bool
 	src := make([]auto.Source, len(items))
 	for i, item := range items {
-		slot, _ := labels.Parse(item.Caption)
-		if slot.Episode != 0 || slot.Quality != "" {
+		slot, season := labels.Parse(item.Caption)
+		if strings.TrimSpace(item.Caption) != "" || season != 0 {
 			labelled = true
 		}
 		if slot.Episode > 0 && (first == 0 || first > slot.Episode) {
@@ -172,7 +190,18 @@ func orderAnimeSources(items []helpers.Input, keys []string, labels auto.Labels)
 		src[i] = auto.Source{ID: int64(i + 1), Caption: item.Caption}
 	}
 	if !labelled {
+		// Blank sources have an explicitly documented sequence order;
+		// generated replies must still carry independent matching labels.
+		if len(keys) == 0 || len(items)%len(keys) != 0 {
+			return errors.New("incomplete unlabelled source range")
+		}
+		for i := range items {
+			items[i].Caption = fmt.Sprintf("Episode %d %sp", i/len(keys)+1, keys[i%len(keys)])
+		}
 		return nil
+	}
+	if err := checkSeriesSources(src); err != nil {
+		return err
 	}
 	if len(keys) == 0 {
 		return errors.New("missing template qualities")
@@ -192,4 +221,75 @@ func sameLink(a, b string) bool {
 	left, x, _ := strings.Cut(a, "?start=")
 	right, y, _ := strings.Cut(b, "?start=")
 	return strings.EqualFold(left, right) && x == y
+}
+
+// Season details, when available, constrain all sources and manual links.
+func (j jobInput) expectedSeason() (int, error) {
+	if j.Movie {
+		return 0, nil
+	}
+	var season int
+	for _, raw := range append(slices.Clone(j.Posts), j.Cover) {
+		m := decodePost(raw)
+		text := m.Text + "\n" + m.Caption
+		_, n := auto.Parse(text)
+		if d, e := caption.Parse(text); e == nil && !d.Movie {
+			if v, err := strconv.Atoi(d.Season); err == nil && v > 0 {
+				n = v
+			}
+		}
+		if n < 0 || n > 0 && season > 0 && n != season {
+			return 0, errors.New("conflicting season details")
+		}
+		season = max(season, n)
+	}
+	return season, nil
+}
+
+// Ensure all delivery slots are occupied by one approved unique URL and,
+// for generated links, by the exact corresponding persisted source receipt.
+func validDeliveryLinks(links []helpers.Link, receipts []helpers.Input, bots []string, count int) bool {
+	if count <= 0 || len(links) != count || len(receipts) != 0 && len(receipts) != count {
+		return false
+	}
+	seen := map[string]bool{}
+	ids := map[int64]bool{}
+	for i, link := range links {
+		if !helpers.ValidLink(link.URL, bots) {
+			return false
+		}
+		left, right, _ := strings.Cut(link.URL, "?start=")
+		key := strings.ToLower(left) + "?start=" + right
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+		if len(receipts) > 0 {
+			if link.Source <= 0 || link.Source != receipts[i].ID || ids[link.Source] {
+				return false
+			}
+			ids[link.Source] = true
+		}
+	}
+	return true
+}
+
+// Independently check the ordered receipt axis before a generated link
+// can be associated with a destination button.
+func receiptSlotsValid(items []helpers.Input, keys []string, offset int, movie bool, labels auto.Labels) bool {
+	if len(keys) == 0 || len(items) == 0 || len(items)%len(keys) != 0 || movie && len(items) != len(keys) {
+		return false
+	}
+	labels = labels.ForEpisodeScan()
+	for i, item := range items {
+		slot, season := labels.Parse(item.Caption)
+		ep := offset + 1 + i/len(keys)
+		if movie {
+			ep = 0
+		}
+		if slot.Episode != ep || slot.Quality != keys[i%len(keys)] || season < 0 {
+			return false
+		}
+	}
+	return true
 }

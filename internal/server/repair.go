@@ -48,7 +48,7 @@ func (f episodeFormat) accepts(m Message) bool {
 }
 func (x *execution) validateAuto() bool {
 	c := &x.c
-	if x.j.Detect {
+	if x.j.Detect && x.q.Kind != "auto" && !x.j.SeasonFormat {
 		seen := map[string]bool{}
 		scanner := auto.Labels{}.ForEpisodeScan()
 		for _, src := range c.Sources {
@@ -103,15 +103,26 @@ func (x *execution) validateAuto() bool {
 	}
 	first := 0
 	var season, total int
-	if x.j.SeasonFormat {
-		details, _ := caption.Parse(decodePost(x.j.Cover).Caption)
+	if x.q.Kind == "auto" || x.j.SeasonFormat {
+		details, err := caption.Parse(decodePost(x.j.Cover).Caption)
+		if err != nil {
+			c.Phase = "scan_error"
+			x.pauseForInput("", 0)
+			return false
+		}
 		season, _ = strconv.Atoi(details.Season)
 		total, _ = strconv.Atoi(details.Episodes)
 	}
+	if err := checkSeriesSources(c.Sources); err != nil {
+		c.Phase = "scan_error"
+		x.pauseForInput("", 0)
+		return false
+	}
 	for _, src := range c.Sources {
 		slot, n := labels.Parse(src.Caption)
-		if x.j.SeasonFormat && (n > 0 && season != n || total > 0 && slot.Episode > total) {
-			x.hold("Check the source season and episode numbers against the season details.")
+		if (x.q.Kind == "auto" || x.j.SeasonFormat) && (n > 0 && season != n || total > 0 && slot.Episode > total) {
+			c.Phase = "scan_error"
+			x.pauseForInput("", 0)
 			return false
 		}
 		if slot.Episode > 0 && (first == 0 || slot.Episode < first) {
@@ -135,6 +146,10 @@ func (x *execution) validateAuto() bool {
 		}
 		c.Phase = "validate"
 		c.Missing = slot
+		if season == 0 && (x.q.Kind == "auto" || x.j.SeasonFormat) {
+			details, _ := caption.Parse(decodePost(x.j.Cover).Caption)
+			season, _ = strconv.Atoi(details.Season)
+		}
 		x.pauseForInput("", season)
 		return false
 	}
@@ -203,7 +218,7 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 		s.finish(ctx, v, "review", M{})
 		return
 	}
-	slot, season := labels.ForEpisodeScan().Parse(m.Caption)
+	slot, season := labels.ForEpisodeScan().Parse(sourceMessageText(*m))
 	if !q.Config.Format.accepts(*m) || slot != row.Missing || season < 0 || season > 0 && row.Season > 0 && season != row.Season {
 		c.Missing = row.Missing
 		p := c.recoveryPanel(v.User, job.Mid, "Check the caption and season. ")
@@ -224,7 +239,7 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 	for _, src := range c.Sources {
 		pos = max(pos, src.ID+1)
 	}
-	c.Sources = append(c.Sources, auto.Source{Chat: job.Chat, ID: pos, Caption: m.Caption})
+	c.Sources = append(c.Sources, auto.Source{Chat: job.Chat, ID: pos, Caption: sourceMessageText(*m)})
 	res, e := s.inbox().UpdateOne(ctx, query, M{"$set": M{"state": "ready", "progress": c, "due": time.Now(), fmt.Sprintf("videos.%d", pos): taskBody(m)}, "$unset": M{"missing": "", "season": ""}})
 	if e != nil || res.ModifiedCount != 1 {
 		s.finish(ctx, v, "review", M{})
@@ -241,6 +256,20 @@ func linkRequest(n, total int) string {
 // Never send a second generation request after an uncertain helper response.
 // The owner can supply labelled links from the links channel instead.
 func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query M, c deliveryCursor, job jobInput, m *Message) {
+	if q.Kind == "anime" && !c.SourceVerified {
+		s.finish(ctx, v, "review", M{})
+		return
+	}
+	// Carry forward source season when template metadata is missing.
+	var sourceSeason int
+	for _, receipt := range c.Receipts {
+		_, n := auto.Parse(receipt.Caption)
+		if n < 0 || n != 0 && sourceSeason != 0 && n != sourceSeason {
+			s.finish(ctx, v, "review", M{})
+			return
+		}
+		sourceSeason = max(sourceSeason, n)
+	}
 	keys := job.Keys
 	if q.Kind == "auto" {
 		if len(c.Detected) > 0 {
@@ -259,6 +288,9 @@ func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query 
 	items, e := linkInputs(m, q.Config.Helpers, job.Movie, labels)
 	valid := e == nil
 	for i := range items {
+		if items[i].Season > 0 && sourceSeason > 0 && items[i].Season != sourceSeason {
+			valid = false
+		}
 		items[i].Episode -= c.Offset
 		if items[i].Episode < 1 || items[i].Episode > job.Repeat || !slices.Contains(keys, items[i].Quality) {
 			valid = false
@@ -270,6 +302,9 @@ func (s *Server) resolveLinks(ctx context.Context, v Entry, q *workQueue, query 
 		c.Resolved = job.Manual
 		if links, err := job.orderedLinks(); err == nil {
 			c.Phase = "resolved"
+			for i := range links {
+				links[i].Source = c.Receipts[i].ID
+			}
 			c.Links = links
 			c.Resolved = nil
 		}

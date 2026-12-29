@@ -31,7 +31,7 @@ func TestParserTiming(t *testing.T) {
 		start := time.Now()
 		for i, p := range src {
 			slot, s := Parse(p.Caption)
-			if slot.Episode != i%36/3+1 || slot.Quality != []string{"480", "720", "1080"}[i%3] || s != 0 {
+			if slot.Episode != i%36/3+1 || slot.Quality != []string{"480", "720", "1080"}[i%3] || s != 2 {
 				t.Fatal(i, slot, s)
 			}
 		}

@@ -123,6 +123,7 @@ type deliveryCursor struct {
 	Buffered                                 [][]byte    `bson:"buffered,omitempty"`
 	Receipts                                 []helpers.Input
 	Links                                    []helpers.Link
+	LinksVerified, SourceVerified            bool
 	Progress                                 helpers.Progress
 }
 

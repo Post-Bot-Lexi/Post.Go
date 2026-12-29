@@ -317,7 +317,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 					x.hold("Check episode links.")
 					return
 				}
+				if !validDeliveryLinks(links, nil, q.Config.Helpers, max(1, x.j.Repeat)*len(x.j.Keys)) {
+					x.hold("Check episode links.")
+					return
+				}
 				c.Links = links
+				c.LinksVerified = true
 			}
 			if x.j.LinkLast > 0 {
 				for id := x.j.LinkFirst; id <= x.j.LinkLast; id++ {
@@ -384,7 +389,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 				break
 			}
 			id := x.j.First + int64(c.Index)
-			c.Sources = append(c.Sources, auto.Source{Chat: x.j.Chat, ID: id, Caption: src.Caption})
+			c.Sources = append(c.Sources, auto.Source{Chat: x.j.Chat, ID: id, Caption: sourceMessageText(src)})
 			if _, err := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$set": M{fmt.Sprintf("videos.%d", id): c.Probe}}); err != nil {
 				x.hold("Source storage failed.")
 				return
@@ -428,14 +433,28 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	case "helpers", "resolved", "request_links", "recheck":
 		if c.Phase == "helpers" || c.Phase == "recheck" {
 			if err := x.links(); err != nil {
+				if q.Kind == "anime" && !c.SourceVerified {
+					x.hold("Source range could not be verified.")
+					return
+				}
 				c.Phase = "request_links"
 				c.Links = nil
 			}
+		}
+		keys := q.Config.keys()
+		if q.Kind == "anime" {
+			keys = x.j.Keys
+		}
+		labels, labelErr := q.Config.Format.labels()
+		if c.Phase != "request_links" && (labelErr != nil || !receiptSlotsValid(c.Receipts, keys, c.Offset, x.j.Movie, labels) || !validDeliveryLinks(c.Links, c.Receipts, q.Config.Helpers, len(c.Receipts))) {
+			c.Phase = "request_links"
+			c.Links = nil
 		}
 		if c.Phase == "request_links" {
 			x.pauseForInput("", 0)
 			return
 		}
+		c.LinksVerified = true
 		c.Index = 0
 		c.Target = 0
 		c.Phase = "publish"
@@ -679,6 +698,10 @@ func (x *execution) deliver() bool {
 	id := j.First + int64(c.Index)
 	src := decodePost(c.Probe)
 	if q.Kind == "anime" && len(j.Keys) > 0 && len(c.Links) > 0 {
+		if j.LinkLast > 0 && !c.LinksVerified || len(c.Links) != max(1, j.Repeat)*len(j.Keys) || !c.LinksVerified && !validDeliveryLinks(c.Links, c.Receipts, q.Config.Helpers, len(c.Links)) {
+			x.hold("Generated link mapping needs verification.")
+			return false
+		}
 		j.Repeat = len(c.Links) / len(j.Keys)
 	}
 	ordinal := 0
@@ -996,14 +1019,18 @@ func (x *execution) links() error {
 		source = cfg.Processing[0]
 	}
 	labels, _ := cfg.Format.labels()
-	input := helpers.Config{Strict: x.q.Kind == "auto" || x.j.Movie, Movie: x.j.Movie, Labels: labels, Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
+	expectedSeason, seasonErr := x.j.expectedSeason()
+	if seasonErr != nil {
+		return seasonErr
+	}
+	input := helpers.Config{ExpectedSeason: expectedSeason, Strict: true, Movie: x.j.Movie, Labels: labels, Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
 	if x.q.Kind == "auto" {
 		input.PromptTimeout = time.Duration(cfg.Format.PromptTimeout) * time.Second
 		input.CountTimeout = time.Duration(cfg.Format.CountTimeout) * time.Second
 		input.Delay = time.Duration(cfg.Format.ForwardDelay) * time.Millisecond
 	}
 	save := func(p helpers.Progress) error {
-		r, e := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": M{"progress.progress": p, "progress.receipts": x.c.Receipts}})
+		r, e := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": M{"progress.progress": p, "progress.receipts": x.c.Receipts, "progress.sourceverified": x.c.SourceVerified, "progress.offset": x.c.Offset}})
 		if e != nil || r.MatchedCount != 1 {
 			return errors.New("lost helper checkpoint")
 		}
@@ -1026,10 +1053,10 @@ func (x *execution) links() error {
 			input.Items = nil
 			for _, post := range posts {
 				if post.Video {
-					input.Items = append(input.Items, helpers.Input{ID: post.ID, Caption: post.Text})
+					input.Items = append(input.Items, helpers.Input{ID: post.ID, Caption: sourceText(post.Text, post.FileName)})
 				}
 			}
-			if len(x.j.Keys) == 0 || len(input.Items) == 0 || len(input.Items)%len(x.j.Keys) != 0 {
+			if len(x.j.Keys) == 0 || len(input.Items) == 0 || len(input.Items)%len(x.j.Keys) != 0 || x.j.Repeat > 0 && len(input.Items)/len(x.j.Keys) != x.j.Repeat {
 				return errors.New("incomplete video range")
 			}
 			if x.j.Movie {
@@ -1060,11 +1087,40 @@ func (x *execution) links() error {
 					return err
 				}
 			}
+			if !x.j.Movie {
+				for _, item := range input.Items {
+					_, n := labels.Parse(item.Caption)
+					if n < 0 || expectedSeason > 0 && n > 0 && n != expectedSeason {
+						return errors.New("source season differs from season details")
+					}
+				}
+			}
 			x.c.Receipts = input.Items
+			x.c.SourceVerified = true
+		}
+		if x.q.Kind == "anime" && !x.c.SourceVerified {
+			if len(x.c.Progress.Groups) == 0 || x.j.Movie {
+				return errors.New("unverified source checkpoint")
+			}
+			verified := append([]helpers.Input(nil), input.Items...)
+			if err := orderAnimeSources(verified, x.j.Keys, labels); err != nil {
+				return err
+			}
+			for i, item := range verified {
+				_, n := labels.Parse(item.Caption)
+				if item.ID != input.Items[i].ID || n < 0 || expectedSeason > 0 && n > 0 && n != expectedSeason {
+					return errors.New("saved source mapping is not verifiable")
+				}
+			}
+			input.Items = verified
+			x.c.Receipts = verified
+			x.c.SourceVerified = true
 		}
 		if x.q.Kind == "anime" && len(input.Items) > 0 {
 			slot, _ := labels.ForEpisodeScan().Parse(input.Items[0].Caption)
-			input.Strict = x.j.Movie || slot.Episode != 0 || slot.Quality != ""
+			if !x.j.Movie && slot.Episode > 0 {
+				x.c.Offset = slot.Episode - 1
+			}
 		}
 		if x.c.Phase == "recheck" {
 			first, last := x.c.CheckFirst, x.c.CheckLast
@@ -1101,7 +1157,7 @@ func (x *execution) publish() bool {
 	cfg := x.q.Config
 	f := cfg.Format
 	n := len(f.Qualities)
-	if c.Index < 0 || c.Index >= len(c.Order)/max(1, n) || n == 0 || len(c.Links) != len(c.Order) || len(c.Links)%n != 0 {
+	if !c.LinksVerified || c.Index < 0 || c.Index >= len(c.Order)/max(1, n) || n == 0 || len(c.Links) != len(c.Order) || len(c.Links)%n != 0 {
 		x.hold("Link count mismatch.")
 		return false
 	}

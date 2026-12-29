@@ -16,10 +16,11 @@ import (
 
 type nativeTest struct {
 	*harness
-	failAt  int
-	failure string
-	videos  int
-	movie   bool
+	failAt       int
+	failure      string
+	videos       int
+	movie        bool
+	sourceSeason int
 }
 
 func newNative(t *testing.T) *nativeTest {
@@ -67,6 +68,9 @@ func newNative(t *testing.T) *nativeTest {
 		case "forwardMessage":
 			id := int(p["message_id"].(float64))
 			result = M{"message_id": h.next, "video": M{"file_id": fmt.Sprintf("file%d", id)}, "caption": fmt.Sprintf("Episode 01 %dp", []int{480, 720, 1080}[id%100]), "reply_markup": M{"inline_keyboard": [][]M{{{"text": "Original Label", "url": "https://example.org"}}}}}
+			if h.sourceSeason > 0 {
+				result.(M)["caption"] = fmt.Sprintf("Season: %d\n%s", h.sourceSeason, result.(M)["caption"])
+			}
 			if h.movie {
 				result.(M)["caption"] = []string{"1080p", "490p", "700"}[id%100]
 			}

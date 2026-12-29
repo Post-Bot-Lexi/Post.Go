@@ -29,6 +29,7 @@ func (s Slot) Heading() string { return fmt.Sprintf("Episode %02d", s.Episode) }
 
 var episode = regexp.MustCompile(`\b(?:(?:episode|ep)\s*(?:number|no\.?)?[:#._ '’‘\s-]*|s\d{1,3}\s*e\s*)0*(\d{1,4})\b`)
 var season = regexp.MustCompile(`\b(?:season\s*(?:number|no\.?)?[:#=\s-]*|(?:episode|ep)[:#._ '’‘\s-]*\d+\s+s)(\d{1,3})\b`)
+var parentheticalSeason = regexp.MustCompile(`[\[(]\s*s\s*0*(\d{1,3})\s*[\])]`)
 var shorthand = regexp.MustCompile(`\bs(\d{1,3})\s*e\s*\d`)
 var resolution = regexp.MustCompile(`\b(?:\d{3,4}\s*[pрρϱᑭ🅿🅟]|4k)\b`)
 var field = regexp.MustCompile(`(?m)^[^\w\n]*quality[ \t]*[:=-][ \t]*(.*)$`)
@@ -73,18 +74,39 @@ func number(re *regexp.Regexp, s string) int {
 }
 func Parse(s string) (Slot, int) { return Labels{}.Parse(s) }
 func (l Labels) Parse(s string) (Slot, int) {
-	s = strings.Map(fold, norm.NFKC.String(s))
+	s = strings.ReplaceAll(strings.Map(fold, norm.NFKC.String(s)), "_", " ")
 	slot := Slot{Episode: number(episode, s)}
 	seasonID := number(season, s)
-	if seasonID == 0 {
-		seasonID = number(shorthand, s)
-	}
+	seasonID = mergeNumber(seasonID, []*regexp.Regexp{shorthand, parentheticalSeason}, s)
 	slot.Episode = mergeNumber(slot.Episode, l.ep, s)
 	seasonID = mergeNumber(seasonID, l.season, s)
-	fields := field.FindAllStringSubmatch(s, -1)
-	if len(fields) > 1 {
-		return slot, seasonID
+	quality, _ := l.quality(s)
+	slot.Quality = quality
+	return slot, seasonID
+}
+
+// QualityConflict distinguishes absent labels from contradictory labels.
+func (l Labels) QualityConflict(s string) bool {
+	_, conflict := l.quality(strings.ReplaceAll(normalize(s), "_", " "))
+	return conflict
+}
+
+func (l Labels) quality(s string) (string, bool) {
+	var quality string
+	for _, line := range strings.Split(s, "\n") {
+		q, conflict := l.lineQuality(line)
+		if conflict || q != "" && quality != "" && q != quality {
+			return "", true
+		}
+		if q != "" {
+			quality = q
+		}
 	}
+	return quality, false
+}
+
+func (l Labels) lineQuality(s string) (string, bool) {
+	fields := field.FindAllStringSubmatch(s, -1)
 	if len(fields) == 1 {
 		s = strings.TrimSpace(fields[0][1])
 		switch s {
@@ -106,6 +128,7 @@ func (l Labels) Parse(s string) (Slot, int) {
 	} else if len(fields) > 0 {
 		matches = append(matches, alias.FindAllString(s, -1)...)
 	}
+	var quality string
 	for _, m := range matches {
 		q := strings.Join(strings.Fields(m), "")
 		switch q {
@@ -123,13 +146,12 @@ func (l Labels) Parse(s string) (Slot, int) {
 		if l.correctQuality {
 			q = correctedQuality(q)
 		}
-		if slot.Quality != "" && q != slot.Quality {
-			slot.Quality = ""
-			break
+		if quality != "" && q != quality {
+			return "", true
 		}
-		slot.Quality = q
+		quality = q
 	}
-	return slot, seasonID
+	return quality, false
 }
 
 const MaxQualities = 8

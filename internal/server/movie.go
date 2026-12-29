@@ -4,7 +4,10 @@ import (
 	"errors"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/caption"
+	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // A movie has exactly one source per selected resolution and no episode axis.
@@ -24,6 +27,9 @@ func movieOrder(labels auto.Labels, sources []auto.Source, keys []string, detail
 		default:
 			return nil, invalid
 		}
+		if title := plainMovieTitle(s.Caption, labels); title != "" && directoryKey(title) != directoryKey(details.Title) && directoryKey(title) != directoryKey(details.Season) {
+			return nil, invalid
+		}
 		for _, line := range strings.Split(s.Caption, "\n") {
 			k, v := caption.Field(line)
 			switch k {
@@ -38,7 +44,7 @@ func movieOrder(labels auto.Labels, sources []auto.Source, keys []string, detail
 			case "season", "episodes", "episode":
 				return nil, invalid
 			case "duration":
-				if details.Duration != "" && !strings.EqualFold(strings.Join(strings.Fields(v), ""), strings.Join(strings.Fields(details.Duration), "")) {
+				if details.Duration != "" && !sameDuration(v, details.Duration) {
 					return nil, invalid
 				}
 			}
@@ -106,8 +112,8 @@ func (cfg taskSettings) movieQuality(j *jobInput, m *Message) (quality, error) {
 	if e != nil {
 		return quality{}, e
 	}
-	slot, _ := labels.ForEpisodeScan().Parse(m.Caption)
-	if _, e = movieOrder(labels, []auto.Source{{ID: m.ID, Caption: m.Caption}}, []string{slot.Quality}, d); e != nil {
+	slot, _ := labels.ForEpisodeScan().Parse(sourceMessageText(*m))
+	if _, e = movieOrder(labels, []auto.Source{{ID: m.ID, Caption: sourceMessageText(*m)}}, []string{slot.Quality}, d); e != nil {
 		return quality{}, e
 	}
 	for _, row := range cfg.Format.Qualities {
@@ -120,4 +126,93 @@ func (cfg taskSettings) movieQuality(j *jobInput, m *Message) (quality, error) {
 		label = "4K"
 	}
 	return defaultQuality(slot.Quality, label), nil
+}
+
+// Only recognize plain titles in the leading, standalone title position;
+// other free-form caption lines are not automatically treated as titles.
+func plainMovieTitle(text string, labels auto.Labels) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) < 2 {
+		return ""
+	}
+	first := strings.TrimSpace(lines[0])
+	k, _ := caption.Field(first)
+	slot, season := labels.Parse(first)
+	if k != "" || slot.Episode != 0 || season != 0 || slot.Quality != "" || strings.ContainsAny(first, ":@#|/=") || !strings.ContainsFunc(first, unicode.IsLetter) {
+		return ""
+	}
+	rest, _ := labels.Parse(strings.Join(lines[1:], "\n"))
+	if rest.Quality == "" {
+		return ""
+	}
+	return first
+}
+
+var durationPattern = regexp.MustCompile(`^(?:(\d+)\s*(?:hours?|hrs?|h)\s*)?(?:(\d+)\s*(?:minutes?|mins?|m))?$`)
+
+func sameDuration(a, b string) bool {
+	normalize := func(v string) string { return strings.TrimSpace(caption.Fold(v)) }
+	a, b = normalize(a), normalize(b)
+	if a == b {
+		return true
+	}
+	minutes := func(s string) (int, bool) {
+		m := durationPattern.FindStringSubmatch(s)
+		if len(m) != 3 || m[1] == "" && m[2] == "" || len(m[1]) > 5 || len(m[2]) > 5 {
+			return 0, false
+		}
+		h, _ := strconv.Atoi(m[1])
+		n, _ := strconv.Atoi(m[2])
+		return h*60 + n, true
+	}
+	x, ok := minutes(a)
+	y, valid := minutes(b)
+	return ok && valid && x == y
+}
+
+// Missing or differently formatted unlabelled anime titles do not block
+// scans. Only contradictory explicit title fields constitute a conflict.
+func checkSeriesSources(sources []auto.Source) error {
+	var title string
+	for _, source := range sources {
+		for _, line := range strings.Split(source.Caption, "\n") {
+			k, v := caption.Field(line)
+			if k != "title" || strings.TrimSpace(v) == "" {
+				continue
+			}
+			name := directoryKey(v)
+			if title != "" && name != "" && name != title {
+				return errors.New("conflicting source titles")
+			}
+			if name != "" {
+				title = name
+			}
+		}
+	}
+	return nil
+}
+
+// A filename contributes evidence only if it has recognizable metadata.
+// A generic filename must not disable the documented blank-caption fallback.
+func sourceText(text, filename string) string {
+	l := auto.Labels{}.ForEpisodeScan()
+	slot, season := l.Parse(filename)
+	if slot.Episode == 0 && slot.Quality == "" && season == 0 && !l.QualityConflict(filename) {
+		return text
+	}
+	if strings.TrimSpace(text) == "" {
+		return filename
+	}
+	return text + "\n" + filename
+}
+
+func sourceMessageText(m Message) string {
+	var name string
+	if m.Video != nil {
+		name = m.Video.Name
+	}
+	if m.Document != nil {
+		name = m.Document.Name
+	}
+	return sourceText(m.Caption, name)
 }

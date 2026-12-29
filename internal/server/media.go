@@ -89,7 +89,8 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 }
 
 type fileInfo struct {
-	ID string `json:"file_id"`
+	ID   string `json:"file_id"`
+	Name string `json:"file_name,omitempty"`
 }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {

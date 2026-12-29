@@ -90,11 +90,11 @@ func (p *Peers) Bot(ctx context.Context, name string) (*tg.InputPeerUser, error)
 }
 
 type Post struct {
-	ID            int64
-	Text          string
-	Links, Labels []string
-	Generate      []byte
-	Video         bool
+	ID             int64
+	Text, FileName string
+	Links, Labels  []string
+	Generate       []byte
+	Video          bool
 }
 
 func VideoDocument(mime, name string) bool {
@@ -131,6 +131,7 @@ func ReadMessage(m *tg.Message) Post {
 			for _, a := range d.Attributes {
 				if f, ok := a.(*tg.DocumentAttributeFilename); ok {
 					item.Video = item.Video || VideoDocument("", f.FileName)
+					item.FileName = f.FileName
 				}
 			}
 		}
