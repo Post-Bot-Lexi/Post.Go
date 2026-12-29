@@ -605,11 +605,8 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		s.commandNotice(ctx, v, u.Message.ID, "An earlier operation could not be confirmed. Check the destination before repeating it. Use /cancel to clear pending work, then /start to reopen the menu.")
 		return
 	}
-	if s.Owners[v.User] && !u.Message.privateForward() {
-		if s.NativeQueues && u.Callback == nil && s.queueUpdate(ctx, v, u) {
-			return
-		}
-
+	if s.Owners[v.User] && s.NativeQueues && u.Callback == nil && s.queueUpdate(ctx, v, u) {
+		return
 	}
 	method, p, e := s.payload(ctx, v, u)
 	state := "done"

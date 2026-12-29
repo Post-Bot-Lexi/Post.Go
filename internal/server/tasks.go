@@ -232,6 +232,11 @@ func (q *workQueue) copyPickerPrompt(uid int64, notice string) M {
 		}
 	}
 	text := "<b><u><i>" + panelHeading("Destination selection") + "</i></u></b>\n\n<i>" + notice + "</i>"
+	if q.Step == "choose" && len(q.Jobs) > 0 {
+		if n := len(q.Jobs[len(q.Jobs)-1].Posts); n > 0 {
+			text += "\n\n<i>" + countLabel(n, "message") + " selected.</i>"
+		}
+	}
 	if len(q.Setup.Selected) > 0 {
 		text += "\n\n<b><i>Added Destinations:</i></b>"
 		for i, id := range q.Setup.Selected {
@@ -534,7 +539,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	uid := v.User
 	m := u.Message
 	cmd := ""
-	if m != nil && m.OriginID == 0 && strings.HasPrefix(m.Text, "/") {
+	if m != nil && !m.privateForward() && m.OriginID == 0 && strings.HasPrefix(m.Text, "/") {
 		cmd = strings.TrimPrefix(m.Text, "/")
 	}
 	home := false
@@ -557,6 +562,11 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		m.draftOrigin = ui.DraftOrigin
 	}
 	q := ui.Queue
+	// Private forwards have no usable channel range. Only consume them as
+	// source messages in a copy task, never as commands or picker controls.
+	if m.privateForward() && (q == nil || !strings.HasPrefix(q.Kind, "copy_") || (q.Step != "choose" && q.Step != "first" && q.Step != "direct")) {
+		return false
+	}
 	if q == nil && ui.Flow.Step == "edit_again" && cmd == "" && m != nil && ui.Mid > 0 {
 		q = &workQueue{Kind: "edit", Step: "edit_target", Jobs: []jobInput{{Mid: ui.Mid}}}
 	}
@@ -673,7 +683,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	var alternate M
 	var editNotice string
 	if !newCommand {
-		if q.picking() && m != nil && m.OriginID == 0 && m.Text == pickerBack {
+		if q.picking() && m != nil && !m.privateForward() && m.OriginID == 0 && m.Text == pickerBack {
 			action = q.pickerParent()
 		}
 		if cmd == "done" {
@@ -999,6 +1009,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			note = "Start the current queue before adding more than 100 tasks."
 		case action == "add" && q.Step == "ready":
 			q.newJob()
+		case action == "done" && q.Step == "choose" && strings.HasPrefix(q.Kind, "copy_"):
+			note = "Select a destination and tap Confirm before using /done."
 		case action == "done" && (q.Step == "posts" || q.Step == "direct"):
 			if len(j.Posts) > 0 {
 				q.Step = "ready"
@@ -1026,7 +1038,16 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			}
 			switch q.Step {
 			case "choose", "choose_final":
-				if m.OriginID == 0 && (strings.EqualFold(m.Text, "Confirm") || m.Text == "ᴄᴏɴғɪʀᴍ") {
+				confirm := m.OriginID == 0 && !m.privateForward() && (strings.EqualFold(m.Text, "Confirm") || m.Text == "ᴄᴏɴғɪʀᴍ")
+				ref := reference(m.Text)
+				// Keep picker controls and destination references separate from direct posts.
+				direct := m.privateForward() || (m.OriginID == 0 && m.Shared == nil && m.Accounts == nil && !confirm && ref == nil)
+				if q.Step == "choose" && strings.HasPrefix(q.Kind, "copy_") && direct {
+					j.Chat = uid
+					j.Posts = append(j.Posts, taskBody(m))
+					keep = true
+					note = "Select the destinations for these messages, then tap Confirm."
+				} else if confirm {
 					if len(q.Setup.Selected) == 0 {
 						note = "Choose at least one destination."
 						if strings.HasPrefix(q.Kind, "copy_") {
@@ -1042,14 +1063,15 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 						} else {
 							j.Final = slices.Clone(q.Setup.Selected)
 						}
-						if q.Step == "choose_final" {
+						if q.Step == "choose" && strings.HasPrefix(q.Kind, "copy_") && len(j.Posts) > 0 {
+							q.Step = "direct"
+						} else if q.Step == "choose_final" {
 							q.Step = "ready"
 						} else {
 							q.Step = "first"
 						}
 					}
 				} else {
-					var ref any = reference(m.Text)
 					var request int64
 					if m.Shared != nil {
 						ref = nil
@@ -1207,7 +1229,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 				q.Revision = v.Seq
 				note = s.openEdit(ctx, uid, q, j, m)
 			case "reuse", "first", "stream":
-				chat, id := s.bounds(ctx, m)
+				var chat, id int64
+				if !m.privateForward() {
+					chat, id = s.bounds(ctx, m)
+				}
 				if q.Kind == "change" && (q.Step == "stream" || chat == 0 && m.OriginID == 0 && replacement(m) != nil) {
 					if len(j.Processing) == 0 && len(q.Config.Processing) == 0 {
 						note = "Choose at least one destination first."
