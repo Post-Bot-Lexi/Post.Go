@@ -74,15 +74,19 @@ func number(re *regexp.Regexp, s string) int {
 }
 func Parse(s string) (Slot, int) { return Labels{}.Parse(s) }
 func (l Labels) Parse(s string) (Slot, int) {
+	slot, season, _ := l.ParseEvidence(s)
+	return slot, season
+}
+func (l Labels) ParseEvidence(s string) (Slot, int, bool) {
 	s = strings.ReplaceAll(strings.Map(fold, norm.NFKC.String(s)), "_", " ")
 	slot := Slot{Episode: number(episode, s)}
 	seasonID := number(season, s)
 	seasonID = mergeNumber(seasonID, []*regexp.Regexp{shorthand, parentheticalSeason}, s)
 	slot.Episode = mergeNumber(slot.Episode, l.ep, s)
 	seasonID = mergeNumber(seasonID, l.season, s)
-	quality, _ := l.quality(s)
+	quality, conflict := l.quality(s)
 	slot.Quality = quality
-	return slot, seasonID
+	return slot, seasonID, conflict
 }
 
 // QualityConflict distinguishes absent labels from contradictory labels.
@@ -143,7 +147,7 @@ func (l Labels) lineQuality(s string) (string, bool) {
 		default:
 			q = strings.TrimRightFunc(q, func(r rune) bool { return !unicode.IsDigit(r) })
 		}
-		if l.correctQuality {
+		if l.correctQuality && !l.configured[q] {
 			q = correctedQuality(q)
 		}
 		if quality != "" && q != quality {

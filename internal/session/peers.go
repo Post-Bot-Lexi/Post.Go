@@ -93,6 +93,8 @@ type Post struct {
 	ID             int64
 	Text, FileName string
 	Links, Labels  []string
+	LinkLines      []string
+	InvalidLinks   bool
 	Generate       []byte
 	Video          bool
 }
@@ -123,6 +125,48 @@ func LinkLabel(text string, offset, length int) string {
 	}
 	return string(utf16.Decode(units[a:b]))
 }
+func EntityLabels(text string, spans [][2]int) (labels, lines []string) {
+	units := utf16.Encode([]rune(text))
+	counts := map[int]int{}
+	starts := make([]int, len(spans))
+	for i, span := range spans {
+		offset, length := span[0], span[1]
+		starts[i] = -1
+		if offset < 0 || length <= 0 || offset > len(units) || length > len(units)-offset {
+			continue
+		}
+		end := offset + length
+		if units[offset] >= 0xdc00 && units[offset] <= 0xdfff || end < len(units) && units[end] >= 0xdc00 && units[end] <= 0xdfff {
+			continue
+		}
+		start := offset
+		for start > 0 && units[start-1] != '\n' {
+			start--
+		}
+		starts[i] = start
+		counts[start]++
+	}
+	for i, span := range spans {
+		if starts[i] < 0 {
+			labels = append(labels, "")
+			lines = append(lines, "")
+			continue
+		}
+		end := span[0] + span[1]
+		for end < len(units) && units[end] != '\n' {
+			end++
+		}
+		row := string(utf16.Decode(units[starts[i]:end]))
+		label := row
+		if counts[starts[i]] > 1 {
+			label = string(utf16.Decode(units[span[0] : span[0]+span[1]]))
+		}
+		labels = append(labels, label)
+		lines = append(lines, row)
+	}
+	return
+}
+
 func ReadMessage(m *tg.Message) Post {
 	item := Post{ID: int64(m.ID), Text: m.Message}
 	if media, ok := m.Media.(*tg.MessageMediaDocument); ok {
@@ -136,10 +180,17 @@ func ReadMessage(m *tg.Message) Post {
 			}
 		}
 	}
+	var spans [][2]int
 	for _, entity := range m.Entities {
 		if link, ok := entity.(*tg.MessageEntityTextURL); ok {
 			item.Links = append(item.Links, link.URL)
-			item.Labels = append(item.Labels, LinkLabel(m.Message, link.Offset, link.Length))
+			spans = append(spans, [2]int{link.Offset, link.Length})
+		}
+	}
+	item.Labels, item.LinkLines = EntityLabels(m.Message, spans)
+	for _, line := range item.LinkLines {
+		if line == "" {
+			item.InvalidLinks = true
 		}
 	}
 	if kb, ok := m.ReplyMarkup.(*tg.ReplyInlineMarkup); ok {
@@ -149,6 +200,7 @@ func ReadMessage(m *tg.Message) Post {
 				case *tg.InlineButtonTypeURL:
 					item.Links = append(item.Links, b.URL)
 					item.Labels = append(item.Labels, button.Text)
+					item.LinkLines = append(item.LinkLines, "")
 				case *tg.InlineButtonTypeCallback:
 					if strings.Contains(strings.ToLower(button.Text), "generate links") {
 						item.Generate = b.Data

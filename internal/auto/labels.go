@@ -19,6 +19,7 @@ type label struct {
 }
 type Labels struct {
 	correctQuality bool
+	configured     map[string]bool
 	custom         []label
 	ep, season     []*regexp.Regexp
 }
@@ -30,7 +31,10 @@ func normalize(s string) string {
 	return strings.ReplaceAll(strings.Map(fold, norm.NFKC.String(s)), "_", " ")
 }
 func NewLabels(rows []Quality, episodes, seasons []string) (Labels, error) {
-	var l Labels
+	l := Labels{configured: map[string]bool{}}
+	for _, r := range rows {
+		l.configured[r.Key] = true
+	}
 	bad := errors.New("invalid or overlapping source labels")
 	for i, list := range [][]string{episodes, seasons} {
 		if len(list) > 30 {

@@ -38,18 +38,28 @@ func linkInputs(m *Message, bots []string, movie bool, labels auto.Labels) ([]ep
 			return nil, errors.New("invalid entities")
 		}
 		text := []string{m.Text, m.Caption}[i]
+		var spans [][2]int
 		for _, ent := range entities {
 			if ent.URL != "" {
 				post.Links = append(post.Links, ent.URL)
-				post.Labels = append(post.Labels, session.LinkLabel(text, ent.Offset, ent.Length))
+				spans = append(spans, [2]int{ent.Offset, ent.Length})
 			}
 		}
+		local, lines := session.EntityLabels(text, spans)
+		for _, line := range lines {
+			if line == "" {
+				return nil, errors.New("invalid entity offsets")
+			}
+		}
+		post.Labels = append(post.Labels, local...)
+		post.LinkLines = append(post.LinkLines, lines...)
 	}
 	for _, row := range m.Markup.Rows {
 		for _, b := range row {
 			if url, ok := b["url"].(string); ok {
 				post.Links = append(post.Links, url)
 				post.Labels = append(post.Labels, fmt.Sprint(b["text"]))
+				post.LinkLines = append(post.LinkLines, "")
 			}
 		}
 	}
@@ -218,9 +228,12 @@ func orderAnimeSources(items []helpers.Input, keys []string, labels auto.Labels)
 }
 
 func sameLink(a, b string) bool {
-	left, x, _ := strings.Cut(a, "?start=")
-	right, y, _ := strings.Cut(b, "?start=")
-	return strings.EqualFold(left, right) && x == y
+	x, aok := helpers.CanonicalLink(a, nil)
+	y, bok := helpers.CanonicalLink(b, nil)
+	if aok && bok {
+		return x == y
+	}
+	return a == b
 }
 
 // Season details, when available, constrain all sources and manual links.
@@ -255,11 +268,10 @@ func validDeliveryLinks(links []helpers.Link, receipts []helpers.Input, bots []s
 	seen := map[string]bool{}
 	ids := map[int64]bool{}
 	for i, link := range links {
-		if !helpers.ValidLink(link.URL, bots) {
+		key, valid := helpers.CanonicalLink(link.URL, bots)
+		if !valid || len(bots) == 0 {
 			return false
 		}
-		left, right, _ := strings.Cut(link.URL, "?start=")
-		key := strings.ToLower(left) + "?start=" + right
 		if seen[key] {
 			return false
 		}
