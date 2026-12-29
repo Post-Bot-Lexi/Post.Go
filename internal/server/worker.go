@@ -685,6 +685,13 @@ func (s *Server) process(ctx context.Context, v Entry) {
 			}
 			if s.canPost(ctx, v.User) {
 				var cleanup []int64
+				if flow.Step == "protected" && flow.Grant.Action == "add_admin" && flow.Grant.Step == "chats" && flow.Grant.Selector.Opening == 0 {
+					opener := s.nested(ctx, "sendMessage", pickerControls(flow.Grant.Selector.keyboard(), pickerBack))
+					var msg Message
+					if opener.OK && json.Unmarshal(opener.Result, &msg) == nil && msg.ID > 0 {
+						flow.Grant.Selector.Opening = msg.ID
+					}
+				}
 				key := M{"_id": fmt.Sprintf("%d:%d", s.Bot, v.User)}
 				var old taskUI
 				var input int64

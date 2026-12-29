@@ -135,6 +135,7 @@ type Server struct {
 	collectLinks    func(context.Context, helpers.Config, *deliveryCursor, helpers.Save) error
 	Features        *Features
 	verifyAccount   func(context.Context) (int64, error)
+	adminSession    adminSessionFunc
 	Boot            string
 	Config
 	DB     *mongo.Database
@@ -466,7 +467,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				// Ignore the retired command even during direct input, where empty
 				// text could otherwise be saved as a media message.
 				return
-			case "/export", "/nonuser_message_settings", "/replace_links", "/anime", "/edit", "/change", "/copy_messages":
+			case "/add_admin", "/export", "/nonuser_message_settings", "/replace_links", "/anime", "/edit", "/change", "/copy_messages":
 				u.Message.Text = fields[0]
 			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]

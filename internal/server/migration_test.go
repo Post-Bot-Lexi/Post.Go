@@ -66,7 +66,7 @@ func TestScopedPostAccess(t *testing.T) {
 			t.Fatal(input, body, err)
 		}
 	}
-	if h.canPost(ctx, 44) || ownerAction("access_settings") || ownerAction("add_admin") {
+	if h.canPost(ctx, 44) || ownerAction("access_settings") || !ownerAction("add_admin") {
 		t.Fatal("access management remains active")
 	}
 }

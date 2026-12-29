@@ -22,6 +22,9 @@ import (
 
 type ownerGrant struct {
 	Action, Step    string
+	Subject         int64
+	Names           []string
+	Chats           []adminChat
 	Until           time.Time
 	Selector        Picker
 	Posts           [][]byte
@@ -33,7 +36,7 @@ type ownerGrant struct {
 
 func ownerAction(a string) bool {
 	switch a {
-	case "export", "nonuser_message_settings", "replace_links":
+	case "add_admin", "export", "nonuser_message_settings", "replace_links":
 		return true
 	}
 	return false
@@ -83,7 +86,9 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		if len(rows) > 0 {
 			p = panel(uid, title, body, rows...)
 		} else {
-			if title != "" {
+			if title == "Password required" && f.Grant.Action == "add_admin" {
+				p = M{"chat_id": uid, "text": "<b><u><i>" + panelHeading(title) + "</i></u></b>\n\n<i>" + body + "</i>", "parse_mode": "HTML"}
+			} else if title != "" {
 				p = headedPrompt(uid, title, body)
 			} else {
 				p = autoPrompt(uid, body)
@@ -140,6 +145,9 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 				if len(recent) >= 5 {
 					return stop("Too many attempts. Try again in five minutes.")
 				}
+				if g.Action == "add_admin" {
+					return show("Password required", "Send the password within two minutes or use /cancel.")
+				}
 				return show("", fmt.Sprintf("Incorrect password. %d attempts remaining. Use /cancel to stop.", 5-len(recent)))
 			}
 		}
@@ -150,6 +158,9 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		}
 		g.Step = "home"
 		g.Until = now.Add(15 * time.Minute)
+		if g.Action == "add_admin" {
+			g.Until = now.Add(time.Hour)
+		}
 		m = nil
 		action = ""
 	}
@@ -164,6 +175,8 @@ func (s *Server) ownerPanel(ctx context.Context, v Entry, mid int64, action stri
 		g.Step = "home"
 	}
 	switch g.Action {
+	case "add_admin":
+		return s.adminFlow(ctx, v, mid, action, m, &f, show)
 	case "replace_links":
 		if g.Step == "home" {
 			if m != nil && m.OriginID < 0 && m.OriginMessage > 0 {
