@@ -166,7 +166,8 @@ func TestReplyWithCachedButtonsAndEmbeddedMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	method, p, err := replayReply(raw, 8)
-	if err != nil || method != "sendRichMessage" || string(p["rich_message"].(json.RawMessage)) != string(m.Rich) || !strings.Contains(fmt.Sprint(p["reply_markup"]), "primary") {
+	var restored struct{ HTML string }
+	if err != nil || method != "sendRichMessage" || json.Unmarshal(p["rich_message"].(json.RawMessage), &restored) != nil || restored.HTML != "<img src='https://example.org/image.jpg'>" || !strings.Contains(fmt.Sprint(p["reply_markup"]), "primary") {
 		t.Fatal(p, err)
 	}
 }

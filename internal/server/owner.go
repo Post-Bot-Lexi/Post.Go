@@ -12,7 +12,6 @@ import (
 	"fmt"
 
 	"mime/multipart"
-	"strings"
 	"time"
 	"unicode/utf16"
 
