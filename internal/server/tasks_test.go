@@ -157,7 +157,7 @@ func (h *nativeTest) rangeTask(kind string, id int) {
 	}
 }
 func TestNativeTaskReports(t *testing.T) {
-	for _, k := range []string{"copy_message", "copy_messages", "change", "anime", "auto"} {
+	for _, k := range []string{"copy_messages", "change", "anime", "auto"} {
 		t.Run(k, func(t *testing.T) {
 			h := newNative(t)
 			h.command("/" + k)
@@ -638,7 +638,7 @@ func TestResolveUnconfirmedGeneration(t *testing.T) {
 
 func TestDirectAlbumCleanup(t *testing.T) {
 	h := newNative(t)
-	h.command("/copy_message")
+	h.command("/copy_messages")
 	mid := h.ui().Mid
 	h.command("1234567890")
 	h.command("1234567891")
@@ -716,7 +716,7 @@ func TestDirectChangeStream(t *testing.T) {
 }
 
 func TestTaskDestinationIsolation(t *testing.T) {
-	for _, cmd := range []string{"anime", "auto", "copy_message", "change"} {
+	for _, cmd := range []string{"anime", "auto", "copy_messages", "change"} {
 		t.Run(cmd, func(t *testing.T) {
 			h := newNative(t)
 			h.command("/" + cmd)
@@ -725,7 +725,7 @@ func TestTaskDestinationIsolation(t *testing.T) {
 					h.tap("add")
 				}
 				switch cmd {
-				case "copy_message":
+				case "copy_messages":
 					if i == 0 {
 						h.command("1234567890")
 						h.command("Confirm")

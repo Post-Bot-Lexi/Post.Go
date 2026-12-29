@@ -73,7 +73,7 @@ func TestReplaceTelegramLinks(t *testing.T) {
 func TestNativeCommandEntry(t *testing.T) {
 	tags := regexp.MustCompile("<[^>]+>")
 	h := newNative(t)
-	for _, cmd := range strings.Fields("start post edit anime change auto copy_message copy_messages caption replace_media ongoing allpromo font_changer details settings post_settings auto_settings anime_settings change_settings mtproto_settings file_bots_settings ong_settings nonuser_message_settings export replace_links cancel") {
+	for _, cmd := range strings.Fields("start post edit anime change auto copy_messages caption replace_media ongoing allpromo font_changer details settings post_settings auto_settings anime_settings change_settings mtproto_settings file_bots_settings ong_settings nonuser_message_settings export replace_links cancel") {
 		h.command("/" + cmd)
 		var sent bool
 		for _, call := range h.calls {

@@ -482,7 +482,7 @@ func (s *Server) payload(ctx context.Context, v Entry, u Update) (string, M, err
 	back := []M{button("❮❮ ʙᴀᴄᴋ", "root")}
 	var p M
 	switch action {
-	case "anime", "edit", "change", "copy_message", "copy_messages":
+	case "anime", "edit", "change", "copy_messages":
 		return "sendMessage", autoPrompt(v.User, "This command is unavailable in the Go preview. Your current task is unchanged."), nil
 	case "settings":
 		p = s.profilePanel(v.User, "Settings", "Select a feature to review its defaults and delivery settings.",

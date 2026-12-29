@@ -93,6 +93,12 @@ func TestVisitorEntitiesAndTaskParents(t *testing.T) {
 		panel := q.view(7, "")
 		rows := panel["reply_markup"].(M)["inline_keyboard"].([][]M)
 		b := rows[len(rows)-1][0]
+		if k == "copy_messages" {
+			if len(rows) != 2 || rows[0][0]["callback_data"] != "job:22:other" || b["callback_data"] != "job:22:start" {
+				t.Fatal(k, rows)
+			}
+			continue
+		}
 		if b["style"] != "primary" || b["callback_data"] != "job:22:back" {
 			t.Fatal(k, b)
 		}

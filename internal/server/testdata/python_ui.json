@@ -215,12 +215,6 @@
     ],
     "prompt_italic": false
   },
-  "copy_message": {
-    "text": "Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
-    "raw_text": "<b><u><i>Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ</i></u></b>\n\n<i>Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.</i>",
-    "rows": [],
-    "prompt_italic": true
-  },
   "copy_messages": {
     "text": "Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ\n\nSelect CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.",
     "raw_text": "<b><u><i>Dᴇsᴛɪɴᴀᴛɪᴏɴ sᴇʟᴇᴄᴛɪᴏɴ</i></u></b>\n\n<i>Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination.</i>",

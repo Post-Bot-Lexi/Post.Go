@@ -462,7 +462,11 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 				fields[0], _, _ = strings.Cut(strings.ToLower(fields[0]), "@")
 			}
 			switch fields[0] {
-			case "/export", "/nonuser_message_settings", "/replace_links", "/anime", "/edit", "/change", "/copy_messages", "/copy_message":
+			case "/copy_message":
+				// Ignore the retired command even during direct input, where empty
+				// text could otherwise be saved as a media message.
+				return
+			case "/export", "/nonuser_message_settings", "/replace_links", "/anime", "/edit", "/change", "/copy_messages":
 				u.Message.Text = fields[0]
 			case "/allpromo", "/font_changer", "/caption", "/mtproto_settings", "/auto_settings", "/change_settings", "/anime_settings", "/caption_settings", "/file_bots_settings", "/replace_media", "/ongoing", "/ong_settings", "/auto", "/post", "/start", "/details", "/settings", "/post_settings", "/cancel", "/done", "ᴄᴏɴғɪʀᴍ":
 				u.Message.Text = fields[0]

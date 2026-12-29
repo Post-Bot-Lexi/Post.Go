@@ -136,6 +136,10 @@ func (s *Server) readUI(ctx context.Context, uid int64) (taskUI, error) {
 		err = nil
 	}
 	if ui.Queue != nil {
+		// Keep saved tasks usable without accepting the retired slash command.
+		if ui.Queue.Kind == "copy_message" {
+			ui.Queue.Kind = "copy_messages"
+		}
 		ui.Queue.expected = ui.Queue.version()
 	}
 	return ui, err
@@ -174,7 +178,7 @@ func (s *Server) saveQueue(ctx context.Context, uid int64, q *workQueue) error {
 }
 func taskStart(k string) string {
 	switch k {
-	case "copy_message", "copy_messages":
+	case "copy_messages":
 		return "choose"
 	case "change":
 		return "cover"
@@ -491,8 +495,8 @@ func (q *workQueue) view(uid int64, note string) M {
 			} else if q.Kind != "change" && q.Kind != "auto" {
 				add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
 			}
+			back()
 		}
-		back()
 	}
 	if q.Kind == "change" && note != "" && (q.Step == "cover" || q.Step == "optional_cover" || q.Step == "last" || q.Step == "first") {
 		return autoPrompt(uid, note)
@@ -551,7 +555,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	if reuseCopy {
 		cmd = "copy_messages"
 	}
-	newCommand := slices.Contains([]string{"anime", "change", "auto", "edit", "copy_message", "copy_messages"}, cmd)
+	newCommand := slices.Contains([]string{"anime", "change", "auto", "edit", "copy_messages"}, cmd)
 	ui, err := s.readUI(ctx, uid)
 	finish := func(state string) { s.finish(ctx, v, state, M{}) }
 	if err != nil {
@@ -881,6 +885,10 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			finish("done")
 			return true
 		case action == "back":
+			if q.Step == "ready" && strings.HasPrefix(q.Kind, "copy_") {
+				finish("done")
+				return true
+			}
 			switch q.Step {
 			case "video_cover":
 				q.Step = "replacement"

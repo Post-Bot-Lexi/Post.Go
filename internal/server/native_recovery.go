@@ -28,7 +28,7 @@ func (s *Server) recoverNative(ctx context.Context, uid int64) bool {
 		return true
 	}
 	switch q.Kind {
-	case "auto", "anime", "change", "copy_message", "copy_messages", "edit":
+	case "auto", "anime", "change", "copy_messages", "edit":
 	default:
 		return false
 	}

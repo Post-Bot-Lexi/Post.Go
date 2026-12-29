@@ -446,7 +446,7 @@ func TestCompletedCopyShowsSuccessAndDefaultsLastDestination(t *testing.T) {
 	h.forward(151)
 	q = h.ui().Queue
 	rows := q.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
-	if len(rows) != 3 || !strings.HasSuffix(fmt.Sprint(rows[2][0]["callback_data"]), ":back") || !strings.HasSuffix(fmt.Sprint(rows[0][0]["callback_data"]), ":other") || !strings.HasSuffix(fmt.Sprint(rows[1][0]["callback_data"]), ":start") {
+	if len(rows) != 2 || !strings.HasSuffix(fmt.Sprint(rows[0][0]["callback_data"]), ":other") || !strings.HasSuffix(fmt.Sprint(rows[1][0]["callback_data"]), ":start") {
 		t.Fatal(rows)
 	}
 	h.tap("other")
@@ -484,8 +484,8 @@ func TestAutoRecoveryPanelDetails(t *testing.T) {
 }
 
 func TestPythonCopyPickerAndAutoDraftText(t *testing.T) {
-	for _, kind := range []string{"copy_message", "copy_messages"} {
-		q := workQueue{Kind: kind, Step: "choose", Jobs: []jobInput{{}}}
+	{
+		q := workQueue{Kind: "copy_messages", Step: "choose", Jobs: []jobInput{{}}}
 		q.Setup.Selected = []int64{-1001, -1002}
 		q.Config.Titles = map[string]string{"-1001": "Rock & Roll", "-1002": "<Demo>"}
 		got := q.view(7, "Added destination: &lt;Demo&gt;. Select more destinations or tap Confirm. (2/10)")
