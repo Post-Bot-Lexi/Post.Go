@@ -333,17 +333,6 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(413)
 		return
 	}
-	if s.Features != nil {
-		v, err := s.admit(b)
-		if err != nil {
-			w.WriteHeader(400)
-			return
-		}
-		if v.Key != "" {
-			s.enqueue(w, r, v)
-		}
-		return
-	}
 	var u Update
 	if json.Unmarshal(b, &u) != nil || u.ID == nil || *u.ID < 0 {
 		log.Print("stage=webhook rejected=invalid_update")
@@ -359,6 +348,22 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	if events > 1 {
 		log.Print("stage=webhook rejected=invalid_update")
 		w.WriteHeader(400)
+		return
+	}
+	// Pin notifications are chat service events, not owner inputs or source
+	// posts. Handle them before either runtime's normal routing.
+	if s.cleanupPinService(w, r, u) {
+		return
+	}
+	if s.Features != nil {
+		v, err := s.admit(b)
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		if v.Key != "" {
+			s.enqueue(w, r, v)
+		}
 		return
 	}
 	if u.Channel != nil || u.Edited != nil {
@@ -381,10 +386,6 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	var uid int64
 	switch {
 	case u.Message != nil:
-		if m := u.Message; m.Chat.ID < 0 && m.Chat.Type != "private" && len(m.Pinned) > 0 && string(m.Pinned) != "null" && m.ID > 0 {
-			s.nested(r.Context(), "deleteMessage", M{"chat_id": m.Chat.ID, "message_id": m.ID})
-			return
-		}
 		uid = u.Message.From.ID
 		if u.Message.Chat.Type != "private" || uid != u.Message.Chat.ID {
 			return
