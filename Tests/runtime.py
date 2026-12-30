@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as folder:
             raise AssertionError("startup failed")
         assert session.get(root + "/internal/ready").status_code == 404
         assert session.post(root + "/webhook", json={}).status_code == 403
-        for index, cmd in enumerate(("start post edit anime change auto copy_message copy_messages caption "
+        for index, cmd in enumerate(("start post edit anime change auto copy_messages caption "
                                     "replace_media ongoing allpromo font_changer details settings "
                                     "post_settings auto_settings anime_settings change_settings mtproto_settings "
                                     "file_bots_settings ong_settings cancel").split(), 1):
@@ -75,11 +75,20 @@ with tempfile.TemporaryDirectory() as folder:
                 assert all(key["request_chat"]["user_administrator_rights"]["can_manage_chat"] is True
                            for key in choices)
                 assert not any("request_users" in key or "request_user" in key for row in keyboard for key in row)
-            if cmd in ("copy_message", "copy_messages"):
+            if cmd == "copy_messages":
                 assert any((p.get("reply_markup") or {}).get("keyboard") for p in sent)
             print(cmd, sent[0]["text"][:45])
         assert db.go_feature_inbox_v1.count_documents({}) == index
         print(index, "commands passed, duplicate deliveries suppressed")
+        # The retired singular spelling must never create work or reply.
+        index += 1
+        old = log.stat().st_size
+        retired = {"update_id": index, "message": {"message_id": index, "date": int(time.time()),
+                   "from": {"id": 7, "is_bot": False, "first_name": "Owner"},
+                   "chat": {"type": "private", "id": 7}, "text": "/copy_message"}}
+        assert session.post(root + "/webhook", headers=headers, json=retired, timeout=5).ok
+        assert not db.go_feature_inbox_v1.find_one({"seq": index}), "retired alias created work"
+        assert log.stat().st_size == old, "retired alias sent a reply"
         def send(tap=None, **payload):
             global index
             index += 1
@@ -108,9 +117,9 @@ with tempfile.TemporaryDirectory() as folder:
 
         cancel_queued = "--cancel-queued" in sys.argv[3:]
         cover = [{"file_id": "photo", "file_unique_id": "unique", "width": 320, "height": 180}]
-        for name in ("change", "auto", "copy_message"):
+        for name in ("change", "auto", "copy_messages"):
             trace = send(text="/" + name)
-            if name == "copy_message":
+            if name == "copy_messages":
                 trace += forward(7)
                 trace += send(text="Confirm")
             for mid in (100, 200):
@@ -121,13 +130,13 @@ with tempfile.TemporaryDirectory() as folder:
                 if name == "auto":
                     trace += send(photo=cover, caption="‣ Example Series\n➥ 𝐒ᴇᴀsᴏɴ: 01 Complete Series\n➥ 𝐄ᴘɪsᴏᴅᴇ: 01\n➥ 𝐀ᴜᴅɪᴏ: Hindi #Official\n➥ 𝐐ᴜᴀʟɪᴛʏ: Multi Quality\n◉ Presented By: @Example")
             tasks = {"auto": db.auto_jobs_temp, "change": db.change_task_queue_items,
-                     "copy_message": db.copy_task_queue_items}[name]
+                     "copy_messages": db.copy_task_queue_items}[name]
             def panel_id(item):
                 return item.get("mid") or item.get("panel_message_id") or item.get("task", {}).get("change_report_message_id")
             ids = {panel_id(row) for row in tasks.find({"uid": 7})}
             edits = {p.get("message_id") for method, p in trace if method == "editMessageText"}
             assert len(ids) == 2 and ids <= edits, (name, ids, edits, [p.get("text","")[:100] for _,p in trace])
-            if not cancel_queued and name == "copy_message":
+            if not cancel_queued and name == "copy_messages":
                 before_copy = len(log.read_text().splitlines())
                 last = tasks.find_one({"sequence": 2})
                 send(tap=(last["mid"], "copyq:start:" + last["_id"]))
