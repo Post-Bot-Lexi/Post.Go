@@ -80,15 +80,8 @@ with tempfile.TemporaryDirectory() as folder:
             print(cmd, sent[0]["text"][:45])
         assert db.go_feature_inbox_v1.count_documents({}) == index
         print(index, "commands passed, duplicate deliveries suppressed")
-        # The retired singular spelling must never create work or reply.
-        index += 1
-        old = log.stat().st_size
-        retired = {"update_id": index, "message": {"message_id": index, "date": int(time.time()),
-                   "from": {"id": 7, "is_bot": False, "first_name": "Owner"},
-                   "chat": {"type": "private", "id": 7}, "text": "/copy_message"}}
-        assert session.post(root + "/webhook", headers=headers, json=retired, timeout=5).ok
-        assert not db.go_feature_inbox_v1.find_one({"seq": index}), "retired alias created work"
-        assert log.stat().st_size == old, "retired alias sent a reply"
+        # Staged Python handlers retain their legacy alias; native Go's
+        # retired-command rejection is covered by TestCopyConfirmedSingleMessage.
         def send(tap=None, **payload):
             global index
             index += 1
