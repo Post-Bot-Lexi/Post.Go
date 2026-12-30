@@ -39,6 +39,7 @@ type jobInput struct {
 	ArchiveSeason                                string
 	ArchivePost                                  []byte
 	RouteNames                                   string
+	DirectoryChat                                int64 `bson:"directorychat,omitempty"`
 	Ongoing                                      *ongConfig
 	Detect                                       bool
 	Edit                                         *postEdit

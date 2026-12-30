@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -219,6 +220,22 @@ func markup(p M, m Message) {
 		p["reply_markup"] = M{"inline_keyboard": m.Markup.Rows}
 	}
 }
+
+// Only the final delivery chats from the task's settings snapshot may pin.
+// The matched anime directory channel is always delivery-only, even if
+// selected in both lists or reordered in the destination picker.
+func (q *workQueue) mayPin(j jobInput, dest int64) bool {
+	if q.Kind != "auto" && q.Kind != "anime" {
+		return true
+	}
+	directory := j.DirectoryChat
+	if directory == 0 && j.RouteNames != "" && len(j.Final) > 0 {
+		// Before DirectoryChat was persisted, matchRoute prepended the channel.
+		directory = j.Final[0]
+	}
+	return dest < 0 && dest != directory && slices.Contains(q.Config.Final, dest)
+}
+
 func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	var row struct{ Progress deliveryCursor }
 	if s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}, options.FindOne().SetProjection(M{"progress": 1})).Decode(&row) != nil || row.Progress.Job < 0 || row.Progress.Job >= len(q.Jobs) || row.Progress.Index < 0 || row.Progress.Target < 0 || row.Progress.Part < 0 || row.Progress.Part > 5 || row.Progress.Extra < 0 {
@@ -425,8 +442,11 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			return
 		}
 	case "pin":
-		if _, ok := x.call("pinChatMessage", M{"chat_id": c.PinChat, "message_id": c.Pin, "disable_notification": true}); !ok {
-			return
+		// Recheck here for pending pin receipts saved before an upgrade.
+		if q.mayPin(x.j, c.PinChat) {
+			if _, ok := x.call("pinChatMessage", M{"chat_id": c.PinChat, "message_id": c.Pin, "disable_notification": true}); !ok {
+				return
+			}
 		}
 		c.Phase = c.After
 		c.Pin = 0
@@ -935,7 +955,7 @@ func (x *execution) deliver() bool {
 	if q.Kind == "auto" && c.Target == 0 {
 		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: fmt.Sprint(p["caption"]), Helper: q.Config.Format.Qualities[c.Index%len(q.Config.Format.Qualities)].Helper})
 	}
-	if q.Kind == "change" && c.Index == 0 && q.StreamCount == 0 || q.Kind == "anime" && c.Index == 0 {
+	if q.Kind == "change" && c.Index == 0 && q.StreamCount == 0 || q.Kind == "anime" && c.Index == 0 && q.mayPin(j, dest) {
 		c.Pin = sent.ID
 		c.PinChat = dest
 	}
@@ -1283,7 +1303,7 @@ func (x *execution) publish() bool {
 			_ = json.Unmarshal(sent.Entities, &c.LastEntities)
 		}
 	}
-	if first {
+	if first && x.q.mayPin(x.j, dest) {
 		c.Pin = sent.ID
 		c.PinChat = dest
 

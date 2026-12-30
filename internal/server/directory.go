@@ -549,6 +549,7 @@ func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) erro
 	if len(targets) == 0 {
 		targets = q.Config.Final
 	}
+	j.DirectoryChat = r.ID
 	j.Final = append([]int64{r.ID}, targets...)
 	j.Final = append(j.Final[:1], slices.DeleteFunc(j.Final[1:], func(n int64) bool { return n == r.ID })...)
 	if q.Config.Titles == nil {
