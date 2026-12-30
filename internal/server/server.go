@@ -122,6 +122,8 @@ func Configure(env []string) (Config, error) {
 }
 
 type Server struct {
+	helperOnce      sync.Once
+	helperSlot      chan struct{}
 	botGate, mtGate deadlineGate
 	icons           emojiCache
 	prepared        atomic.Pointer[mediaBatch]
@@ -274,10 +276,18 @@ func (s *Server) Init(ctx context.Context) (initErr error) {
 		stage = "recover unfinished cancellations"
 		_, err = s.inbox().UpdateMany(ctx, M{"bot": s.Bot, "state": "cancelling"}, M{"$set": M{"state": "ready", "due": cancelPriority}})
 	}
+	if err == nil && s.NativeQueues && s.Features == nil {
+		stage = "retire interrupted panel replies"
+		_, err = s.inbox().UpdateMany(ctx, M{"bot": s.Bot, "state": "sending", "panelonly": true, "uncertain": M{"$ne": true}, "progress": M{"$exists": false}, "destination": M{"$exists": false}, "published": M{"$exists": false}}, M{"$set": M{"state": "done", "expires": time.Now().Add(7 * 24 * time.Hour)}, "$unset": M{"raw": ""}})
+	}
 	if err == nil {
 		// Single Render instance. A crash after a worker handoff is ambiguous.
 		stage = "recover uncertain deliveries"
 		_, err = s.inbox().UpdateMany(ctx, M{"bot": s.Bot, "state": "sending"}, M{"$set": M{"state": "review"}})
+	}
+	if err == nil && s.NativeQueues && s.Features == nil {
+		stage = "isolate interrupted menu requests"
+		err = s.retireMenuReviews(ctx)
 	}
 	return err
 }

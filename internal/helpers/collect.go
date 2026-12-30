@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"golang.org/x/sync/errgroup"
+	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +17,8 @@ import (
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 )
+
+const MaxBots = 10
 
 type Remote interface {
 	Latest(context.Context, int64) (int64, error)
@@ -41,6 +46,7 @@ type Link struct {
 	URL, Text    string
 }
 type Allocation struct {
+	PeerID                              int64
 	Bot                                 string
 	Before                              int64
 	Indices                             []int
@@ -103,13 +109,13 @@ func (g *Allocation) panel(ctx context.Context, r Remote, timeout time.Duration,
 	})
 }
 func (c Config) validate() error {
-	if c.Source >= 0 || c.Channel >= 0 || len(c.Bots) < 1 || len(c.Bots) > 8 || len(c.Items) == 0 {
+	if c.Source >= 0 || c.Channel >= 0 || len(c.Bots) < 1 || len(c.Bots) > MaxBots || len(c.Items) == 0 {
 		return errors.New("missing File Bot configuration")
 	}
 	seen := map[string]bool{}
 	for _, bot := range c.Bots {
 		k := strings.ToLower(bot)
-		if seen[k] || k == "" {
+		if seen[k] || k == "" || strings.HasPrefix(k, "@") || strings.TrimSpace(k) != k {
 			return errors.New("invalid File Bot allocation")
 		}
 		seen[k] = true
@@ -124,20 +130,43 @@ func (c Config) validate() error {
 	return nil
 }
 func (c Config) assign(p *Progress) error {
+	// Reserve explicit quality mappings first. Randomize equal-load ties,
+	// keeping each bot's source indices in their original order.
+	loads := make([]int, len(p.Groups))
+	for _, item := range c.Items {
+		for j, g := range p.Groups {
+			if strings.EqualFold(item.Helper, g.Bot) {
+				loads[j]++
+			}
+		}
+	}
+	indices := make([][]int, len(p.Groups))
 	for i, item := range c.Items {
+		ties := 0
 		best := -1
 		for j, g := range p.Groups {
 			if g.Skipped || !g.Prompt || item.Helper != "" && !strings.EqualFold(g.Bot, item.Helper) {
 				continue
 			}
-			if best < 0 || len(g.Indices) < len(p.Groups[best].Indices) {
-				best = j
+			if best < 0 || loads[j] < loads[best] {
+				best, ties = j, 1
+			} else if loads[j] == loads[best] {
+				ties++
+				if rand.IntN(ties) == 0 {
+					best = j
+				}
 			}
 		}
 		if best < 0 {
 			return errors.New("no matching File Bot responded")
 		}
-		p.Groups[best].Indices = append(p.Groups[best].Indices, i)
+		indices[best] = append(indices[best], i)
+		if item.Helper == "" {
+			loads[best]++
+		}
+	}
+	for j := range p.Groups {
+		p.Groups[j].Indices = indices[j]
 	}
 	p.Assigned = true
 	return nil
@@ -237,6 +266,50 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 			return nil, errors.New("invalid helper checkpoint")
 		}
 	}
+	seenIndices := make([]bool, len(c.Items))
+	for _, g := range p.Groups {
+		if g.Complete && !g.Launched || g.Launched && (g.Count != len(g.Indices) || len(g.Indices) == 0) || len(g.Indices) > 0 && (!p.Assigned || !g.Prompt || g.Skipped) {
+			return nil, errors.New("inconsistent helper state")
+		}
+		for _, idx := range g.Indices {
+			if idx < 0 || idx >= len(c.Items) || seenIndices[idx] || c.Items[idx].Helper != "" && !strings.EqualFold(c.Items[idx].Helper, g.Bot) {
+				return nil, errors.New("invalid saved helper allocation")
+			}
+			seenIndices[idx] = true
+		}
+	}
+	if p.Assigned && slices.Contains(seenIndices, false) {
+		return nil, errors.New("incomplete saved allocation")
+	}
+	// Multiple usernames can resolve to one Telegram conversation.
+	if peers, ok := r.(interface {
+		HelperID(context.Context, string) (int64, error)
+	}); ok {
+		seen := map[int64]bool{}
+		changed := false
+		for i, g := range p.Groups {
+			if g.Skipped {
+				continue
+			}
+			id, err := peers.HelperID(ctx, g.Bot)
+			if err != nil {
+				return nil, err
+			}
+			if id <= 0 || seen[id] || g.PeerID != 0 && g.PeerID != id {
+				return nil, errors.New("duplicate or changed File Bot identity")
+			}
+			seen[id] = true
+			if g.PeerID == 0 {
+				p.Groups[i].PeerID = id
+				changed = true
+			}
+		}
+		if changed {
+			if err := save(*p); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := c.startHelpers(ctx, r, p, save); err != nil {
 		return nil, err
 	}
@@ -248,88 +321,8 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 			return nil, e
 		}
 	}
-	for i := range p.Groups {
-		g := &p.Groups[i]
-		if g.Skipped || g.Launched {
-			continue
-		}
-		if len(g.Indices) == 0 {
-			if e := r.Command(ctx, g.Bot, "/cancel", session.RandomID()); e != nil {
-				return nil, e
-			}
-			g.Skipped = true
-			if e := save(*p); e != nil {
-				return nil, e
-			}
-			continue
-		}
-		if g.Pending != 0 {
-			if _, e := g.panel(ctx, r, c.CountTimeout, g.Count+1); e != nil {
-				return nil, fmt.Errorf("check last forward to %s before replay: %w", g.Bot, e)
-			}
-			g.Count++
-			g.Pending = 0
-			if e := save(*p); e != nil {
-				return nil, e
-			}
-		}
-		for g.Count < len(g.Indices) {
-			if e := ctx.Err(); e != nil {
-				return nil, e
-			}
-			idx := g.Indices[g.Count]
-			if idx < 0 || idx >= len(c.Items) {
-				return nil, errors.New("invalid checkpoint index")
-			}
-			g.Pending = session.RandomID()
-			if e := save(*p); e != nil {
-				return nil, e
-			}
-			if e := r.Forward(ctx, c.Source, c.Items[idx].ID, g.Bot, g.Pending); e != nil {
-				return nil, e
-			}
-			g.Count++
-			g.Pending = 0
-			if e := save(*p); e != nil {
-				return nil, e
-			}
-			if g.Count < len(g.Indices) {
-				if e := pause(ctx, c.Delay); e != nil {
-					return nil, e
-				}
-			}
-		}
-		panel, e := g.panel(ctx, r, c.CountTimeout, len(g.Indices))
-		if e != nil {
-			return nil, e
-		}
-		if len(panel.Generate) == 0 {
-			return nil, errors.New("Generate Links button missing")
-		}
-		g.Launched = true
-		if e = save(*p); e != nil {
-			return nil, e
-		}
-		if e = r.Generate(ctx, g.Bot, panel); e != nil {
-			return nil, e
-		}
-	}
-	for i := range p.Groups {
-		g := &p.Groups[i]
-		if !g.Launched || g.Complete {
-			continue
-		}
-		_, e := g.wait(ctx, r, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
-			parts := complete.FindStringSubmatch(post.Text)
-			return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(len(g.Indices))
-		})
-		if e != nil {
-			return nil, e
-		}
-		g.Complete = true
-		if e = save(*p); e != nil {
-			return nil, e
-		}
+	if e := c.runHelpers(ctx, r, p, save); e != nil {
+		return nil, e
 	}
 	if p.Last == 0 {
 		last, e := r.Latest(ctx, c.Channel)
@@ -345,6 +338,115 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 		}
 	}
 	return c.Recheck(ctx, r, p.Before+1, p.Last, p.Groups)
+}
+
+// Each worker owns a private cursor. Serialize whole-checkpoint writes so
+// a slow worker cannot overwrite a newer receipt from another bot.
+func (c Config) runHelpers(ctx context.Context, r Remote, p *Progress, save Save) error {
+	group, work := errgroup.WithContext(ctx)
+	var mu sync.Mutex
+	var failed error
+	for i, initial := range slices.Clone(p.Groups) {
+		group.Go(func() error {
+			return c.runHelper(work, r, &initial, func(next Allocation) error {
+				mu.Lock()
+				defer mu.Unlock()
+				if failed != nil {
+					return failed
+				}
+				snapshot := *p
+				snapshot.Groups = slices.Clone(p.Groups)
+				snapshot.Groups[i] = next
+				if err := save(snapshot); err != nil {
+					failed = err
+					return err
+				}
+				*p = snapshot
+				return work.Err()
+			})
+		})
+	}
+	return group.Wait()
+}
+
+func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoint func(Allocation) error) error {
+	if g.Skipped || g.Complete {
+		return nil
+	}
+	if !g.Launched {
+		if len(g.Indices) == 0 {
+			if e := r.Command(ctx, g.Bot, "/cancel", session.RandomID()); e != nil {
+				return e
+			}
+			g.Skipped = true
+			if e := checkpoint(*g); e != nil {
+				return e
+			}
+			return nil
+		}
+		if g.Pending != 0 {
+			if _, e := g.panel(ctx, r, c.CountTimeout, g.Count+1); e != nil {
+				return fmt.Errorf("check last forward to %s before replay: %w", g.Bot, e)
+			}
+			g.Count++
+			g.Pending = 0
+			if e := checkpoint(*g); e != nil {
+				return e
+			}
+		}
+		for g.Count < len(g.Indices) {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			idx := g.Indices[g.Count]
+			if idx < 0 || idx >= len(c.Items) {
+				return errors.New("invalid checkpoint index")
+			}
+			g.Pending = session.RandomID()
+			if e := checkpoint(*g); e != nil {
+				return e
+			}
+			if e := r.Forward(ctx, c.Source, c.Items[idx].ID, g.Bot, g.Pending); e != nil {
+				return e
+			}
+			g.Count++
+			g.Pending = 0
+			if e := checkpoint(*g); e != nil {
+				return e
+			}
+			if g.Count < len(g.Indices) {
+				if e := pause(ctx, c.Delay); e != nil {
+					return e
+				}
+			}
+		}
+		panel, e := g.panel(ctx, r, c.CountTimeout, len(g.Indices))
+		if e != nil {
+			return e
+		}
+		if len(panel.Generate) == 0 {
+			return errors.New("Generate Links button missing")
+		}
+		g.Launched = true
+		if e = checkpoint(*g); e != nil {
+			return e
+		}
+		if e = r.Generate(ctx, g.Bot, panel); e != nil {
+			return e
+		}
+	}
+	_, e := g.wait(ctx, r, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
+		parts := complete.FindStringSubmatch(post.Text)
+		return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(len(g.Indices))
+	})
+	if e != nil {
+		return e
+	}
+	g.Complete = true
+	if e = checkpoint(*g); e != nil {
+		return e
+	}
+	return nil
 }
 func (c Config) Recheck(ctx context.Context, r Remote, first, last int64, groups []Allocation) ([]Link, error) {
 	if e := c.validate(); e != nil {

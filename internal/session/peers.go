@@ -356,3 +356,12 @@ func (p *Peers) Inbox(ctx context.Context, bot string) ([]Post, error) {
 	}
 	return p.History(ctx, peer, 20)
 }
+
+// HelperID resolves the same cached peer used by Forward and Generate.
+func (p *Peers) HelperID(ctx context.Context, name string) (int64, error) {
+	peer, err := p.Bot(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	return peer.UserID, nil
+}

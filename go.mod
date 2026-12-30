@@ -6,6 +6,7 @@ require (
 	github.com/gotd/td v0.180.0
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 	golang.org/x/net v0.64.0
+	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.45.0
 )
 
@@ -32,7 +33,6 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/image v0.45.0
-	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0
 	rsc.io/qr v0.2.0 // indirect

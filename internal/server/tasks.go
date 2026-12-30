@@ -495,7 +495,9 @@ func (q *workQueue) view(uid int64, note string) M {
 			} else if q.Kind != "change" && q.Kind != "auto" {
 				add("✚ ᴀᴅᴅ ᴛᴀꜱᴋ", "add")
 			}
-			back()
+			if q.Kind != "auto" {
+				back()
+			}
 		}
 	}
 	if q.Kind == "change" && note != "" && (q.Step == "cover" || q.Step == "optional_cover" || q.Step == "last" || q.Step == "first") {
@@ -1428,6 +1430,16 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			p["reply_markup"] = M{"inline_keyboard": [][]M{}}
 		}
 	}
+	panelOnly := q.Active == 0 && q.Step != "running" && p["chat_id"] == uid && s.markPanel(ctx, v)
+	if panelOnly {
+		finish = func(state string) {
+			if state == "review" {
+				s.finish(ctx, v, "done", M{"panel_failed": true})
+				return
+			}
+			s.finish(ctx, v, state, M{})
+		}
+	}
 	var out reply
 	if newCommand && !home && method == "sendMessage" {
 		// No UI mutation has happened yet. Preserve the old panel and release
@@ -1438,6 +1450,13 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			return true
 		}
 	} else {
+		out = s.nested(ctx, method, p)
+	}
+	// A deleted private prompt cannot be edited. Recreate only this panel
+	// after a definitive rejection, never after a timeout or a delivery error.
+	if panelOnly && method == "editMessageText" && !out.OK && out.Code == 400 && strings.Contains(strings.ToLower(out.Description), "message to edit not found") {
+		method = "sendMessage"
+		delete(p, "message_id")
 		out = s.nested(ctx, method, p)
 	}
 	var sent Message

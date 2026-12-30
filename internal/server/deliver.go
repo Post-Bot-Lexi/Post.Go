@@ -1000,6 +1000,15 @@ func (x *execution) deliver() bool {
 	return true
 }
 func (x *execution) links() error {
+	// All owners use the same Telegram session. Keep independent jobs out of
+	// one another's bot conversations and generated-channel ranges.
+	x.s.helperOnce.Do(func() { x.s.helperSlot = make(chan struct{}, 1) })
+	select {
+	case x.s.helperSlot <- struct{}{}:
+		defer func() { <-x.s.helperSlot }()
+	case <-x.ctx.Done():
+		return x.ctx.Err()
+	}
 	parent := x.ctx
 	ctx, cancel := context.WithCancel(parent)
 	stop := &taskStop{x.v.Seq, cancel}

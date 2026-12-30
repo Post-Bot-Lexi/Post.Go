@@ -15,7 +15,7 @@ func TestNativeDraftResetAndBoot(t *testing.T) {
 	h.rangeTask("auto", 100)
 	first := h.ui().Mid
 	rows := h.ui().Queue.view(7, "")["reply_markup"].(M)["inline_keyboard"].([][]M)
-	if len(rows) != 2 || !strings.HasSuffix(fmt.Sprint(rows[1][0]["callback_data"]), ":back") || len(rows[0]) != 1 || !strings.HasSuffix(fmt.Sprint(rows[0][0]["callback_data"]), ":start") {
+	if len(rows) != 1 || len(rows[0]) != 1 || !strings.HasSuffix(fmt.Sprint(rows[0][0]["callback_data"]), ":start") {
 		t.Fatal(rows)
 	}
 	h.forward(200)

@@ -63,3 +63,48 @@ func (s *Server) trackNotice(ctx context.Context, uid, mid, sent int64) {
 	}
 	s.cleanAuto(ctx, uid, sent, mid, previous.Notice)
 }
+
+// Once only a private panel response remains, a lost receipt must not fence
+// future commands. Never classify a delivery or protected action as a panel.
+func (s *Server) markPanel(ctx context.Context, v Entry) bool {
+	if !s.NativeQueues || s.Features != nil {
+		return false
+	}
+	res, err := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending", "uncertain": M{"$ne": true}, "progress": M{"$exists": false}, "destination": M{"$exists": false}, "published": M{"$exists": false}}, M{"$set": M{"panelonly": true}})
+	return err == nil && res.MatchedCount == 1
+}
+
+// Older releases fenced even direct menu commands after a restart. Only
+// retire recognizable private menu requests with no delivery evidence.
+// Unknown, encrypted-but-unreadable and callback entries stay fenced.
+func (s *Server) retireMenuReviews(ctx context.Context) error {
+	filter := M{"bot": s.Bot, "state": "review", "scheduled": M{"$ne": true}, "uncertain": M{"$ne": true}, "progress": M{"$exists": false}, "destination": M{"$exists": false}, "published": M{"$exists": false}, "raw": M{"$exists": true}}
+	cur, err := s.inbox().Find(ctx, filter, options.Find().SetProjection(M{"user": 1, "raw": 1}))
+	if err != nil {
+		return err
+	}
+	defer cur.Close(ctx)
+	for cur.Next(ctx) {
+		var v Entry
+		if err := cur.Decode(&v); err != nil {
+			continue
+		}
+		if !s.Owners[v.User] || s.nativeRaw(&v) != nil || !directCommand(v) {
+			continue
+		}
+		var u Update
+		if json.Unmarshal(v.Raw, &u) != nil {
+			continue
+		}
+		switch u.Message.Text {
+		case "/start", "/settings", "/post", "/auto", "/anime", "/edit", "/change", "/copy_messages", "/auto_settings", "/file_bots_settings":
+		default:
+			continue
+		}
+		filter["_id"] = v.Key
+		if _, err := s.inbox().UpdateOne(ctx, filter, M{"$set": M{"state": "held", "reason": "interrupted menu response"}, "$unset": M{"raw": ""}}); err != nil {
+			return err
+		}
+	}
+	return cur.Err()
+}

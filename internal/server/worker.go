@@ -650,6 +650,7 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		if !preview && s.Owners[v.User] {
 			actions = panelActions(p, v.Seq)
 		}
+		panelOnly := !hold && flow.Step != "protected" && p["chat_id"] == v.User && (method == "sendMessage" || method == "editMessageText") && s.markPanel(ctx, v)
 		var out reply
 		var m Message
 		var extra []int64
@@ -817,6 +818,10 @@ func (s *Server) process(ctx context.Context, v Entry) {
 		default:
 			state = "review"
 		}
+		if panelOnly && state == "review" {
+			state = "done"
+			set["panel_failed"] = true
+		}
 	}
 	s.finish(ctx, v, state, set)
 }
@@ -833,6 +838,9 @@ func (s *Server) checkpoint(ctx context.Context, v Entry, dst any, fields ...str
 func (s *Server) finish(ctx context.Context, v Entry, state string, set M) {
 	if state == "review" || state == "held" || (state == "done" && v.Attempt == 0) {
 		log.Printf("update=%d stage=inbox state=%s response_recorded=%t", v.Seq, state, set["mid"] != nil)
+	}
+	if state == "ready" {
+		set["panelonly"] = false
 	}
 	set["state"] = state
 	change := M{"$set": set}

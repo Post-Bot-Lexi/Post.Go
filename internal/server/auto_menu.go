@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"os"
@@ -271,7 +272,9 @@ func autoField(c taskSettings, k string) (string, settingRows) {
 			}
 			rows.add("Edit", edit)
 			if k == "helpers" {
-				rows.add("Add File Bot", "as:add:helpers")
+				if len(c.Helpers) < helpers.MaxBots {
+					rows.add("Add File Bot", "as:add:helpers")
+				}
 				if len(c.Helpers) > 1 {
 					var bs []M
 					for i := range c.Helpers {
