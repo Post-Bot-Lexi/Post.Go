@@ -107,6 +107,7 @@ type deliveryCursor struct {
 	Stage                                    string
 	Prepared                                 []deliveryCursor `bson:"prepared,omitempty"`
 	PinFailed, Gap                           bool
+	CopySkipped                              int `bson:"copy_skipped,omitempty"`
 	PhotoID                                  string
 	Nonce, Page                              string
 	Missing                                  auto.Slot

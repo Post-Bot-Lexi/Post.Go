@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"regexp"
 	"slices"
 	"strconv"
@@ -154,6 +155,18 @@ func (x *execution) call(method string, p M) (Message, bool) {
 		if method == "pinChatMessage" {
 			x.c.PinFailed = true
 			return msg, true
+		}
+		if x.q.Kind == "copy_messages" && method == "forwardMessage" && x.c.Phase == "probe" {
+			if copySourceGap(out) {
+				return msg, true
+			}
+			log.Printf("stage=copy_probe code=%d reason=%s index=%d", out.Code, replyReason(out), x.c.Index)
+			hint := fmt.Sprintf("Check source access and forwarding permissions (Telegram %d).", out.Code)
+			if out.Code == 0 || out.Code >= 500 {
+				hint = "Telegram did not confirm the source check."
+			}
+			x.hold(fmt.Sprintf("Could not read source message %d. %s No copy was attempted for this item.", x.j.First+int64(x.c.Index), hint))
+			return msg, false
 		}
 		if x.q.Kind == "auto" && method == "forwardMessage" && out.Code == 400 && missingSource(out.Description) {
 			return msg, true
@@ -378,6 +391,16 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		m, ok := x.call("forwardMessage", M{"from_chat_id": x.j.Chat, "message_id": id, "chat_id": v.User, "disable_notification": true})
 		if !ok {
 			return
+		}
+		// Only an explicit source rejection returns success without a receipt.
+		// Advance the persisted source cursor once, before any destination send.
+		if q.Kind == "copy_messages" && m.ID == 0 {
+			c.CopySkipped++
+			c.Index++
+			if id == x.j.Last {
+				c.Phase = "report"
+			}
+			break
 		}
 		if q.Kind == "auto" && m.ID == 0 {
 			c.Gap = true
@@ -616,6 +639,9 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 		if strings.HasPrefix(q.Kind, "copy_") && c.Phase == "report" {
 			report = "✨ Copy completed successfully."
+			if c.CopySkipped > 0 {
+				report = fmt.Sprintf("Copied %d of %d source messages. Skipped %s.", c.Index-c.CopySkipped, c.Index, countLabel(c.CopySkipped, "missing or non-forwardable message"))
+			}
 		}
 		if q.Kind == "edit" {
 			report = "✨ Original post edited successfully."
@@ -639,7 +665,6 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			finished = M{"$unset": M{"data": "", "queue": "", "preview": ""}, "$set": M{"flow": conversation{Step: "edit_again"}, "mid": x.j.Mid}}
 		}
 		if c.Job+1 == len(q.Jobs) && strings.HasPrefix(q.Kind, "copy_") && len(x.j.Final) > 0 && c.Phase == "report" {
-			report = "✨ Copy completed successfully."
 			finished = M{"$unset": M{"data": "", "queue": ""}, "$set": M{"mid": x.j.Mid, "flow": conversation{Step: "copy_complete", Recipients: x.j.Final}}}
 			if !x.report(report) {
 				return
@@ -1366,6 +1391,19 @@ func (x *execution) publish() bool {
 		c.Phase = "pin"
 	}
 	return true
+}
+
+// A generic 400 (for example, inaccessible chat) is not a source gap.
+func copySourceGap(out reply) bool {
+	if out.OK || out.Code != 400 || out.Parameters.Wait != 0 {
+		return false
+	}
+	reason := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(out.Description), "bad request:"))
+	switch reason {
+	case "message to forward not found", "message_id_invalid", "message can't be forwarded", "message cannot be forwarded", "service message", "service messages can't be forwarded", "service message can't be forwarded", "service messages cannot be forwarded", "service message cannot be forwarded":
+		return true
+	}
+	return false
 }
 
 func missingSource(reason string) bool {
