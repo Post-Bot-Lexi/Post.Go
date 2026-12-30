@@ -24,7 +24,11 @@ const checkChats = "ᴄʜᴇᴄᴋ ᴄʜᴀᴛꜱ"
 const bulkHelp = "Send a chat name, ID and Link Bot URL. For a list, send one chat per line across one or more messages, then tap Check Chats."
 const addedChats = "ᴀᴅᴅᴇᴅ ᴄʜᴀᴛꜱ"
 
-type seasonRef struct{ Chat, Message, Expires int64 }
+type seasonRef struct {
+	Chat, Message int64
+	// Python wrote fractional Unix seconds. Go stores whole seconds.
+	Expires int64 `bson:"expires,truncate"`
+}
 type directoryChat struct {
 	ID              int64 `bson:"_id"`
 	Name, Key, Link string
@@ -404,13 +408,27 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 var titleLabel = regexp.MustCompile(`^[^\pL\pN]*(?:anime(?:\s+name)?|title|name)\s*[:=–—-]\s*`)
 var seasonLabel = regexp.MustCompile(`\b(?:season\s*(?:(?:number|no\.?)\s*)?[:#=–—\-]?\s*|s)(\d{1,3})(?:\b|e\d)`)
 
+var compactEpisode = regexp.MustCompile(`(?i)[[:space:]_–—|.-]+s[0-9]{1,3}e[0-9]{1,5}(?:[[:space:]_–—|.-]+(?:[0-9]{3,4}p|4k))?$`)
+var metadataLine = regexp.MustCompile(`^[^\pL\pN]*(?:season|episodes?|ep|audio|quality|language|resolution|s[0-9]+e[0-9]+)\b`)
+
 func directoryIdentity(raw string) (string, int) {
 	plain := directoryPlain(raw)
-	first := titleLabel.ReplaceAllString(strings.Split(strings.TrimSpace(plain), "\n")[0], "")
-	parsed, _ := caption.Parse(raw)
-	if parsed.Title != "" && !titleLabel.MatchString(strings.TrimSpace(plain)) {
+	first := ""
+	for _, line := range strings.Split(plain, "\n") {
+		line = strings.TrimSpace(line)
+		if titleLabel.MatchString(line) {
+			first = titleLabel.ReplaceAllString(line, "")
+			break
+		}
+		if first == "" && directoryKey(line) != "" && !metadataLine.MatchString(line) {
+			first = line
+		}
+	}
+	parsed, err := caption.Parse(raw)
+	if err == nil && parsed.Title != "" && !titleLabel.MatchString(strings.TrimSpace(plain)) {
 		first = parsed.Title
 	}
+	first = compactEpisode.ReplaceAllString(strings.TrimSpace(first), "")
 	_, n := auto.Parse(plain)
 	for _, m := range seasonLabel.FindAllStringSubmatch(plain, -1) {
 		v, _ := strconv.Atoi(m[1])
@@ -419,7 +437,74 @@ func directoryIdentity(raw string) (string, int) {
 		}
 		n = v
 	}
+	if err == nil && !parsed.Movie {
+		if v, e := strconv.Atoi(parsed.Season); e == nil && v > 0 {
+			if n != 0 && v != n {
+				return first, 0
+			}
+			n = v
+		}
+	}
 	return first, n
+}
+
+// Only accept a complete title/season pair from one message. Never splice
+// a title from one template onto the season of another template.
+func seasonHint(posts ...[]byte) (string, bool) {
+	var hint, key string
+	var season int
+	for _, raw := range posts {
+		m := decodePost(raw)
+		line := strings.TrimSpace(m.Caption + "\n" + m.Text)
+		if line == "" || postRef.MatchString(line) {
+			continue
+		}
+		name, n := directoryIdentity(line)
+		if _, sn := auto.Parse(line); sn < 0 || n <= 0 && len(seasonLabel.FindAllString(directoryPlain(line), -1)) > 1 {
+			return "", false
+		}
+		if n <= 0 {
+			continue
+		}
+		if season != 0 && season != n {
+			return "", false
+		}
+		season = n
+		k := directoryKey(name)
+		if k == "" {
+			continue
+		}
+		if key != "" && key != k {
+			return "", false
+		}
+		hint, key = line, k
+	}
+	return hint, true
+}
+
+func (s *Server) autoSeasonHint(ctx context.Context, uid int64, j *jobInput) string {
+	hint, ok := seasonHint(j.FirstButtons, j.LastButtons)
+	if !ok || hint != "" {
+		return hint
+	}
+	if s.DB.Collection("chats").FindOne(ctx, M{"key": M{"$exists": true}}).Err() != nil {
+		return ""
+	}
+	for _, id := range []int64{j.First, j.Last} {
+		probe := s.nested(ctx, "forwardMessage", M{"chat_id": uid, "from_chat_id": j.Chat, "message_id": id, "disable_notification": true})
+		var post Message
+		if probe.OK && json.Unmarshal(probe.Result, &post) == nil && post.ID > 0 {
+			s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": post.ID})
+			hint, ok = seasonHint(j.FirstButtons, j.LastButtons, taskBody(&post))
+			if !ok || hint != "" {
+				return hint
+			}
+		}
+		if j.First == j.Last {
+			break
+		}
+	}
+	return ""
 }
 
 func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) error {
@@ -496,7 +581,7 @@ func (s *Server) matchRoute(ctx context.Context, q *workQueue, j *jobInput) erro
 }
 
 // cachedSeason only returns a verified, unexpired post from this exact season.
-func (s *Server) cachedSeason(ctx context.Context, uid int64, raw string) (Message, bool) {
+func (s *Server) cachedSeason(ctx context.Context, uid int64, raw string, requireCover bool) (Message, bool) {
 	title, n := directoryIdentity(raw)
 	if n <= 0 {
 		return Message{}, false
@@ -519,10 +604,19 @@ func (s *Server) cachedSeason(ctx context.Context, uid int64, raw string) (Messa
 		return Message{}, false
 	}
 	s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": post.ID})
-	d, err := caption.Parse(post.Caption)
-	sn, _ := strconv.Atoi(d.Season)
-	if err != nil || directoryKey(d.Title) != k || sn != n || !imageCover(&post) {
+	name, sn := directoryIdentity(post.Caption + "\n" + post.Text)
+	if directoryKey(name) != k || sn != n {
 		return Message{}, false
+	}
+	d, err := caption.Parse(post.Caption)
+	if d.Movie || requireCover && (err != nil || !imageCover(&post)) {
+		return Message{}, false
+	}
+	if requireCover {
+		parsedSeason, _ := strconv.Atoi(d.Season)
+		if parsedSeason != n || directoryKey(d.Title) != k {
+			return Message{}, false
+		}
 	}
 	post.ID = ref.Message
 	post.OriginID = ref.Chat

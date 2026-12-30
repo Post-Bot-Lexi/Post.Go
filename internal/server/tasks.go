@@ -1326,19 +1326,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					q.Step = "ready"
 					if q.Kind == "auto" {
 						q.Step = "details"
-						hint := m.Caption
-						if hint == "" {
-							hint = decodePost(j.FirstButtons).Caption
-						}
-						if _, season := auto.Parse(hint); season <= 0 && s.DB.Collection("chats").FindOne(ctx, M{"key": M{"$exists": true}}).Err() == nil {
-							probe := s.nested(ctx, "forwardMessage", M{"chat_id": uid, "from_chat_id": j.Chat, "message_id": j.First, "disable_notification": true})
-							var first Message
-							if probe.OK && json.Unmarshal(probe.Result, &first) == nil && first.ID > 0 {
-								hint = first.Caption
-								s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": first.ID})
-							}
-						}
-						if cached, ok := s.cachedSeason(ctx, uid, hint); ok {
+						hint := s.autoSeasonHint(ctx, uid, j)
+						if cached, ok := s.cachedSeason(ctx, uid, hint, true); ok {
 							j.Cover = taskBody(&cached)
 							j.Cached = true
 							q.Step = "ready"
@@ -1402,8 +1391,8 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 			}
 		}
 		if q.Kind == "anime" && !j.Movie && j.Intro == 0 && len(j.Posts) > 0 && !j.Cached {
-			m := decodePost(j.Posts[0])
-			if cached, ok := s.cachedSeason(ctx, uid, m.Caption+m.Text); ok {
+			hint, _ := seasonHint(j.Posts...)
+			if cached, ok := s.cachedSeason(ctx, uid, hint, false); ok {
 				j.Posts = append([][]byte{taskBody(&cached)}, j.Posts...)
 				j.Intro = 1
 				j.Cached = true
