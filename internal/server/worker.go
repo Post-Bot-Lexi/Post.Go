@@ -747,11 +747,12 @@ func (s *Server) process(ctx context.Context, v Entry) {
 							source = 0
 							input = 0
 						}
-						cleanup = append(cleanup, old.Mid, old.LinkPrompt, old.Notice, input, source)
+						cleanup = append(cleanup, old.Mid)
 						if !preserve {
 							cleanup = append(cleanup, old.Preview)
 							cleanup = append(cleanup, old.PreviewExtra...)
 						}
+						cleanup = append(cleanup, old.LinkPrompt, old.Notice, input, source)
 					}
 				}
 				if e == nil && savedPreview.Method != "" {

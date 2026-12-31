@@ -26,7 +26,7 @@ func TestPromotionRights(t *testing.T) {
 }
 
 func TestPromotionRPCOrder(t *testing.T) {
-	for _, mode := range []string{"bot", "human", "upgrade", "already", "forbidden", "verification"} {
+	for _, mode := range []string{"bot", "human", "upgrade", "already", "forbidden", "verification", "limited", "preserve"} {
 		t.Run(mode, func(t *testing.T) {
 			invited, edited := false, false
 			var rights tg.ChatAdminRights
@@ -40,6 +40,9 @@ func TestPromotionRPCOrder(t *testing.T) {
 					r := out.(*tg.ChannelsChannelParticipant)
 					if _, self := req.Participant.(*tg.InputPeerSelf); self {
 						r.Participant = &tg.ChannelParticipantCreator{}
+						if mode == "limited" || mode == "preserve" {
+							r.Participant = &tg.ChannelParticipantAdmin{AdminRights: tg.ChatAdminRights{AddAdmins: true, InviteUsers: true}}
+						}
 						if mode == "forbidden" {
 							r.Participant = &tg.ChannelParticipantAdmin{}
 						}
@@ -52,6 +55,8 @@ func TestPromotionRPCOrder(t *testing.T) {
 							rank = "Editor"
 						}
 						r.Participant = &tg.ChannelParticipantAdmin{AdminRights: rights, Rank: rank}
+					} else if mode == "preserve" {
+						r.Participant = &tg.ChannelParticipantAdmin{AdminRights: tg.ChatAdminRights{DeleteMessages: true}}
 					} else if mode == "upgrade" {
 						r.Participant = &tg.ChannelParticipantAdmin{AdminRights: tg.ChatAdminRights{Anonymous: true}, Rank: "Editor"}
 					} else if mode == "already" {
@@ -67,6 +72,12 @@ func TestPromotionRPCOrder(t *testing.T) {
 				case *tg.ChannelsEditAdminRequest:
 					if mode == "human" && !invited || mode == "upgrade" && (req.Rank != "Editor" || !req.AdminRights.Anonymous) {
 						t.Fatal("missing invitation or previous rights")
+					}
+					if mode == "limited" || mode == "preserve" {
+						want := tg.ChatAdminRights{AddAdmins: true, InviteUsers: true, DeleteMessages: mode == "preserve"}
+						if !covers(want, req.AdminRights) || !covers(req.AdminRights, want) {
+							t.Fatal("wrong delegation")
+						}
 					}
 					rights = req.AdminRights
 					edited = true

@@ -75,6 +75,35 @@ func covers(a, b tg.ChatAdminRights) bool {
 	return true
 }
 
+// Keep existing grants intact and only add requested permissions that
+// the linked administrator can delegate. Never reuse Telegram's raw flags.
+func promotionRights(existing, requested, allowed tg.ChatAdminRights) tg.ChatAdminRights {
+	return tg.ChatAdminRights{
+		ChangeInfo:            existing.ChangeInfo || requested.ChangeInfo && allowed.ChangeInfo,
+		PostMessages:          existing.PostMessages || requested.PostMessages && allowed.PostMessages,
+		EditMessages:          existing.EditMessages || requested.EditMessages && allowed.EditMessages,
+		DeleteMessages:        existing.DeleteMessages || requested.DeleteMessages && allowed.DeleteMessages,
+		BanUsers:              existing.BanUsers || requested.BanUsers && allowed.BanUsers,
+		InviteUsers:           existing.InviteUsers || requested.InviteUsers && allowed.InviteUsers,
+		PinMessages:           existing.PinMessages || requested.PinMessages && allowed.PinMessages,
+		AddAdmins:             existing.AddAdmins || requested.AddAdmins && allowed.AddAdmins,
+		Anonymous:             existing.Anonymous || requested.Anonymous && allowed.Anonymous,
+		ManageCall:            existing.ManageCall || requested.ManageCall && allowed.ManageCall,
+		Other:                 existing.Other || requested.Other && allowed.Other,
+		ManageTopics:          existing.ManageTopics || requested.ManageTopics && allowed.ManageTopics,
+		PostStories:           existing.PostStories || requested.PostStories && allowed.PostStories,
+		EditStories:           existing.EditStories || requested.EditStories && allowed.EditStories,
+		DeleteStories:         existing.DeleteStories || requested.DeleteStories && allowed.DeleteStories,
+		ManageDirectMessages:  existing.ManageDirectMessages || requested.ManageDirectMessages && allowed.ManageDirectMessages,
+		ManageRanks:           existing.ManageRanks || requested.ManageRanks && allowed.ManageRanks,
+		ManageLinkedPeers:     existing.ManageLinkedPeers || requested.ManageLinkedPeers && allowed.ManageLinkedPeers,
+		ManageWelcomeMessages: existing.ManageWelcomeMessages || requested.ManageWelcomeMessages && allowed.ManageWelcomeMessages,
+	}
+}
+
+var ErrDelegation = errors.New("linked account needs Add Admins permission")
+var ErrUnconfirmed = errors.New("promotion not verified — check the member before retrying")
+
 // Only the verified MTProto session may delegate rights.
 func (p *Peers) Promote(ctx context.Context, chat int64, channel bool, name string) (string, error) {
 	ref, e := p.Channel(ctx, chat)
@@ -106,15 +135,13 @@ func (p *Peers) Promote(ctx context.Context, chat int64, channel bool, name stri
 	switch current := actor.(type) {
 	case *tg.ChannelParticipantCreator:
 	case *tg.ChannelParticipantAdmin:
+		if !current.AdminRights.AddAdmins {
+			return "", ErrDelegation
+		}
 		required.Anonymous = current.AdminRights.Anonymous
-		if !current.AdminRights.ManageRanks {
-			required.ManageRanks = false
-		}
-		if !covers(current.AdminRights, required) {
-			return "", errors.New("insufficient delegation rights")
-		}
+		required = promotionRights(tg.ChatAdminRights{}, required, current.AdminRights)
 	default:
-		return "", errors.New("administrator required")
+		return "", ErrDelegation
 	}
 	user, e := p.ResolveAccount(ctx, name)
 	if e != nil {
@@ -139,12 +166,7 @@ func (p *Peers) Promote(ctx context.Context, chat int64, channel bool, name stri
 			return "", ErrAlreadyAdmin
 		}
 		rank = value.Rank
-		required.Anonymous = required.Anonymous || value.AdminRights.Anonymous
-		required.ManageLinkedPeers = value.AdminRights.ManageLinkedPeers
-		required.ManageRanks = required.ManageRanks || value.AdminRights.ManageRanks
-		if !covers(required, value.AdminRights) {
-			return "", errors.New("cannot preserve current privileges")
-		}
+		required = promotionRights(value.AdminRights, required, required)
 	}
 	_, e = p.API.ChannelsEditAdmin(ctx, &tg.ChannelsEditAdminRequest{Channel: dest, UserID: &tg.InputUser{UserID: user.UserID, AccessHash: user.AccessHash}, AdminRights: required, Rank: rank})
 	if e != nil {
@@ -152,11 +174,11 @@ func (p *Peers) Promote(ctx context.Context, chat int64, channel bool, name stri
 	}
 	after, e := get(user)
 	if e != nil {
-		return "", e
+		return "", ErrUnconfirmed
 	}
 	admin, ok := after.(*tg.ChannelParticipantAdmin)
 	if !ok || !covers(admin.AdminRights, required) || admin.Rank != rank {
-		return "", errors.New("unconfirmed promotion")
+		return "", ErrUnconfirmed
 	}
 	return strings.Join(permissionNames(required), ", "), nil
 }

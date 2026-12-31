@@ -234,11 +234,23 @@ func (s *Server) adminFlow(ctx context.Context, v Entry, mid int64, action strin
 			if ctx.Err() != nil {
 				return "", nil, ctx.Err()
 			}
-			if !s.nested(ctx, "sendMessage", autoPrompt(v.User, html.EscapeString(report))).OK {
+			out := s.nested(ctx, "sendMessage", autoPrompt(v.User, html.EscapeString(report)))
+			var receipt Message
+			if !out.OK || json.Unmarshal(out.Result, &receipt) != nil || receipt.ID <= 0 {
 				return "", nil, errors.New("admin report not confirmed")
 			}
+			// Persist each confirmed page before sending the next one. The
+			// existing panel cleanup batches these with the last report.
+			result, saveErr := s.DB.Collection("go_panels_v1").UpdateOne(ctx, M{"_id": key["_id"], "mid": mid, "flow.grant.step": "processing", "flow.grant.action": "add_admin"}, M{"$addToSet": M{"previewextra": receipt.ID}})
+			if saveErr != nil || result.MatchedCount != 1 {
+				return "", nil, errors.New("admin report receipt not saved")
+			}
 		}
-		return stop(html.EscapeString(reports[len(reports)-1]))
+		method, payload, err := stop(html.EscapeString(reports[len(reports)-1]))
+		if err == nil && payload != nil && len(reports) > 1 {
+			payload["_keepPreview"] = true
+		}
+		return method, payload, err
 	}
 	if g.Step != "confirm" {
 		return "", nil, nil
@@ -268,8 +280,11 @@ func (s *Server) adminReports(ctx context.Context, id int64, g *ownerGrant) ([]s
 						return ctx.Err()
 					}
 					status = "failed — check account access and administrator permissions."
-					if errors.Is(err, session.ErrAlreadyAdmin) || errors.Is(err, session.ErrTargetOwner) {
+					if errors.Is(err, session.ErrAlreadyAdmin) || errors.Is(err, session.ErrTargetOwner) || errors.Is(err, session.ErrDelegation) || errors.Is(err, session.ErrUnconfirmed) {
 						status = err.Error() + "."
+						if errors.Is(err, session.ErrAlreadyAdmin) {
+							status = "already has all permissions available from the linked account."
+						}
 					} else if rpc, ok := tgerr.As(err); ok {
 						status = "failed — " + rpc.Type + "."
 					}

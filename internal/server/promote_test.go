@@ -71,6 +71,27 @@ func TestAddAdminWorkflow(t *testing.T) {
 	if runs != 1 || len(f.calls) != 4 || h.ui().Flow.Step != "" || !strings.Contains(fmt.Sprint(h.calls), "ADMIN PROMOTION REPORT (2/2)") {
 		t.Fatal(f.calls, h.calls)
 	}
+	ui := h.ui()
+	if len(ui.PreviewExtra) != 1 || ui.PreviewExtra[0] == ui.Mid {
+		t.Fatal("missing report receipt")
+	}
+	h.command("/start")
+	requests := 0
+	for _, call := range h.calls {
+		if call.Method == "deleteMessages" {
+			requests++
+			found := map[int64]bool{}
+			for _, v := range call.Body["message_ids"].([]any) {
+				found[int64(v.(float64))] = true
+			}
+			if !found[ui.Mid] || !found[ui.PreviewExtra[0]] || found[h.ui().Mid] {
+				t.Fatal(call)
+			}
+		}
+	}
+	if requests != 1 {
+		t.Fatal(h.calls)
+	}
 }
 func TestAdminNames(t *testing.T) {
 	if _, e := adminNames(strings.Repeat("alpha,", 26)); e == nil {
@@ -81,4 +102,64 @@ func TestAdminNames(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
+}
+
+func TestAdminReportCleanupBatches(t *testing.T) {
+	for _, n := range []int{1, 99, 100, 101, 200} {
+		h := newNative(t)
+		ids := make([]int64, n)
+		for i := range ids {
+			ids[i] = int64(1000 + i)
+		}
+		h.cleanAuto(t.Context(), 7, 99, append(ids, 99, ids[0])...)
+		count, calls := 0, 0
+		for _, c := range h.calls {
+			if c.Method == "deleteMessages" {
+				calls++
+				rows := c.Body["message_ids"].([]any)
+				if len(rows) > 100 || len(rows) == 0 {
+					t.Fatal(len(rows))
+				}
+				for _, row := range rows {
+					if count >= n || int64(row.(float64)) != ids[count] {
+						t.Fatal(row)
+					}
+					count++
+				}
+			}
+		}
+		if calls != (n+99)/100 || count != n {
+			t.Fatal(n, calls, count)
+		}
+	}
+}
+
+func TestHundredReportPagesStayTogether(t *testing.T) {
+	h := newNative(t)
+	h.command("/start")
+	mid := h.ui().Mid
+	pages := make([]int64, 99)
+	for i := range pages {
+		pages[i] = int64(2000 + i)
+	}
+	if _, err := h.DB.Collection("go_panels_v1").UpdateOne(t.Context(), h.taskKey(7), M{"$set": M{"previewextra": pages}}); err != nil {
+		t.Fatal(err)
+	}
+	h.command("/start")
+	for _, call := range h.calls {
+		if call.Method != "deleteMessages" {
+			continue
+		}
+		ids := call.Body["message_ids"].([]any)
+		if len(ids) != 100 || int64(ids[0].(float64)) != mid {
+			t.Fatal(ids)
+		}
+		for i, id := range pages {
+			if int64(ids[i+1].(float64)) != id {
+				t.Fatal(ids)
+			}
+		}
+		return
+	}
+	t.Fatal("no cleanup")
 }
