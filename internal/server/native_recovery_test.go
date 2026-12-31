@@ -503,3 +503,41 @@ func TestPythonCopyPickerAndAutoDraftText(t *testing.T) {
 		}
 	}
 }
+
+func TestRestartPausedAutoQueue(t *testing.T) {
+	h := newNative(t)
+	h.sourceSeason = 2
+	h.command("/auto")
+	h.rangeTask("auto", 100)
+	mid := h.ui().Mid
+	h.tap("start")
+	for range 10 {
+		if h.inbox().FindOne(t.Context(), M{"state": "awaiting"}).Err() == nil {
+			break
+		}
+		h.advance()
+	}
+	c := h.paused()
+	q := h.ui().Queue
+	for len(q.Jobs) < 43 {
+		j := q.Jobs[0]
+		j.Mid += int64(len(q.Jobs))
+		q.Jobs = append(q.Jobs, j)
+	}
+	if err := h.saveQueue(t.Context(), 7, q); err != nil {
+		t.Fatal(err)
+	}
+	h.calls = nil
+	h.Boot = "restarted"
+	h.recoverNative(t.Context(), 7)
+	if len(h.calls) != 2 || h.calls[0].Method != "editMessageText" || h.calls[1].Method != "sendMessage" || !strings.Contains(fmt.Sprint(h.calls), c.Nonce) || !strings.Contains(fmt.Sprint(h.calls), "43") {
+		t.Fatal("missing recovery panel", h.calls)
+	}
+	if h.paused().Nonce != c.Nonce || len(h.ui().Queue.Jobs) != 43 || h.ui().Queue.Active != q.Active || h.videos != 0 {
+		t.Fatal("changed checkpoint")
+	}
+	h.recoveryTap(mid, c.Nonce, "source")
+	if h.paused().Page != "source_first" {
+		t.Fatal("stale recovery")
+	}
+}

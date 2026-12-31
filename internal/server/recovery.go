@@ -16,7 +16,10 @@ import (
 // The revision is bound to a single recovery screen, not just to a queue.
 // Replayed callbacks can never authorize another round of generation.
 func (c *deliveryCursor) recoveryPanel(uid, mid int64, note string) M {
-	c.Nonce = rand.Text()
+	return c.renderRecovery(uid, mid, note, rand.Text())
+}
+func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
+	c.Nonce = nonce
 	key := "job:recover:" + c.Nonce + ":"
 	btn := func(name, op string) M { return button(name, key+op) }
 	back := []M{btn("❮❮ ʙᴀᴄᴋ", "home")}

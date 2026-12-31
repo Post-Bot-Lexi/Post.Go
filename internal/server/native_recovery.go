@@ -8,6 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -21,9 +22,15 @@ func (s *Server) recoverNative(ctx context.Context, uid int64) bool {
 	}
 	ui, err := s.readUI(ctx, uid)
 	if err != nil || ui.Queue == nil {
+		log.Printf("stage=queue_boot present=false read_error=%t", err != nil)
 		return false
 	}
 	q := ui.Queue
+	log.Printf("stage=queue_boot kind=%s step=%s tasks=%d active=%t", q.Kind, q.Step, len(q.Jobs), q.Active != 0)
+	if q.Kind == "auto" && q.Step == "running" && q.Active != 0 && q.Boot != s.Boot {
+		s.restoreAutoPause(ctx, uid, q)
+		return true
+	}
 	if q.Boot == s.Boot || q.Active != 0 || q.Step == "running" || q.Step == "import" || q.Setup.Opening != 0 || len(q.Jobs) == 0 || ui.Mid <= 0 {
 		return true
 	}
@@ -63,6 +70,7 @@ func (s *Server) recoverNative(ctx context.Context, uid int64) bool {
 			return true
 		}
 		out := s.api(ctx, "editMessageText", p)
+		log.Printf("stage=queue_resume tasks=%d ok=%t code=%d", len(q.Jobs), out.OK, out.Code)
 		if out.OK || out.Parameters.Wait <= 0 || !waitUntil(ctx, out.retryAt()) {
 			break
 		}
@@ -212,4 +220,50 @@ func (s *Server) legacyNotice(ctx context.Context, uid int64) time.Time {
 		return s.notifyCheckpoint(ctx, uid)
 	}
 	return time.Time{}
+}
+
+// Re-display a waiting checkpoint without issuing a new delivery claim or
+// invalidating callbacks from the original prompt.
+func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) {
+	key := M{"_id": fmt.Sprintf("%d:%d", s.Bot, q.Active), "user": uid}
+	var row struct {
+		State    string
+		Progress deliveryCursor
+	}
+	if err := s.inbox().FindOne(ctx, key, options.FindOne().SetProjection(M{"state": 1, "progress": 1})).Decode(&row); err != nil {
+		log.Printf("stage=queue_checkpoint missing=%t", errors.Is(err, mongo.ErrNoDocuments))
+		return
+	}
+	c := row.Progress
+	log.Printf("stage=queue_checkpoint tasks=%d state=%s job=%d phase=%s prepared=%d sent=%d", len(q.Jobs), row.State, c.Job+1, c.Phase, len(c.Prepared), c.Sent)
+	if row.State != "awaiting" || c.Nonce == "" || c.Job < 0 || c.Job >= len(q.Jobs) {
+		return
+	}
+	mid := q.Jobs[c.Job].Mid
+	if mid <= 0 {
+		return
+	}
+	key["state"] = "awaiting"
+	key["progress.nonce"] = c.Nonce
+	key["noticeboot"] = M{"$ne": s.Boot}
+	r, err := s.inbox().UpdateOne(ctx, key, M{"$set": M{"noticeboot": s.Boot}})
+	if err != nil || r.ModifiedCount != 1 {
+		return
+	}
+	c.AutoScan = true
+	p := c.renderRecovery(uid, mid, "", c.Nonce)
+	out := s.nested(ctx, "editMessageText", p)
+	ok := out.OK || strings.Contains(out.Description, "message is not modified")
+	log.Printf("stage=queue_refresh ok=%t code=%d", ok, out.Code)
+	if !ok {
+		return
+	}
+	key["noticeboot"] = s.Boot
+	if s.inbox().FindOne(ctx, key, options.FindOne().SetProjection(M{"_id": 1})).Err() != nil {
+		return
+	}
+	msg := autoPrompt(uid, fmt.Sprintf("Saved /auto queue · Task %d of %d is waiting for your input. Tap the replied message to open the task.", c.Job+1, len(q.Jobs)))
+	msg["reply_parameters"] = M{"message_id": mid}
+	out = s.nested(ctx, "sendMessage", msg)
+	log.Printf("stage=queue_notice ok=%t code=%d", out.OK, out.Code)
 }
