@@ -152,22 +152,15 @@ func (x *execution) validateAuto() bool {
 			first = slot.Episode
 		}
 	}
-	// Only an entirely uncaptioned, complete season can use the configured
-	// sequence across missing IDs. Protected or rejected media do not count.
-	filtered := false
-	if x.q.Kind == "auto" && c.Gap {
-		skipped := x.j.Last - x.j.First + 1 - int64(len(c.Sources))
-		filtered = c.KnownNonVideos > 0 && c.ScanGap == 0 && skipped == c.KnownNonVideos
-		if first == 0 && c.NotFound > 0 && skipped == c.KnownNonVideos+c.NotFound &&
-			!slices.ContainsFunc(c.Sources, func(src auto.Source) bool { return strings.TrimSpace(src.Caption) != "" }) {
-			if total <= 0 || len(c.Sources)%len(keys) != 0 || len(c.Sources)/len(keys) != total {
-				return x.blockScan(fmt.Sprintf("Found %d uncaptioned videos after skipping %d unavailable IDs. Check season details (%d episodes, %d qualities) and the range.", len(c.Sources), c.NotFound, total, len(keys)))
-			}
-			filtered = true
+	filtered := x.q.Kind == "auto" && c.Gap && c.KnownNonVideos > 0 && c.ScanGap == 0 && int64(len(c.Sources))+c.KnownNonVideos == x.j.Last-x.j.First+1
+	if c.Gap && first == 0 {
+		complete := total > 0 && len(c.Sources)/len(keys) == total && len(c.Sources)%len(keys) == 0
+		if x.q.Kind == "auto" && (!filtered || complete) {
+			return x.filteredSeason(labels, keys, total)
 		}
-	}
-	if c.Gap && first == 0 && !filtered {
-		return x.blockScan("Cannot infer episode order across a source gap.")
+		if !filtered {
+			return x.blockScan("Cannot infer episode order across a source gap.")
+		}
 	}
 	c.Offset = max(0, first-1)
 	f := x.q.Config.Format

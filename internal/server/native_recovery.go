@@ -265,6 +265,16 @@ func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) 
 			return
 		}
 	}
+	if c.Phase == "scan_error" && strings.HasPrefix(c.ScanNotice, "Cannot infer episode order across a source gap.") {
+		nonempty := 0
+		for _, src := range c.Sources {
+			if strings.TrimSpace(src.Caption) != "" {
+				nonempty++
+			}
+		}
+		log.Printf("stage=scan_resume job=%d videos=%d captioned=%d not_found=%d non_video=%d rejected=%t", c.Job+1, len(c.Sources), nonempty, c.NotFound, c.KnownNonVideos, c.GapRejected)
+		c.ScanNotice = fmt.Sprintf("Previous scan found %d videos. Tap Re-scan to check the videos in order after skipping unavailable IDs.", len(c.Sources))
+	}
 	p := c.renderRecovery(uid, mid, "", c.Nonce)
 	out := s.nested(ctx, "editMessageText", p)
 	ok := out.OK || strings.Contains(out.Description, "message is not modified")

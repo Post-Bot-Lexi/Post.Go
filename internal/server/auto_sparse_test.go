@@ -14,7 +14,7 @@ import (
 )
 
 func TestAutoSparseRange(t *testing.T) {
-	for _, mode := range []string{"deleted", "mixed", "blankKnown", "blankDeleted", "blankProtected", "blankShort", "blankPartial", "blankExtra", "blankMixed", "missing", "duplicate", "denied"} {
+	for _, mode := range []string{"deleted", "mixed", "blankKnown", "blankDeleted", "blankProtected", "blankShort", "blankPartial", "blankExtra", "blankMixed", "blankQuality", "blankRepeat", "blankGeneric", "blankConflict", "missing", "duplicate", "denied"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newNative(t)
 			h.command("/auto")
@@ -67,6 +67,19 @@ func TestAutoSparseRange(t *testing.T) {
 						if mode == "duplicate" && n == 22 {
 							n--
 						}
+						switch mode {
+						case "blankQuality":
+							m["caption"] = []string{"720p", "1080p", "480p"}[n%3]
+						case "blankRepeat":
+							m["caption"] = "720p"
+						case "blankGeneric":
+							m["caption"] = "Join @Demo"
+						case "blankConflict":
+							m["caption"] = []string{"480p", "720p", "1080p"}[n%3]
+							if id == 22258 {
+								m["caption"] = "720p 1080p"
+							}
+						}
 						if !strings.HasPrefix(mode, "blank") || mode == "blankPartial" && n == 3 {
 							m["caption"] = fmt.Sprintf("Episode %02d %sp", n/3+1, []string{"480", "720", "1080"}[n%3])
 						}
@@ -100,6 +113,43 @@ func TestAutoSparseRange(t *testing.T) {
 				h.advance()
 			}
 			c := row.Progress
+			if mode == "blankGeneric" || mode == "blankProtected" {
+				if row.State != "awaiting" || h.videos != 0 || !strings.Contains(fmt.Sprint(h.calls), ":use_order") {
+					t.Fatal(c.ScanNotice)
+				}
+				h.Boot = "resume-source-order"
+				h.recoverNative(t.Context(), 7)
+				if h.paused().Nonce != c.Nonce || h.videos != 0 {
+					t.Fatal("restart advanced unconfirmed task")
+				}
+				h.recoveryTap(h.ui().Queue.Jobs[0].Mid, c.Nonce, "use_order")
+				var after struct{ Progress deliveryCursor }
+				if err := h.inbox().FindOne(t.Context(), M{"_id": fmt.Sprintf("12:%d", h.ui().Queue.Active)}).Decode(&after); err != nil || after.Progress.Phase != "deliver" || !slices.Equal(after.Progress.Order, want) {
+					t.Fatal(err, after.Progress.Phase, after.Progress.Order)
+				}
+				return
+			}
+			if mode == "blankQuality" {
+				for i := 0; i < len(want); i += 3 {
+					want[i], want[i+1], want[i+2] = want[i+2], want[i], want[i+1]
+				}
+				if !slices.Equal(c.Order, want) {
+					t.Fatal(c.Order, c.ScanNotice)
+				}
+				return
+			}
+			if mode == "blankConflict" && (!strings.Contains(c.ScanNotice, "Conflicting quality") || !strings.Contains(c.ScanNotice, "Message 22258") || strings.Contains(c.ScanNotice, "22256")) {
+				t.Fatal(c.ScanNotice)
+			}
+			if mode == "blankRepeat" && !strings.Contains(c.ScanNotice, "Duplicate 720p") {
+				t.Fatal(c.ScanNotice)
+			}
+			if len(c.ProposedOrder) != 0 {
+				t.Fatal("unsafe override", mode)
+			}
+			if strings.Contains(c.ScanNotice, "Cannot infer episode order") {
+				t.Fatal(c.ScanNotice)
+			}
 			if mode == "deleted" || mode == "mixed" || mode == "blankKnown" || mode == "blankDeleted" || mode == "blankMixed" {
 				if !slices.Equal(c.Order, want) {
 					t.Fatalf("order=%v notice=%s", c.Order, c.ScanNotice)

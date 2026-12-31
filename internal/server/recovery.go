@@ -63,7 +63,11 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 			}
 			if c.ScanNotice != "" {
 				body = html.EscapeString(c.ScanNotice) + "\n\nCorrect the original source, then tap Re-scan."
-				if c.ScanNotice == captionRescanNotice {
+				if len(c.ProposedOrder) > 0 {
+					title = "Auto · Confirm order"
+					body = html.EscapeString(c.ScanNotice)
+					rows = append(rows, []M{btn("Use Source Order", "use_order")})
+				} else if c.ScanNotice == captionRescanNotice || strings.HasPrefix(c.ScanNotice, "Previous scan found ") {
 					body = c.ScanNotice
 				}
 			}
@@ -130,6 +134,10 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 		c.Page = "skip"
 	case op == "omit" && c.Page == "skip":
 		c.Phase = "skipped"
+		resume = true
+	case op == "use_order" && c.Page == "" && canScan && c.AutoScan && c.Phase == "scan_error" && len(c.ProposedOrder) > 0 && len(c.ProposedOrder) == len(c.Sources):
+		c.Order, c.ProposedOrder, c.Sources = c.ProposedOrder, nil, nil
+		c.ScanNotice, c.Phase, c.Index, c.Offset = "", "deliver", 0, 0
 		resume = true
 	case op == "retry" && c.Page == "" && canScan:
 		c = c.restartScan(c.SourceOverride)
