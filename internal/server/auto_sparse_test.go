@@ -9,30 +9,47 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 )
 
 func TestAutoSparseRange(t *testing.T) {
-	for _, mode := range []string{"deleted", "mixed", "blankKnown", "blankUnknown", "missing", "duplicate", "denied"} {
+	for _, mode := range []string{"deleted", "mixed", "blankKnown", "blankDeleted", "blankProtected", "blankShort", "blankPartial", "blankExtra", "blankMixed", "missing", "duplicate", "denied"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newNative(t)
 			h.command("/auto")
-			h.forward(23833)
-			h.forward(23906)
-			h.dispatch(M{"photo": []M{{"file_id": "poster"}}, "caption": "Example\nSeason: 1\nEpisodes: 24"})
+			first, last, gap1, gap2, total := 23833, 23906, 23851, 23889, 24
+			if strings.HasPrefix(mode, "blank") {
+				first, last, gap1, gap2, total = 22244, 22281, 22256, 22271, 12
+				if mode == "blankShort" {
+					total = 13
+				}
+				if mode == "blankExtra" {
+					total = 11
+				}
+			}
+			h.forward(first)
+			h.forward(last)
+			h.dispatch(M{"photo": []M{{"file_id": "poster"}}, "caption": fmt.Sprintf("Example\nSeason: 1\nEpisodes: %d", total)})
 			tr := h.Client.Transport
 			var want []int64
 			posts := map[int]string{}
-			for id := 23833; id <= 23906; id++ {
+			for id := first; id <= last; id++ {
 				m := M{"message_id": id + 1000}
-				if id == 23851 || id == 23889 {
+				if id == gap1 || id == gap2 {
 					switch {
-					case mode == "deleted" || mode == "blankUnknown":
+					case mode == "blankProtected" && id == gap2:
+						posts[id] = `{"ok":false,"error_code":400,"description":"message cannot be forwarded"}`
+						continue
+					case mode == "blankMixed" && id == gap2:
+						m["sticker"] = M{"file_id": "s"}
+					case mode == "deleted" || strings.HasPrefix(mode, "blank") && mode != "blankKnown":
 						posts[id] = `{"ok":false,"error_code":400,"description":"message to forward not found"}`
 						continue
 					case mode == "denied":
 						posts[id] = `{"ok":false,"error_code":403,"description":"Forbidden"}`
 						continue
-					case id == 23851:
+					case id == gap1:
 						m["sticker"] = M{"file_id": "s"}
 					case mode == "blankKnown":
 						m["text"] = "note"
@@ -50,7 +67,7 @@ func TestAutoSparseRange(t *testing.T) {
 						if mode == "duplicate" && n == 22 {
 							n--
 						}
-						if !strings.HasPrefix(mode, "blank") {
+						if !strings.HasPrefix(mode, "blank") || mode == "blankPartial" && n == 3 {
 							m["caption"] = fmt.Sprintf("Episode %02d %sp", n/3+1, []string{"480", "720", "1080"}[n%3])
 						}
 					}
@@ -83,7 +100,7 @@ func TestAutoSparseRange(t *testing.T) {
 				h.advance()
 			}
 			c := row.Progress
-			if mode == "deleted" || mode == "mixed" || mode == "blankKnown" {
+			if mode == "deleted" || mode == "mixed" || mode == "blankKnown" || mode == "blankDeleted" || mode == "blankMixed" {
 				if !slices.Equal(c.Order, want) {
 					t.Fatalf("order=%v notice=%s", c.Order, c.ScanNotice)
 				}
@@ -125,5 +142,30 @@ func TestAutoDeletedGapThroughDelivery(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"file100", "file103", "file102"}) || h.ui().Queue != nil {
 		t.Fatal(got)
+	}
+}
+
+// Exercise every possible pair of missing IDs, including both boundaries.
+func TestAutoBlankDeletedPositions(t *testing.T) {
+	q := &workQueue{Kind: "auto"}
+	for _, key := range []string{"480", "720", "1080"} {
+		q.Config.Format.Qualities = append(q.Config.Format.Qualities, defaultQuality(key, key+"p"))
+	}
+	job := jobInput{Chat: -123, First: 22244, Last: 22281, Cover: taskBody(&Message{Caption: "Example\nSeason: 1\nEpisodes: 12"})}
+	for a := job.First; a < job.Last; a++ {
+		for b := a + 1; b <= job.Last; b++ {
+			x := execution{q: q, j: job, c: deliveryCursor{Gap: true, ScanGap: a, NotFound: 2}}
+			var want []int64
+			for id := job.First; id <= job.Last; id++ {
+				if id == a || id == b {
+					continue
+				}
+				x.c.Sources = append(x.c.Sources, auto.Source{Chat: job.Chat, ID: id})
+				want = append(want, id)
+			}
+			if !x.validateAuto() || !slices.Equal(x.c.Order, want) {
+				t.Fatalf("missing %d and %d: %v", a, b, x.c.Order)
+			}
+		}
 	}
 }

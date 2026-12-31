@@ -103,6 +103,7 @@ type deliveryCursor struct {
 	AutoScan                                 bool       `bson:"autoscan,omitempty"`
 	ScanNotice                               string     `bson:"scannotice,omitempty"`
 	ScanCopies                               []int64    `bson:"scancopies,omitempty"`
+	NotFound                                 int64      `bson:"notfound,omitempty"`
 	KnownNonVideos                           int64      `bson:"knownnonvideos,omitempty"`
 	ScanGap                                  int64      `bson:"scangap,omitempty"`
 	GapRejected                              bool       `bson:"gaprejected,omitempty"`

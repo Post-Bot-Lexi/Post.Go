@@ -12,8 +12,8 @@ import (
 
 // Keep confirmed private receipts across a flood wait, including a wait on cleanup.
 type probeSlot struct {
-	Raw                                 []byte
-	Missing, Failed, Rejected, NonVideo bool
+	Raw                                           []byte
+	Missing, Failed, Rejected, NonVideo, NotFound bool
 }
 
 func (x *execution) probeBatch() bool {
@@ -46,7 +46,9 @@ func (x *execution) probeBatch() bool {
 				waits[i] = r.retryAt()
 			case !r.OK && x.q.Kind == "auto" && r.Code == 400 && missingSource(r.Description):
 				slot.Missing = true
-				slot.NonVideo = strings.Contains(strings.ToLower(r.Description), "service message")
+				reason := strings.ToLower(r.Description)
+				slot.NonVideo = strings.Contains(reason, "service message")
+				slot.NotFound = strings.Contains(reason, "message to forward not found") || strings.Contains(reason, "message_id_invalid")
 			case !r.OK || json.Unmarshal(r.Result, &m) != nil || m.ID <= 0:
 				slot.Failed = true
 			default:
@@ -114,6 +116,9 @@ func (x *execution) probeBatch() bool {
 				c.KnownNonVideos++
 				c.Gap = true
 				continue
+			}
+			if slot.NotFound {
+				c.NotFound++
 			}
 			if c.ScanGap == 0 {
 				c.ScanGap = first + int64(i)

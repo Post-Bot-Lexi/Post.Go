@@ -181,8 +181,8 @@ func (l Labels) ScanRepaired(src []Source, first, count int, qualities []string,
 	return l.scanBatches(src, first, count, qualities, batch, workers, false, false)
 }
 
-// ScanFiltered preserves source IDs after confirmed non-video posts are removed.
-// Sequence fallback is safe only when every skipped post was identified.
+// ScanFiltered preserves source IDs after filtering. The caller must verify
+// the expected video count before allowing blank captions across missing IDs.
 func (l Labels) ScanFiltered(src []Source, first, count int, qualities []string, batch, workers int) ([]Item, error) {
 	for i := 1; i < len(src); i++ {
 		if src[i].ID <= src[i-1].ID {
