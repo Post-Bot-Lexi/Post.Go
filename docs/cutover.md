@@ -6,7 +6,7 @@
 
 Use Go 1.27.5, a race-capable C compiler and disposable MongoDB 7.0.24 on loopback port 27091. Run `sh Tests/check.sh`, then `sh Tests/smoke.sh`. Tests create randomly named test databases and drop only those databases. The smoke test uses a separate smoke_test database and dummy credentials. It checks health, a forbidden webhook and SIGTERM.
 
-The proposed Render native service build is `go mod download && go mod verify && mkdir -p bin && go build -trimpath -o bin/postbot ./cmd/postbot`. Start with `./bin/postbot`. Bind on the supplied PORT and use /health. Registration is disabled. The build has no polling or Python dependency. Render class capacity is unverified.
+The proposed Render native service build is `go mod download && go mod verify && mkdir -p bin && go build -trimpath -o bin/postbot ./cmd/postbot`. Start with `./bin/postbot`. Bind on the supplied PORT and use /health. Set `REGISTER_WEBHOOK_ON_START=false` during manual cutover. The build has no polling or Python dependency. Render class capacity is unverified.
 
 ## Independent staging checklist
 

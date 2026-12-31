@@ -106,3 +106,32 @@ func TestRenderCutoverConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderWebhookDefaults(t *testing.T) {
+	base := []string{"OWNER_ID=7", "BOT_TOKEN=12:dummy", "MONGODB_DATABASE=fixture", "MONGODB_URI=mongodb://localhost", "WEBHOOK_SECRET_TOKEN=test"}
+	const host = "RENDER_EXTERNAL_HOSTNAME=primary.onrender.com"
+	const origin = "RENDER_EXTERNAL_URL=https://secondary.onrender.com"
+	for _, tc := range []struct {
+		name    string
+		env     []string
+		enabled bool
+		hook    string
+		bad     bool
+	}{
+		{"primary", []string{"RENDER=true", host}, true, "https://primary.onrender.com/webhook", false},
+		{"secondary", []string{"RENDER=true", host, origin}, true, "https://secondary.onrender.com/webhook", false},
+		{"override", []string{"RENDER=true", origin, "WEBHOOK_URL=https://bot.example/webhook/"}, true, "https://bot.example/webhook", false},
+		{"disabled", []string{"RENDER=true", origin, "REGISTER_WEBHOOK_ON_START=false"}, false, "https://secondary.onrender.com/webhook", false},
+		{"preview", []string{"RENDER=true", origin, "IS_PULL_REQUEST=true"}, false, "https://secondary.onrender.com/webhook", false},
+		{"local", []string{origin}, false, "https://secondary.onrender.com/webhook", false},
+		{"insecure", []string{"RENDER=true", host, "REQUIRE_WEBHOOK_SECRET=false"}, false, "", true},
+		{"invalid secret", []string{"RENDER=true", host, "WEBHOOK_SECRET_TOKEN=bad secret"}, false, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := Configure(append(base, tc.env...))
+			if (err != nil) != tc.bad || !tc.bad && (c.RegisterOnStart != tc.enabled || c.Hook != tc.hook) {
+				t.Fatalf("registration=%v hook=%q err=%v", c.RegisterOnStart, c.Hook, err)
+			}
+		})
+	}
+}

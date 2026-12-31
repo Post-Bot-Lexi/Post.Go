@@ -108,7 +108,14 @@ func Configure(env []string) (Config, error) {
 		}
 		c.Hook = strings.TrimSuffix(strings.TrimRight(base, "/"), "/webhook") + "/webhook"
 	}
-	switch strings.ToLower(values["REGISTER_WEBHOOK_ON_START"]) {
+	// Render supplies a distinct public origin for each web service. Keep
+	// local runs and PR previews from claiming the production webhook.
+	registration := strings.ToLower(values["REGISTER_WEBHOOK_ON_START"])
+	if registration == "" && values["RENDER"] == "true" && !strings.EqualFold(values["IS_PULL_REQUEST"], "true") &&
+		(values["RENDER_EXTERNAL_URL"] != "" || values["RENDER_EXTERNAL_HOSTNAME"] != "") {
+		registration = "true"
+	}
+	switch registration {
 	case "", "false", "0", "off", "no":
 	case "true", "1", "on", "yes":
 		if c.Hook == "" || !c.Required || !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`).MatchString(c.Secret) {

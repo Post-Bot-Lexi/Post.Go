@@ -60,7 +60,7 @@ Run `go test -run '^$' -bench 'SeasonScan|NativeTaskPanel' -benchmem ./internal/
 
 * TestConfiguredLabelRepair checks custom quality aliases, field-only aliases, season and episode prefixes and conflicting labels. New Auto snapshots include scanner batch size, worker counts, progress intervals, metadata batch size and helper timing. Workers parse captions and prepare stored media references. Telegram deliveries stay ordered.
 * TestTelegramAlbumCapture checks file IDs, captions and entities across album updates. Save after the expected count appears. TestDraftAlbumTypes covers mixed photo/video groups, audio groups, document groups and incompatible combinations.
-* TestRenderCutoverConfig checks that webhook registration requires explicit opt-in, an HTTPS origin and a valid webhook secret.
+* TestRenderCutoverConfig and TestRenderWebhookDefaults check Render defaults, explicit overrides, HTTPS and webhook secret validation.
 
 * TestRecoveryActions checks restart, stale buttons, original report IDs, reconnect, link recheck, manual ranges, explicit regeneration and skipping one job. Only confirmed regeneration resets File Bot progress.
 * TestImportPythonQueued checks migration of queued Python jobs with individual destinations, refusal of uncertain operations and rollback when a later task changes before import.
