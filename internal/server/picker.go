@@ -143,7 +143,19 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 			Post   bool `json:"can_post_messages"`
 		}
 		out = s.nested(ctx, "getChatMember", M{"chat_id": chat.ID, "user_id": id})
-		if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.Status != "creator" && (m.Status != "administrator" || !m.Manage || id == s.Bot && chat.Type == "channel" && !m.Post) {
+		if !out.OK || json.Unmarshal(out.Result, &m) != nil || m.Status == "" {
+			if p.Page == "directory_check" {
+				if id == uid {
+					return errors.New("Could not verify your chat membership")
+				}
+				return errors.New("Could not verify bot membership")
+			}
+			if id == uid {
+				return errPickerOwner
+			}
+			return errPickerBot
+		}
+		if m.Status != "creator" && (m.Status != "administrator" || !m.Manage || id == s.Bot && chat.Type == "channel" && !m.Post) {
 			if id == uid {
 				return errPickerOwner
 			}

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -219,6 +220,56 @@ func (s *Server) saveSeason(ctx context.Context, id int64, number string, chat, 
 	}
 	return e
 }
+
+type directoryProbe struct {
+	row    directoryChat
+	ref    any
+	err    error
+	picker Picker
+}
+
+func parseDirectoryRow(line string) directoryProbe {
+	r, e := parseChat(line)
+	var ref any
+	if v, ok := reference(line).(string); ok && !botLink.MatchString(line) {
+		ref = v
+		r.Name = ""
+		e = nil
+	}
+	if r.ID != 0 {
+		ref = r.ID
+	}
+	return directoryProbe{row: r, ref: ref, err: e}
+}
+
+func (s *Server) checkDirectoryRow(ctx context.Context, uid int64, line string) directoryProbe {
+	d := parseDirectoryRow(line)
+	if d.err == nil && d.ref != nil {
+		d.picker.User = uid
+		d.picker.Page = "directory_check"
+		d.err = s.selectDestination(ctx, &d.picker, uid, 0, d.ref, 1)
+	}
+	return d
+}
+
+func directoryReason(e error) string {
+	switch e {
+	case errPickerOwner:
+		return "You need Manage Chat"
+	case errPickerBot:
+		return "Bot needs admin access"
+	case errPickerPost:
+		return "Bot needs Post Messages"
+	}
+	switch e.Error() {
+	case "The chat name does not match Telegram.":
+		return "Telegram title mismatch"
+	case "destination unavailable":
+		return "Cannot verify chat ID or access"
+	}
+	return e.Error()
+}
+
 func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, closePicker func() error) (string, M, bool, error) {
 	parts := strings.Split(p.Page, ":")
 	if len(parts) < 3 {
@@ -286,26 +337,45 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 		if len(lines) == 0 {
 			return prompt("Send the chat name, chat ID or Link Bot URL.")
 		}
+		var check Message
 		if batch {
-			var check Message
 			res := s.nested(ctx, "sendMessage", autoPrompt(uid, "Checking..."))
 			if res.OK && json.Unmarshal(res.Result, &check) == nil && check.ID > 0 {
 				defer s.nested(ctx, "deleteMessage", M{"chat_id": uid, "message_id": check.ID})
 			}
 		}
-		var failed []string
+		failures := map[string][]string{}
+		var reasons []string
+		var failed int
+		var probes [4]directoryProbe
+		lastProgress := time.Now()
 		keep := map[int64]bool{}
 		for i, line := range lines {
+			if batch && i%len(probes) == 0 {
+				if ctx.Err() != nil {
+					return "", nil, true, ctx.Err()
+				}
+				if check.ID > 0 && i > 0 && (i == 4 || time.Since(lastProgress) >= 3*time.Second) {
+					s.nested(ctx, "editMessageText", M{"chat_id": uid, "message_id": check.ID, "text": fmt.Sprintf("Checking %d/%d · Saved %d · Failed %d", i, len(lines), i-failed, failed)})
+					lastProgress = time.Now()
+				}
+				// Only Telegram reads run concurrently. Keep writes and reports in input order.
+				var wg sync.WaitGroup
+				for k, raw := range lines[i:min(i+len(probes), len(lines))] {
+					wg.Go(func() { probes[k] = s.checkDirectoryRow(ctx, uid, raw) })
+				}
+				wg.Wait()
+			}
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
-			r, e := parseChat(line)
-			var ref any
-			if v, ok := reference(line).(string); ok && !botLink.MatchString(line) {
-				ref = v
-				r.Name = ""
-				e = nil
+			var checked directoryProbe
+			if batch {
+				checked = probes[i%len(probes)]
+			} else {
+				checked = parseDirectoryRow(line)
 			}
+			r, e, ref := checked.row, checked.err, checked.ref
 			if e == nil {
 				if id != 0 {
 					rows, err := s.directory(ctx, M{"_id": id}, 1)
@@ -332,9 +402,13 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 					ref = r.ID
 				}
 				if ref != nil {
-					probe := Picker{User: uid, Channel: p.Channel, Group: p.Group}
-					if s.selectDestination(ctx, &probe, uid, request, ref, 1) != nil {
-						e = errors.New("Check the chat ID and administrator permissions.")
+					probe := checked.picker
+					if !batch {
+						probe = Picker{User: uid, Channel: p.Channel, Group: p.Group}
+						e = s.selectDestination(ctx, &probe, uid, request, ref, 1)
+					}
+					if e != nil {
+						e = errors.New(directoryReason(e))
 					} else {
 						r.ID = probe.Selected[0]
 						actual := cleanChat(probe.Title)
@@ -377,7 +451,12 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 				if !batch {
 					return prompt(e.Error())
 				}
-				failed = append(failed, fmt.Sprint(i+1))
+				failed++
+				reason := directoryReason(e)
+				if failures[reason] == nil {
+					reasons = append(reasons, reason)
+				}
+				failures[reason] = append(failures[reason], strconv.Itoa(i+1))
 				if i < len(p.ImportSources) {
 					keep[p.ImportSources[i]] = true
 				}
@@ -390,8 +469,16 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 			}
 		}
 		s.cleanAuto(ctx, uid, p.Panel, ids...)
-		if len(failed) > 0 {
-			notice = fmt.Sprintf("Saved %d chats. Check rows %s.", len(lines)-len(failed), strings.Join(failed, ", "))
+		if batch {
+			notice = fmt.Sprintf("Saved %d of %d chats.", len(lines)-failed, len(lines))
+			for _, reason := range reasons {
+				line := "\n" + reason + " — rows " + strings.Join(failures[reason], ", ")
+				if len(notice)+len(line) > 3800 {
+					notice += "\nMore failures. Check the remaining rows in smaller batches."
+					break
+				}
+				notice += line
+			}
 		}
 	}
 	if e := closePicker(); e != nil {
