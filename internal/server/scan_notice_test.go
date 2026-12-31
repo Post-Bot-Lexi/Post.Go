@@ -193,6 +193,17 @@ func TestCaptionChoiceRescan(t *testing.T) {
 			if c.Choice == nil || c.Choice.ID != 101 || c.Choice.Episode != 1 {
 				t.Fatal(c.ScanNotice)
 			}
+			// Upgrade a paused checkpoint saved before caption verification existed.
+			qry := M{"user": 7, "state": "awaiting"}
+			if _, err := h.inbox().UpdateOne(t.Context(), qry, M{"$unset": M{"progress.choice": ""}, "$set": M{"progress.scannotice": "Episode number missing or ambiguous.\nMessage 101"}}); err != nil {
+				t.Fatal(err)
+			}
+			h.Boot = "upgrade"
+			h.calls = nil
+			h.recoverNative(t.Context(), 7)
+			if h.paused().Choice == nil || len(h.calls) != 2 || !strings.Contains(fmt.Sprint(h.calls), "verify_caption") {
+				t.Fatal("upgrade failed", h.calls)
+			}
 			h.recoveryTap(mid, c.Nonce, "accept_caption")
 			if h.paused().Nonce != c.Nonce {
 				t.Fatal("bypassed confirmation")

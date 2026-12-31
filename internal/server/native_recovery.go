@@ -250,6 +250,7 @@ func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) 
 	if err != nil || r.ModifiedCount != 1 {
 		return
 	}
+	key["noticeboot"] = s.Boot
 	c.AutoScan = true
 	if c.Phase == "scan_error" && strings.HasPrefix(c.ScanNotice, "Episode number missing or ambiguous.") {
 		q.useSnapshot(c.Job)
@@ -279,7 +280,6 @@ func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) 
 	if !ok {
 		return
 	}
-	key["noticeboot"] = s.Boot
 	if s.inbox().FindOne(ctx, key, options.FindOne().SetProjection(M{"_id": 1})).Err() != nil {
 		return
 	}
