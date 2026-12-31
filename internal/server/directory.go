@@ -415,7 +415,7 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 				if ref != nil {
 					probe := checked.picker
 					if !batch {
-						probe = Picker{User: uid, Channel: p.Channel, Group: p.Group}
+						probe = Picker{User: uid, Channel: p.Channel, Group: p.Group, Page: "directory_check"}
 						e = s.selectDestination(ctx, &probe, uid, request, ref, 1)
 					}
 					if e != nil {

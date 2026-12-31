@@ -39,7 +39,7 @@ func TestDirectoryBulkPartialReport(t *testing.T) {
 				title = "Different title"
 			}
 			result = M{"id": id, "title": title, "type": "channel"}
-		} else if n == 2 && p["user_id"] == float64(7) {
+		} else if n == 2 && p["user_id"] != float64(7) {
 			result = M{"status": "member"}
 		} else if n >= 3 && n <= 14 && p["user_id"] != float64(7) {
 			result = M{"status": "administrator", "can_manage_chat": true}
@@ -57,7 +57,7 @@ func TestDirectoryBulkPartialReport(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	for _, part := range []string{"Saved 15", "Checking 4/29", "Telegram title mismatch", "You need Manage Chat", "Bot needs Post Messages", "3, 4, 5"} {
+	for _, part := range []string{"Saved 15", "Checking 4/29", "Telegram title mismatch", "Bot needs admin access", "Bot needs Post Messages", "3, 4, 5"} {
 		if !strings.Contains(fmt.Sprint(h.calls), part) {
 			t.Error("missing", part)
 		}
@@ -103,5 +103,46 @@ func TestDirectoryChannelTitleVariants(t *testing.T) {
 				t.Error("no actual title for review")
 			}
 		})
+	}
+}
+
+func TestDirectoryOwnerImportWithoutPersonalAdmin(t *testing.T) {
+	h := newNative(t)
+	h.command("/settings")
+	h.harness.tap("dir:list:0")
+	h.harness.tap("dir:add:0")
+	var rows []string
+	for i := 1; i <= 29; i++ {
+		rows = append(rows, fmt.Sprintf("Series %d Hindi / -100%d /* https://t.me/DemoBot?start=Sample%d", i, 4400000000+i, i))
+	}
+	h.command(strings.Join(rows, "\n"))
+	orig := h.Client.Transport
+	h.Client.Transport = fakeTransport(func(req *http.Request) (*http.Response, error) {
+		if path.Base(req.URL.Path) != "getChatMember" {
+			return orig.RoundTrip(req)
+		}
+		var p M
+		if err := json.NewDecoder(req.Body).Decode(&p); err != nil {
+			return nil, err
+		}
+		n := -int64(p["chat_id"].(float64)) - 1004400000000
+		result := M{"status": "administrator", "can_manage_chat": true, "can_post_messages": true}
+		if p["user_id"] == float64(7) && (n <= 4 || n >= 10 && n <= 12 || n == 21 || n >= 24) {
+			result = M{"status": "member"}
+		}
+		b, _ := json.Marshal(M{"ok": true, "result": result})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
+	})
+	h.command(checkChats)
+	saved, e := h.directory(t.Context(), M{}, 0)
+	if e != nil || len(saved) != 29 {
+		t.Errorf("saved %d of 29: %v", len(saved), e)
+	}
+	id := int64(-1004400000001)
+	if err := h.selectDestination(t.Context(), &Picker{User: 7}, 7, 0, id, 1); err != errPickerOwner {
+		t.Fatal("ordinary picker permissions changed", err)
+	}
+	if err := h.selectDestination(t.Context(), &Picker{Page: "directory_check", User: 88}, 88, 0, id, 1); err == nil {
+		t.Fatal("non-owner allowed")
 	}
 }

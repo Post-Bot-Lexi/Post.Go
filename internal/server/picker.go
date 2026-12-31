@@ -133,7 +133,13 @@ func (s *Server) selectDestination(ctx context.Context, p *Picker, uid, requestI
 	if requestID != 0 && (requestID == p.Channel) != (chat.Type == "channel") {
 		return invalid
 	}
-	for _, id := range []int64{uid, s.Bot} {
+	// Directory imports are owner-managed. The bot publishes these posts,
+	// so only its membership is required for an owner-supplied directory row.
+	members := []int64{uid, s.Bot}
+	if p.Page == "directory_check" && s.Owners[uid] && requestID == 0 {
+		members = []int64{s.Bot}
+	}
+	for _, id := range members {
 		if p.Field == "links_chat" || p.Page == "promote" && id == s.Bot {
 			continue
 		}
