@@ -35,6 +35,11 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 			title = "Verify episode"
 			body = fmt.Sprintf("Watch message %d first. Confirm only if the video is Episode %02d. This re-scans the range and uses the caption for this file only.", c.Choice.ID, c.Choice.Episode)
 			rows = [][]M{{btn(fmt.Sprintf("Confirm Episode %02d", c.Choice.Episode), "accept_caption")}, back}
+			if c.Choice.Quality != "" {
+				title = "Verify quality"
+				body = fmt.Sprintf("Check the actual resolution of message %d. Confirm only if it is Episode %02d at %sp. This re-scans the range and uses the caption for this file only.", c.Choice.ID, c.Choice.Episode, c.Choice.Quality)
+				rows = [][]M{{btn(fmt.Sprintf("Confirm %sp", c.Choice.Quality), "accept_caption")}, back}
+			}
 		}
 	case "source_first", "source_last", "source_confirm":
 		title = "Update Range"

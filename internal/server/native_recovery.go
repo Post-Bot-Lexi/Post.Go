@@ -9,6 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -252,19 +253,25 @@ func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) 
 	}
 	key["noticeboot"] = s.Boot
 	c.AutoScan = true
-	if c.Phase == "scan_error" && strings.HasPrefix(c.ScanNotice, "Episode number missing or ambiguous.") {
+	prefix := "Episode number missing or ambiguous."
+	quality := strings.HasPrefix(c.ScanNotice, "Conflicting quality labels.")
+	if quality {
+		prefix = "Conflicting quality labels."
+	}
+	if c.Phase == "scan_error" && c.Choice == nil && strings.HasPrefix(c.ScanNotice, prefix+"\n") {
 		q.useSnapshot(c.Job)
 		if l, e := q.Config.Format.labels(); e == nil {
 			l = l.ForEpisodeScan()
 			for _, src := range c.Sources {
-				if slot, _ := l.Parse(src.Caption); slot.Episode <= 0 {
-					reason, choice := s.episodeEvidence(ctx, key["_id"].(string), src.ID, l)
-					if choice != nil && choice.Text == src.Caption {
-						c.Choice = choice
-					}
-					c.ScanNotice = strings.Replace(c.ScanNotice, "Episode number missing or ambiguous.", reason, 1)
-					break
+				if !strings.HasPrefix(c.ScanNotice, fmt.Sprintf("%s\nMessage %d ", prefix, src.ID)) && c.ScanNotice != fmt.Sprintf("%s\nMessage %d", prefix, src.ID) {
+					continue
 				}
+				reason, choice := s.scanEvidence(ctx, key["_id"].(string), src.ID, l, quality)
+				if choice != nil && choice.Text == src.Caption && (!quality || slices.Contains(q.Config.keys(), choice.Quality)) {
+					c.Choice = choice
+				}
+				c.ScanNotice = strings.Replace(c.ScanNotice, prefix, reason, 1)
+				break
 			}
 		}
 	}
