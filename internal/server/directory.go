@@ -158,12 +158,19 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 			return nil, err
 		}
 		return s.directoryPage(ctx, uid, mid, fmt.Sprintf("dir:view:%d:%d", offset, id))
-	case "view":
+	case "link", "view":
 		rows, e := s.directory(ctx, M{"_id": id}, 1)
 		if e != nil || len(rows) == 0 {
 			return nil, errors.New("chat unavailable")
 		}
 		r := rows[0]
+		if op == "link" {
+			body := fmt.Sprintf("%s · %d\nCurrent link\n%s\n\nSend one new Link Bot URL like https://t.me/ExampleBot?start=Code", r.Name, id, r.Link)
+			p = panel(uid, "Update Link Bot URL", html.EscapeString(body), []M{button("Back", fmt.Sprintf("dir:view:%d:%d", offset, id))})
+			p["link_preview_options"] = M{"is_disabled": true}
+			p["_flow"] = conversation{Step: action, Source: id, Link: r.Link}
+			break
+		}
 		body := fmt.Sprintf("%s · %d\n%s\nReview this chat or update its saved season message.", r.Name, id, r.Link)
 		var numbers []int
 		for k, v := range r.Seasons {
@@ -173,6 +180,7 @@ func (s *Server) directoryPage(ctx context.Context, uid, mid int64, action strin
 		}
 		slices.Sort(numbers)
 		rowsUI := [][]M{{button("Edit chat", fmt.Sprintf("dir:edit:%d:%d", offset, id))}}
+		rowsUI = append(rowsUI, []M{button("Update Link Bot URL", fmt.Sprintf("dir:link:%d:%d", offset, id))})
 		seasonRoute := fmt.Sprintf("dir:season:%d:%d", offset, id)
 		if len(numbers) == 0 {
 			rowsUI = append(rowsUI, []M{button("Add details", seasonRoute)})
@@ -789,4 +797,41 @@ func (s *Server) seasonInput(ctx context.Context, uid, mid int64, action string,
 		p["_linkPrompt"] = "✨ Chat details saved."
 	}
 	return "editMessageText", p, e
+}
+
+// Keep the original link in the filter so a stale prompt cannot overwrite
+// another owner's update or recreate a removed chat.
+func (s *Server) directoryLinkInput(ctx context.Context, uid, mid int64, f conversation, m *Message) (string, M, error) {
+	parts := strings.Split(f.Step, ":")
+	if len(parts) != 4 || f.Source == 0 || parts[3] != strconv.FormatInt(f.Source, 10) {
+		return "", nil, errors.New("invalid link target")
+	}
+	route := "dir:view:" + parts[2] + ":" + parts[3]
+	value := strings.TrimSpace(linkInput(m))
+	_, payload, ok := strings.Cut(value, "=")
+	note := "Link Bot URL updated."
+	if !ok || len(payload) > 64 || botLink.FindString(value) != value {
+		route = f.Step
+		note = "Send exactly one https://t.me/ExampleBot?start=Code URL with a 1–64 character code."
+	} else {
+		r, err := s.DB.Collection("chats").UpdateOne(ctx, M{"_id": f.Source, "link": f.Link}, M{"$set": M{"link": value}})
+		if err != nil {
+			return "", nil, err
+		}
+		if r.MatchedCount == 0 {
+			route = "dir:list:" + parts[2]
+			note = "This chat changed or was removed. Reopen it to check the current link."
+		} else {
+			s.cleanAuto(ctx, uid, mid, m.ID)
+		}
+	}
+	p, err := s.directoryPage(ctx, uid, mid, route)
+	if err == nil {
+		p["_keep"] = true
+		p["_linkPrompt"] = note
+		if route == f.Step {
+			p["_flow"] = f
+		}
+	}
+	return "editMessageText", p, err
 }

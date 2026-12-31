@@ -77,24 +77,14 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		b.Style = strings.TrimPrefix(op, "default")
 	case "remove":
 		items = append(items[:i], items[i+1:]...)
-		pos := i
-		for k, n := range sizes {
-			if pos < n {
-				sizes[k]--
-				if sizes[k] == 0 {
-					sizes = append(sizes[:k], sizes[k+1:]...)
-				}
-				break
-			}
-			pos -= n
-		}
+		sizes, d.Data.RowExplicit = syncRows(sizes, d.Data.RowExplicit, len(items))
 	case "text", "url", "copy":
 		value := ""
 		if m != nil {
 			value = strings.TrimSpace(m.Text)
 		}
-		if op == "url" {
-			value = normalizeLink(value)
+		if op == "url" && !strings.EqualFold(value, "none") {
+			value = extractButtonURL(linkInput(m))
 		}
 		if value == "" || op == "text" && len([]rune(value)) > 64 || op == "copy" && len([]rune(value)) > 256 || op == "url" && !strings.EqualFold(value, "none") && !validPostLink(value) {
 			heading = map[string]string{"text": "Edit Button", "url": "Button Link", "copy": "Button Copy"}[op]
@@ -119,6 +109,9 @@ func (s *Server) buttonEditor(ctx context.Context, uid, mid int64, id, action st
 		return "", nil, nil
 	}
 	fields := M{"updated_at": time.Now().UTC(), "data.buttons": nil, "data.button_items": items, "data.button_row_formats": sizes}
+	if op == "remove" {
+		fields["data.button_row_explicit"] = d.Data.RowExplicit
+	}
 	if len(items) == 0 {
 		fields["data.buttons_mode"] = "inline"
 	}

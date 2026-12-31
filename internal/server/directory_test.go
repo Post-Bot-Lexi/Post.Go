@@ -210,3 +210,44 @@ func directoryDeleted(h *nativeTest, id int64) bool {
 	}
 	return false
 }
+
+func TestUpdateDirectoryLinkOnly(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	old := "https://t.me/DemoBot?start=Example"
+	updated := "https://t.me/Nino_Robot?start=Mix_aB-12"
+	ref := seasonRef{Chat: -100111, Message: 223, Expires: 2000000000}
+	for _, id := range []int64{-100777, -100778} {
+		if _, err := h.DB.Collection("chats").InsertOne(ctx, directoryChat{ID: id, Name: "night sky", Key: "night sky", Link: old, Seasons: map[string]seasonRef{"2": ref}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.command("/settings")
+	h.harness.tap("dir:list:0")
+	h.harness.tap("dir:view:0:-100777")
+	const action = "dir:link:0:-100777"
+	h.harness.tap(action)
+	h.harness.tap("dir:view:0:-100777")
+	if h.ui().Flow.Step == action {
+		t.Fatal("back left link prompt active")
+	}
+	h.harness.tap(action)
+	initial := h.ui().Flow
+	for _, input := range []string{"wrong", old + " " + updated, old + "&foo=2", old + strings.Repeat("a", 64), "https://t.me/Channel?start=foo"} {
+		h.command(input)
+		if h.ui().Flow.Step != action {
+			t.Fatal(input)
+		}
+	}
+	h.command(updated)
+	if h.ui().Flow.Step == action || !directoryDeleted(h, int64(h.seq)) {
+		t.Fatal("input still active")
+	}
+	if _, _, err := h.directoryLinkInput(ctx, 7, h.ui().Mid, initial, &Message{Text: old}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := h.directory(ctx, M{}, 0)
+	if err != nil || len(rows) != 2 || rows[0].Link != old || rows[1].Link != updated || rows[1].Name != "night sky" || rows[1].Key != "night sky" || rows[1].Seasons["2"] != ref {
+		t.Fatal(rows, err)
+	}
+}

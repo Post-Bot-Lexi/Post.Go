@@ -62,7 +62,9 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			return s.layout(ctx, uid, mid, id, "import", nil)
 		}
 		previous, sizes := draftLabels(d)
-		fields := M{"data.buttons": nil, "data.button_items": append(previous, imported...), "data.button_row_formats": append(sizes, widths...), "updated_at": time.Now().UTC()}
+		sizes, flags := syncRows(sizes, x.RowExplicit, len(previous))
+		sizes, flags = syncRows(append(sizes, widths...), append(flags, selectedRows(len(widths))...), len(previous)+len(imported))
+		fields := M{"data.buttons": nil, "data.button_items": append(previous, imported...), "data.button_row_formats": sizes, "data.button_row_explicit": flags, "updated_at": time.Now().UTC()}
 		if _, err := col.UpdateOne(ctx, key, M{"$set": fields}); err != nil {
 			return "", nil, err
 		}
@@ -84,7 +86,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		}
 		if action == "rows" {
 			if m == nil {
-				body, controls, updated := rowControls(rowAction, x.RowSizes, len(items), btn)
+				body, controls, updated, flags := rowControls(rowAction, x.RowSizes, x.RowExplicit, len(items), btn)
 				if updated == nil {
 					_, p, _ := show("Button Row", body, controls...)
 					if rowAction == "rows" {
@@ -92,14 +94,15 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 					}
 					return "editMessageText", p, nil
 				}
-				x.RowSizes = updated
+				x.RowSizes, x.RowExplicit = updated, flags
+				rowAction = rowAction[:strings.LastIndex(rowAction, "-")]
 				page = "rows"
 			} else {
 				var sizes []int
 				total := 0
 				for _, token := range strings.Fields(strings.ReplaceAll(m.Text, ",", " ")) {
 					n, e := strconv.Atoi(token)
-					if e != nil || n < 1 || n > 8 {
+					if e != nil || n < 1 || n > 5 {
 						total = -1
 						break
 					}
@@ -112,6 +115,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 					return "editMessageText", p, nil
 				}
 				x.RowSizes = sizes
+				x.RowExplicit = selectedRows(len(sizes))
 			}
 		} else {
 			if action == "default" {
@@ -124,6 +128,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 		x.ButtonItems = items
 		set["data.button_items"] = items
 		set["data.button_row_formats"] = x.RowSizes
+		set["data.button_row_explicit"] = x.RowExplicit
 	case "add":
 		if m != nil {
 			label, raw, ok := strings.Cut(m.Text, " - ")
@@ -134,18 +139,13 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 			}
 			if label != "" && len([]rune(label)) <= 64 && !strings.ContainsAny(label, "\r\n") && (!ok || validPostLink(raw)) {
 				items, sizes := draftLabels(d)
-				if len(sizes) == 0 && len(items) > 0 {
-					sizes = make([]int, len(items))
-					for i := range sizes {
-						sizes[i] = 1
-					}
-				}
 				label, icon := buttonLabel(m, label)
 				x.ButtonItems = append(items, publishedButton{Text: label, Icon: icon, Kind: "url", URL: raw})
-				x.RowSizes = append(sizes, 1)
+				x.RowSizes, x.RowExplicit = syncRows(sizes, x.RowExplicit, len(x.ButtonItems))
 				x.Buttons = nil
 				set["data.button_items"] = x.ButtonItems
 				set["data.button_row_formats"] = x.RowSizes
+				set["data.button_row_explicit"] = x.RowExplicit
 				set["data.buttons"] = nil
 				hasButtons = true
 				break
@@ -158,13 +158,9 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	case "undo":
 		if len(x.ButtonItems) > 0 {
 			x.ButtonItems = x.ButtonItems[:len(x.ButtonItems)-1]
-			if n := len(x.RowSizes); n > 0 {
-				x.RowSizes[n-1]--
-				if x.RowSizes[n-1] <= 0 {
-					x.RowSizes = x.RowSizes[:n-1]
-				}
-				set["data.button_row_formats"] = x.RowSizes
-			}
+			x.RowSizes, x.RowExplicit = syncRows(x.RowSizes, x.RowExplicit, len(x.ButtonItems))
+			set["data.button_row_formats"] = x.RowSizes
+			set["data.button_row_explicit"] = x.RowExplicit
 			set["data.button_items"] = x.ButtonItems
 			if len(x.ButtonItems) == 0 {
 				x.Buttons = nil
@@ -309,7 +305,7 @@ func (s *Server) layout(ctx context.Context, uid, mid int64, id, action string, 
 	switch page {
 	case "rows":
 		title = "Button Row"
-		body, rows, _ = rowControls("rows", x.RowSizes, len(x.ButtonItems), btn)
+		body, rows, _, _ = rowControls(rowAction, x.RowSizes, x.RowExplicit, len(x.ButtonItems), btn)
 		notice = ""
 	case "rich":
 		title = "Rich Button Settings"

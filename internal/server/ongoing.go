@@ -148,6 +148,9 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 	if m != nil && strings.HasPrefix(f.Step, "ending:") {
 		return s.endingPage(ctx, uid, mid, f.Step, m)
 	}
+	if strings.HasPrefix(f.Step, "dir:link:") && m != nil {
+		return s.directoryLinkInput(ctx, uid, mid, f, m)
+	}
 	if strings.HasPrefix(f.Step, "dir:season:") && m != nil {
 		return s.seasonInput(ctx, uid, mid, f.Step, m)
 	}
@@ -174,7 +177,7 @@ func (s *Server) ongoing(ctx context.Context, v Entry, m *Message, action string
 		return s.importPost(ctx, v, mid, f, m)
 	}
 	if f.Step == "replace_link" && m != nil {
-		return s.updateLink(ctx, uid, mid, f, m.Text)
+		return s.updateLink(ctx, uid, mid, f, linkInput(m))
 	}
 	if (f.Step == "post_import" || f.Step == "post_link") && m != nil {
 		return s.importPost(ctx, v, mid, f, m)

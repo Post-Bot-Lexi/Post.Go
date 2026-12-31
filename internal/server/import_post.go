@@ -85,7 +85,7 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 			rows, _ = s.buttons.lookup(m.OriginID, m.OriginMessage)
 		}
 		items, sizes := importLabels(rows)
-		data := M{"title": item.Text, "title_entities": item.Entities, "button_items": items, "button_row_formats": sizes, "buttons": nil, "media": nil, "media_items": nil, "buttons_mode": "inline", "video_cover_id": "", "embed_url": "", "rich_title_format": "", "title_count": 0}
+		data := M{"title": item.Text, "title_entities": item.Entities, "button_items": items, "button_row_formats": sizes, "button_row_explicit": selectedRows(len(sizes)), "buttons": nil, "media": nil, "media_items": nil, "buttons_mode": "inline", "video_cover_id": "", "embed_url": "", "rich_title_format": "", "title_count": 0}
 		if item.ID != "" {
 			data["media_items"] = []M{{"type": item.Kind, "file_id": item.ID}}
 		}
@@ -111,7 +111,7 @@ func (s *Server) importPost(ctx context.Context, v Entry, mid int64, f conversat
 		}
 		f.Step = "post_link"
 	} else if m != nil {
-		value := strings.TrimSpace(m.Text)
+		value := extractButtonURL(linkInput(m))
 		if !validPostLink(value) {
 			notice = "Send a valid https://, http:// or tg:// link. "
 		} else {
@@ -215,11 +215,6 @@ func (s *Server) linkMenu(ctx context.Context, uid, mid int64, id string, index 
 		return "editMessageText", p, nil
 	}
 	if index < 0 {
-		for _, b := range items {
-			if b.Kind == "url" && b.URL == "" {
-				return s.importPost(ctx, Entry{User: uid}, mid, conversation{Step: "post_link", Link: id}, nil)
-			}
-		}
 		index = 0
 	}
 	if index >= len(items) {
@@ -227,16 +222,25 @@ func (s *Server) linkMenu(ctx context.Context, uid, mid int64, id string, index 
 	}
 	back := button("Back", "draft:"+id)
 
-	p := settingsPanel(uid, "Button Links", fmt.Sprintf("Send a new URL for each of %d buttons; other settings stay unchanged.", len(items)), []M{back})
+	rows := [][]M{}
+	if index == 0 {
+		for _, b := range items {
+			if b.Kind == "url" && b.URL == "" {
+				rows = append(rows, []M{button("Fill Missing Links", "postop:missing:"+id)})
+				break
+			}
+		}
+	}
+	rows = append(rows, []M{back})
+	p := settingsPanel(uid, "Button Links", fmt.Sprintf("Send a new URL for each of %d buttons; other settings stay unchanged.", len(items)), rows...)
 	p["_flow"] = conversation{Step: "replace_link", Link: id, LinkIndex: index}
-	label := []rune(items[index].Text)
-	p["_linkPrompt"] = fmt.Sprintf("Set new link for Button %d: %s\nSend a URL (https://, http://, or tg://).", index+1, html.EscapeString(string(label[:min(len(label), 80)])))
+	p["_linkPrompt"] = buttonLinkPrompt(index, items[index].Text)
 	p["message_id"] = mid
 	return "editMessageText", p, nil
 }
 
 func (s *Server) updateLink(ctx context.Context, uid, mid int64, f conversation, value string) (string, M, error) {
-	value = normalizeLink(value)
+	value = extractButtonURL(value)
 	if !validPostLink(value) {
 		method, p, e := s.linkMenu(ctx, uid, mid, f.Link, f.LinkIndex)
 		if e == nil && p != nil {
@@ -255,7 +259,7 @@ func (s *Server) updateLink(ctx context.Context, uid, mid int64, f conversation,
 		return s.linkMenu(ctx, uid, mid, f.Link, -1)
 	}
 	b := &items[f.LinkIndex]
-	b.Kind, b.URL, b.Copy, b.Data, b.Callback = "url", value, nil, "", ""
+	b.setURL(value)
 	_, err := col.UpdateOne(ctx, key, M{"$set": M{"data.button_items": items, "data.button_row_formats": sizes, "data.buttons": nil, "updated_at": time.Now().UTC()}})
 	if err != nil {
 		return "", nil, err

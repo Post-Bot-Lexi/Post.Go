@@ -5,20 +5,33 @@ import (
 	"strings"
 )
 
-// Keep original order and widths through the selected row. Reflow only
-// subsequent buttons, including any that no longer fit in that row.
-func buttonWidths(sizes []int, total int) []int {
-	out := make([]int, 0, len(sizes))
-	for total > 0 {
-		n := 1
-		if len(sizes) > 0 {
-			n = max(1, min(sizes[0], total, 8))
-			sizes = sizes[1:]
+// Only a confirmed final row unlocks the next row. Unassigned buttons
+// remain visible as single-button rows in preview and delivery.
+func syncRows(sizes []int, explicit []bool, total int) ([]int, []bool) {
+	var out []int
+	var flags []bool
+	for i, n := range sizes {
+		if total <= 0 {
+			break
 		}
+		n = max(1, min(n, 5, total))
 		out = append(out, n)
+		flags = append(flags, explicit == nil || i < len(explicit) && explicit[i])
 		total -= n
 	}
-	return out
+	if total > 0 && (len(out) == 0 || flags[len(flags)-1]) {
+		out = append(out, 1)
+		flags = append(flags, false)
+	}
+	return out, flags
+}
+
+func selectedRows(n int) []bool {
+	flags := make([]bool, n)
+	for i := range flags {
+		flags[i] = true
+	}
+	return flags
 }
 
 func rowLabel(n int) string {
@@ -28,8 +41,9 @@ func rowLabel(n int) string {
 	return strconv.Itoa(n) + " Buttons"
 }
 
-func rowControls(action string, sizes []int, total int, btn func(string, string) M) (string, [][]M, []int) {
-	sizes = buttonWidths(sizes, total)
+func rowControls(action string, sizes []int, explicit []bool, total int, btn func(string, string) M) (string, [][]M, []int, []bool) {
+	count := total
+	sizes, explicit = syncRows(sizes, explicit, total)
 	rows := [][]M{}
 	parent := "main"
 	body := "Select a row."
@@ -46,7 +60,8 @@ func rowControls(action string, sizes []int, total int, btn func(string, string)
 				n, err := strconv.Atoi(parts[2])
 				if err == nil && n > 0 && n <= min(total, 5) {
 					sizes[i] = n
-					update = append(sizes[:i:i], buttonWidths(sizes[i:], total)...)
+					explicit[i] = true
+					update, explicit = syncRows(sizes, explicit, count)
 				}
 			}
 			body = "Current: " + rowLabel(sizes[i]) + ". Choose the layout for row " + strconv.Itoa(i+1) + "."
@@ -62,5 +77,5 @@ func rowControls(action string, sizes []int, total int, btn func(string, string)
 	}
 	back := btn("Back", parent)
 	back["style"] = "primary"
-	return body, append(rows, []M{back}), update
+	return body, append(rows, []M{back}), update, explicit
 }

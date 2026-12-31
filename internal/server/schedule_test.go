@@ -83,6 +83,10 @@ func TestImportThenLabelOnly(t *testing.T) {
 	h.command("Two")
 	h.harness.tap("draft:" + id) // Links belongs to the parent builder.
 	h.harness.tap("postop:links:" + id)
+	if f := h.ui().Flow; f.Step != "replace_link" || f.LinkIndex != 0 {
+		t.Fatal(f)
+	}
+	h.harness.tap("postop:missing:" + id)
 	if h.ui().Flow.LinkIndex != 1 {
 		t.Fatal(h.ui())
 	}

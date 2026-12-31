@@ -151,6 +151,7 @@ type Draft struct {
 		Cover          string  `bson:"video_cover_id"`
 		Buttons        [][]publishedButton
 		ButtonItems    []publishedButton `bson:"button_items"`
+		RowExplicit    []bool            `bson:"button_row_explicit"`
 		RowSizes       []int             `bson:"button_row_formats"`
 		Mode           string            `bson:"buttons_mode"`
 		Align          string            `bson:"buttons_align"`

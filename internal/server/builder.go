@@ -73,6 +73,8 @@ func (s *Server) postAction(ctx context.Context, v Entry, mid int64, op, id stri
 	set := M{"updated_at": time.Now().UTC()}
 	note := ""
 	switch op {
+	case "missing":
+		return s.importPost(ctx, v, mid, conversation{Step: "post_link", Link: id}, nil)
 	case "links":
 		return s.linkMenu(ctx, uid, mid, id, -1)
 	case "name":

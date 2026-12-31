@@ -699,7 +699,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	j := &q.Jobs[len(q.Jobs)-1]
 	keep := false
 	var alternate M
-	var editNotice string
+	var editNotice, linkPrompt string
 	if !newCommand {
 		if q.picking() && m != nil && !m.privateForward() && m.OriginID == 0 && m.Text == pickerBack {
 			action = q.pickerParent()
@@ -746,17 +746,13 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		case q.Kind == "edit" && j.Edit != nil && action == "start" && q.Step != "ready" && j.Edit.Space == "":
 			note = "Choose a change before saving. The original post is unchanged."
 		case q.Kind == "edit" && j.Edit != nil && action != "start":
-			if j.Edit.Space != "" && j.Edit.LayoutChanged && action == "edit_links" {
-				d, e := s.editSnapshot(ctx, uid, j)
-				if e != nil {
+			if j.Edit.Space != "" && (action == "edit_links" || q.Step == "edit_links" && action == "" && m != nil) {
+				linkPrompt, err = s.editButtonLinks(ctx, uid, q, j, action, m)
+				if err != nil {
 					finish("review")
 					return true
 				}
-				var current Message
-				for _, b := range d.Data.ButtonItems {
-					current.Markup.Rows = append(current.Markup.Rows, []M{{"text": b.Text, "url": b.URL}})
-				}
-				j.Edit.Buttons = taskBody(&current)
+				break
 			}
 			prev := q.Step
 			if prev == "video_cover" && action == "" && m != nil && m.Document != nil && j.editVideo() {
@@ -1514,7 +1510,18 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		return true
 	}
 	s.retireAutoStarts(ctx, uid, q)
-	remove := []int64{ui.Notice}
+	remove := []int64{ui.Notice, ui.LinkPrompt}
+	if linkPrompt != "" {
+		out := s.nested(ctx, "sendMessage", autoPrompt(uid, linkPrompt))
+		var prompt Message
+		if out.OK && json.Unmarshal(out.Result, &prompt) == nil && prompt.ID > 0 {
+			key := s.taskKey(uid)
+			key["queue.revision"] = q.Revision
+			if r, e := s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": M{"linkprompt": prompt.ID}}); e != nil || r.MatchedCount != 1 {
+				remove = append(remove, prompt.ID)
+			}
+		}
+	}
 	if editNotice != "" {
 		result := s.nested(ctx, "sendMessage", autoPrompt(uid, editNotice))
 		var prompt Message
@@ -1538,7 +1545,6 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		remove = append(remove, ui.Preview)
 	}
 	if newCommand {
-		remove = append(remove, ui.LinkPrompt)
 		remove = append(remove, ui.PreviewExtra...)
 		remove = append(remove, ui.Preview)
 		if !slices.ContainsFunc(q.Jobs, func(job jobInput) bool { return job.Mid == ui.Mid }) {

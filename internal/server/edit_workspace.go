@@ -74,7 +74,7 @@ func (j *jobInput) editData() M {
 	var ents []M
 	_ = json.Unmarshal(entities, &ents)
 	items, sizes := editButtonItems(j.editRows())
-	data := M{"name": "Edit Post", "title": text, "title_entities": ents, "button_items": items, "button_row_formats": sizes, "buttons_mode": "inline"}
+	data := M{"name": "Edit Post", "title": text, "title_entities": ents, "button_items": items, "button_row_formats": sizes, "button_row_explicit": selectedRows(len(sizes)), "buttons_mode": "inline"}
 	if media := replacement(&src); media != nil {
 		data["media_items"] = []M{{"type": media["type"], "file_id": media["media"]}}
 	}

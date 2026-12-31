@@ -17,7 +17,7 @@ type postEdit struct {
 	Cover                   string
 	Embed                   string
 	Destination             string
-	Index                   int
+	Index, LinkCount        int
 	Space, EditorURL, Input string
 	LayoutChanged           bool
 	Rendered                []byte
@@ -144,7 +144,10 @@ func (q *workQueue) editPanel(uid int64, note string) M {
 	case "edit_buttons":
 		return show("Buttons", "Forward a keyboard or send a new button as Label - https://example.org", []M{btn("ʀᴇᴍᴏᴠᴇ ʙᴜᴛᴛᴏɴꜱ", "edit_clear")}, back)
 	case "edit_links":
-		if len(j.editRows()) == 0 {
+		if j.Edit.Space != "" && j.Edit.LinkCount > 0 {
+			return show("Button Links", fmt.Sprintf("Send a new URL for each of %d buttons; other settings stay unchanged.\nButton %d of %d", j.Edit.LinkCount, j.Edit.Index+1, j.Edit.LinkCount), back)
+		}
+		if j.Edit.Space != "" || len(j.editRows()) == 0 {
 			return show("Links", "Add or import a button before assigning a link to this post.", []M{btn("Add Button", "layout:add")}, back)
 		}
 		var rows [][]M
@@ -192,7 +195,7 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 		return ""
 	case "edit_back":
 		q.Step = "replacement"
-		if len(e.Media) > 0 || len(e.Buttons) > 0 || len(e.Title) > 0 || e.Cover != "" || e.Embed != "" {
+		if e.LayoutChanged || len(e.Media) > 0 || len(e.Buttons) > 0 || len(e.Title) > 0 || e.Cover != "" || e.Embed != "" {
 			q.Step = "ready"
 		}
 		return ""
@@ -215,6 +218,8 @@ func (q *workQueue) editInput(j *jobInput, action string, m *Message) string {
 			return ""
 		}
 		switch q.Step {
+		case "edit_links":
+			return "Add a button or select a button before sending a link."
 		case "edit_buttons", "edit_url":
 			rows := j.editRows()
 			if q.Step == "edit_url" {
