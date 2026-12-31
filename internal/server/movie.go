@@ -10,6 +10,19 @@ import (
 	"unicode"
 )
 
+type sourceConflict struct {
+	reason string
+	ids    []int64
+}
+
+func (e *sourceConflict) Error() string { return e.reason }
+func conflictIDs(err error) []int64 {
+	if e, ok := err.(*sourceConflict); ok {
+		return e.ids
+	}
+	return nil
+}
+
 // A movie has exactly one source per selected resolution and no episode axis.
 func movieOrder(labels auto.Labels, sources []auto.Source, keys []string, details caption.Details) ([]int64, error) {
 	invalid := errors.New("check movie title, duration and quality labels")
@@ -18,34 +31,38 @@ func movieOrder(labels auto.Labels, sources []auto.Source, keys []string, detail
 	}
 	byQuality := map[string]int64{}
 	for i, s := range sources {
+		bad := func(reason string) error { return &sourceConflict{reason, []int64{s.ID}} }
 		slot, season := labels.ForEpisodeScan().Parse(s.Caption)
-		if s.ID <= 0 || (i > 0 && (s.Chat != sources[0].Chat || s.ID != sources[i-1].ID+1)) || slot.Episode != 0 || season != 0 || byQuality[slot.Quality] != 0 {
-			return nil, invalid
+		if s.ID <= 0 || (i > 0 && (s.Chat != sources[0].Chat || s.ID != sources[i-1].ID+1)) || slot.Episode != 0 || season != 0 {
+			return nil, bad("Invalid movie range or unexpected episode/season label.")
+		}
+		if prev := byQuality[slot.Quality]; prev != 0 {
+			return nil, &sourceConflict{"Duplicate movie quality.", []int64{prev, s.ID}}
 		}
 		switch slot.Quality {
 		case "480", "720", "1080", "2160":
 		default:
-			return nil, invalid
+			return nil, bad("Missing or invalid movie quality.")
 		}
 		if title := plainMovieTitle(s.Caption, labels); title != "" && directoryKey(title) != directoryKey(details.Title) && directoryKey(title) != directoryKey(details.Season) {
-			return nil, invalid
+			return nil, bad("Movie title mismatch.")
 		}
 		for _, line := range strings.Split(s.Caption, "\n") {
 			k, v := caption.Field(line)
 			switch k {
 			case "movie":
 				if directoryKey(v) != directoryKey(details.Season) {
-					return nil, invalid
+					return nil, bad("Movie name mismatch.")
 				}
 			case "title":
 				if directoryKey(v) != directoryKey(details.Title) {
-					return nil, invalid
+					return nil, bad("Title mismatch.")
 				}
 			case "season", "episodes", "episode":
-				return nil, invalid
+				return nil, bad("Unexpected season or episode field.")
 			case "duration":
 				if details.Duration != "" && !sameDuration(v, details.Duration) {
-					return nil, invalid
+					return nil, bad("Movie duration mismatch.")
 				}
 			}
 		}
@@ -174,6 +191,7 @@ func sameDuration(a, b string) bool {
 // scans. Only contradictory explicit title fields constitute a conflict.
 func checkSeriesSources(sources []auto.Source) error {
 	var title string
+	var titleID int64
 	for _, source := range sources {
 		for _, line := range strings.Split(source.Caption, "\n") {
 			k, v := caption.Field(line)
@@ -182,10 +200,11 @@ func checkSeriesSources(sources []auto.Source) error {
 			}
 			name := directoryKey(v)
 			if title != "" && name != "" && name != title {
-				return errors.New("conflicting source titles")
+				return &sourceConflict{"Conflicting source titles.", []int64{titleID, source.ID}}
 			}
 			if name != "" {
 				title = name
+				titleID = source.ID
 			}
 		}
 	}

@@ -98,7 +98,14 @@ type taskUI struct {
 	Queue        *workQueue
 }
 type deliveryCursor struct {
-	SeasonPin                                bool `bson:"seasonpin,omitempty"`
+	SourceOverride                           *scanRange `bson:"sourceoverride,omitempty"`
+	Candidate                                *scanRange `bson:"candidate,omitempty"`
+	AutoScan                                 bool       `bson:"autoscan,omitempty"`
+	ScanNotice                               string     `bson:"scannotice,omitempty"`
+	ScanCopies                               []int64    `bson:"scancopies,omitempty"`
+	ScanGap                                  int64      `bson:"scangap,omitempty"`
+	GapRejected                              bool       `bson:"gaprejected,omitempty"`
+	SeasonPin                                bool       `bson:"seasonpin,omitempty"`
 	ArchiveID                                int64
 	Movie                                    bool
 	Detected                                 []quality

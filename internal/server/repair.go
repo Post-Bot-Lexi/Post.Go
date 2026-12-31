@@ -108,9 +108,13 @@ func (x *execution) validateAuto() bool {
 		details, err := caption.Parse(decodePost(x.j.Cover).Caption)
 		order, e := movieOrder(labels, c.Sources, keys, details)
 		if err != nil || e != nil || c.Gap {
-			c.Phase = "scan_error"
-			x.pauseForInput("", 0)
-			return false
+			if err != nil {
+				return x.blockScan("Invalid movie details. Check the poster caption.")
+			}
+			if e != nil {
+				return x.blockScan(e.Error(), conflictIDs(e)...)
+			}
+			return x.blockScan("Movie source range has a gap.")
 		}
 		c.Order, c.Offset, c.Index, c.Sources, c.Phase = order, 0, 0, nil, "deliver"
 		return true
@@ -120,9 +124,7 @@ func (x *execution) validateAuto() bool {
 	if x.q.Kind == "auto" || x.j.SeasonFormat {
 		details, err := caption.Parse(decodePost(x.j.Cover).Caption)
 		if err != nil {
-			c.Phase = "scan_error"
-			x.pauseForInput("", 0)
-			return false
+			return x.blockScan("Invalid season details. Check the supplied poster caption.")
 		}
 		season, _ = strconv.Atoi(details.Season)
 		total, _ = strconv.Atoi(details.Episodes)
@@ -130,25 +132,25 @@ func (x *execution) validateAuto() bool {
 		_, season = labels.Parse(decodePost(x.j.Cover).Caption)
 	}
 	if err := checkSeriesSources(c.Sources); err != nil {
-		c.Phase = "scan_error"
-		x.pauseForInput("", 0)
-		return false
+		return x.blockScan(err.Error(), conflictIDs(err)...)
 	}
 	for _, src := range c.Sources {
 		slot, n := labels.Parse(src.Caption)
 		if season < 0 || n < 0 || season > 0 && n > 0 && season != n || total > 0 && slot.Episode > total {
-			c.Phase = "scan_error"
-			x.pauseForInput("", 0)
-			return false
+			if slot.Episode > total && total > 0 {
+				return x.blockScan(fmt.Sprintf("Episode %d exceeds the declared total of %d.", slot.Episode, total), src.ID)
+			}
+			if n < 0 || season < 0 {
+				return x.blockScan("Conflicting season labels.", src.ID)
+			}
+			return x.blockScan(fmt.Sprintf("Season mismatch. Expected %d, found %d.", season, n), src.ID)
 		}
 		if slot.Episode > 0 && (first == 0 || slot.Episode < first) {
 			first = slot.Episode
 		}
 	}
 	if c.Gap && first == 0 {
-		c.Phase = "scan_error"
-		x.pauseForInput("", 0)
-		return false
+		return x.blockScan("Cannot infer episode order across a source gap.")
 	}
 	c.Offset = max(0, first-1)
 	f := x.q.Config.Format
@@ -162,9 +164,7 @@ func (x *execution) validateAuto() bool {
 	if e != nil {
 		slot, sourceSeason, ok := missingSlot(labels, c.Sources, keys)
 		if !ok {
-			c.Phase = "scan_error"
-			x.pauseForInput("", 0)
-			return false
+			return x.explainScan(labels, keys, e)
 		}
 		c.Phase = "validate"
 		c.Missing = slot
@@ -197,6 +197,37 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 	c := row.Progress
 	q.useSnapshot(c.Job)
 	job := q.Jobs[c.Job]
+	c.applySource(&job)
+	if q.Kind == "auto" && (c.Phase == "scan_error" || c.Phase == "validate") && (c.Page == "source_first" || c.Page == "source_last") && c.Sent == 0 && len(c.Receipts) == 0 {
+		query["progress.nonce"] = c.Nonce
+		chat, id := s.bounds(ctx, m)
+		note := ""
+		switch {
+		case chat >= 0 || id <= 0:
+			note = "Source unavailable. "
+		case c.Page == "source_first":
+			c.Candidate = &scanRange{Chat: chat, First: id}
+			c.Page = "source_last"
+		case c.Candidate == nil || c.Candidate.Chat != chat:
+			note = "Select the same source chat. "
+		case id < c.Candidate.First || id-c.Candidate.First >= 10000:
+			note = "Invalid order or range over 10,000 messages. "
+		default:
+			c.Candidate.Last = id
+			c.Page = "source_confirm"
+		}
+		r := s.nested(ctx, "editMessageText", c.recoveryPanel(v.User, job.Mid, note))
+		if r.OK {
+			res, e := s.inbox().UpdateOne(ctx, query, M{"$set": M{"progress": c}})
+			if e != nil || res.ModifiedCount != 1 {
+				s.finish(ctx, v, "review", M{})
+				return
+			}
+			s.cleanAuto(ctx, v.User, job.Mid, m.ID)
+		}
+		s.finish(ctx, v, "done", M{})
+		return
+	}
 	if c.Page != "" {
 		if c.Page == "range" {
 			if a, b, ok := s.repairBounds(ctx, m, q.Config.Links); ok {

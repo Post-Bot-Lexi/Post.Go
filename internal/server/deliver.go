@@ -288,6 +288,8 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	q.useSnapshot(row.Progress.Job)
 	x := execution{s, ctx, v, q, row.Progress, q.Jobs[row.Progress.Job]}
 	c := &x.c
+	c.applySource(&x.j)
+	c.AutoScan = q.Kind == "auto"
 	c.Movie = x.j.Movie
 	if len(c.Detected) > 0 {
 		q.Config.Format.Qualities = c.Detected

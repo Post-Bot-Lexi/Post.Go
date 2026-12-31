@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,17 @@ func (c *deliveryCursor) recoveryPanel(uid, mid int64, note string) M {
 	}
 	var rows [][]M
 	switch c.Page {
+	case "source_first", "source_last", "source_confirm":
+		title = "Update Range"
+		body = "Forward the FIRST video or paste its Telegram message link."
+		rows = [][]M{back}
+		if c.Candidate != nil {
+			body = fmt.Sprintf("Source %d · First %d\nForward the LAST video or paste its link from the same chat.", c.Candidate.Chat, c.Candidate.First)
+			if c.Page == "source_confirm" {
+				body = fmt.Sprintf("Source %d · Messages %d–%d\nKeep Season Details and re-scan only this task.", c.Candidate.Chat, c.Candidate.First, c.Candidate.Last)
+				rows = [][]M{{btn("ʀᴇ-sᴄᴀɴ", "apply_source")}, back}
+			}
+		}
 	case "regen":
 		title = "Regenerate links"
 		body = "The File Bots may already have created links. Generate another set only after checking the links channel. Existing video deliveries will be kept."
@@ -46,14 +58,23 @@ func (c *deliveryCursor) recoveryPanel(uid, mid int64, note string) M {
 				title = "Movie · Scan blocked"
 				body = "Check the movie details and send one video per quality without episode or season numbers. Retry after correcting the source."
 			}
+			if c.ScanNotice != "" {
+				body = html.EscapeString(c.ScanNotice) + "\n\nCorrect the original source, then tap Re-scan."
+			}
 		} else if c.Phase == "validate" {
 			title = "Missing quality"
 			body = repairText(c.Missing)
+			if c.ScanGap > 0 {
+				body += fmt.Sprintf("\nSource gap at message %d. Check for deleted, non-forwardable or unsupported media.", c.ScanGap)
+			}
 		} else {
 			rows = append(rows, []M{btn("ʀᴇᴄᴏɴɴᴇᴄᴛ & ᴄᴏɴᴛɪɴᴜᴇ", "resume")}, []M{btn("ʀᴇᴄʜᴇᴄᴋ ʟɪɴᴋꜱ", "check"), btn("ꜱᴇʟᴇᴄᴛ ʀᴀɴɢᴇ", "range")}, []M{btn("ʀᴇɢᴇɴᴇʀᴀᴛᴇ ʟɪɴᴋꜱ", "regen")})
 		}
 		if c.Phase == "validate" || c.Phase == "scan_error" {
-			rows = append(rows, []M{btn("ʀᴇᴛʀʏ ᴛʜɪꜱ ᴛᴀꜱᴋ", "retry")})
+			rows = append(rows, []M{btn("ʀᴇ-sᴄᴀɴ", "retry")})
+			if c.AutoScan && c.Sent == 0 && len(c.Receipts) == 0 {
+				rows = append(rows, []M{btn("Update Range", "source")})
+			}
 		}
 		rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
 	}
@@ -86,17 +107,26 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 		return
 	}
 	links := c.Phase == "request_links"
+	canScan := (c.Phase == "scan_error" || c.Phase == "validate") && c.Sent == 0 && len(c.Receipts) == 0
+	c.AutoScan = q.Kind == "auto"
 	resume := false
 	switch {
+	case op == "source" && c.Page == "" && canScan && c.AutoScan:
+		c.Candidate = nil
+		c.Page = "source_first"
+	case op == "apply_source" && c.Page == "source_confirm" && c.AutoScan && canScan && c.Candidate.valid():
+		c = c.restartScan(c.Candidate)
+		resume = true
 	case op == "home":
+		c.Candidate = nil
 		c.Page = ""
 	case op == "skip" && c.Page == "":
 		c.Page = "skip"
 	case op == "omit" && c.Page == "skip":
 		c.Phase = "skipped"
 		resume = true
-	case op == "retry" && c.Page == "" && (c.Phase == "scan_error" || c.Phase == "validate") && c.Sent == 0 && len(c.Receipts) == 0:
-		c = deliveryCursor{Job: c.Job, Phase: "probe", Prepared: c.Prepared}
+	case op == "retry" && c.Page == "" && canScan:
+		c = c.restartScan(c.SourceOverride)
 		resume = true
 	case !links:
 		return
@@ -131,8 +161,10 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 		}
 	}
 	set["progress"] = c
-	if _, err := s.inbox().UpdateOne(ctx, query, M{"$set": set}); err != nil {
+	if res, err := s.inbox().UpdateOne(ctx, query, M{"$set": set}); err != nil {
 		state = "review"
+	} else if res.ModifiedCount == 1 && resume && len(row.Progress.ScanCopies) > 0 {
+		s.cleanAuto(ctx, v.User, cb.Message.ID, row.Progress.ScanCopies...)
 	}
 }
 func parseBounds(text string) (int64, int64, bool) {

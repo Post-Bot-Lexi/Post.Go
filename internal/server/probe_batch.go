@@ -72,6 +72,15 @@ func (x *execution) probeBatch() bool {
 		}
 	}
 	if failed {
+		if x.q.Kind == "auto" {
+			for i, slot := range c.Probes {
+				if slot.Failed {
+					c.ScanNotice = fmt.Sprintf("Telegram could not verify source chat %d · Message %d. Check access and retry.", j.Chat, first+int64(i))
+					c.Probes = nil
+					return x.blockScan(c.ScanNotice)
+				}
+			}
+		}
 		x.hold("Telegram did not confirm verification.")
 		return false
 	}
@@ -88,6 +97,10 @@ func (x *execution) probeBatch() bool {
 	videos := M{}
 	for i, slot := range slots {
 		if slot.Missing || slot.Rejected {
+			if c.ScanGap == 0 {
+				c.ScanGap = first + int64(i)
+				c.GapRejected = slot.Rejected
+			}
 			c.Gap = true
 			continue
 		}

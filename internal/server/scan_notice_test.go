@@ -1,0 +1,141 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestScanNoticeAndRescan(t *testing.T) {
+	h := newNative(t)
+	h.sourceSeason = 2
+	h.command("/auto")
+	h.rangeTask("auto", 100)
+	mid := h.ui().Mid
+	h.tap("start")
+	for range 10 {
+		if h.inbox().FindOne(t.Context(), M{"state": "awaiting"}).Err() == nil {
+			break
+		}
+		h.advance()
+	}
+	c := h.paused()
+	text := fmt.Sprint(h.calls)
+	if !strings.Contains(text, "Season mismatch") || !strings.Contains(text, "Message 100") || !strings.Contains(text, "ʀᴇ-ꜱᴄᴀɴ") {
+		t.Fatal("missing reason, ID or rescan control", c.ScanNotice, text)
+	}
+	n := 0
+	for _, call := range h.calls {
+		if call.Method == "forwardMessage" && call.Body["message_id"] == float64(100) && call.Body["chat_id"] == float64(7) {
+			n++
+		}
+	}
+	if n != 2 || h.videos != 0 {
+		t.Fatal(n, h.videos)
+	}
+	h.recoveryTap(mid, c.Nonce, "skip")
+	h.recoveryTap(mid, h.paused().Nonce, "home")
+	if !strings.Contains(fmt.Sprint(h.calls), "Season mismatch") {
+		t.Fatal("reason lost")
+	}
+	h.sourceSeason = 1
+	h.recoveryTap(mid, h.paused().Nonce, "retry")
+	h.drain()
+	if h.videos != 3 {
+		t.Fatal(h.videos)
+	}
+}
+
+func TestBadScanPrivateExamples(t *testing.T) {
+	for _, tc := range []struct {
+		caption, reason string
+		copies          int
+	}{
+		{"Episode 01 480p", "Duplicate episode", 2},
+		{"Episode 01 480p\nQuality: 720p", "Conflicting quality", 1},
+		{"720p", "Episode number missing", 1},
+		{"Episode 01", "Quality missing", 1},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			h := newNative(t)
+			h.command("/auto")
+			h.rangeTask("auto", 100)
+			original := h.Client.Transport
+			h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+				if !strings.HasSuffix(r.URL.Path, "/forwardMessage") {
+					return original.RoundTrip(r)
+				}
+				raw, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				var p M
+				json.Unmarshal(raw, &p)
+				if p["message_id"] != float64(101) {
+					return original.RoundTrip(r)
+				}
+				body, _ := json.Marshal(M{"ok": true, "result": M{"message_id": 999, "video": M{"file_id": "bad"}, "caption": tc.caption}})
+				return controlResponse(string(body)), nil
+			})
+			h.tap("start")
+			for range 10 {
+				if h.inbox().FindOne(t.Context(), M{"state": "awaiting"}).Err() == nil {
+					break
+				}
+				h.advance()
+			}
+			c := h.paused()
+			if !strings.Contains(c.ScanNotice, tc.reason) || !strings.Contains(c.ScanNotice, "Message 101") || len(c.ScanCopies) != tc.copies || h.videos != 0 {
+				t.Fatal(c.ScanNotice, c.ScanCopies)
+			}
+		})
+	}
+}
+
+func TestUpdateBlockedSourceRange(t *testing.T) {
+	h := newNative(t)
+	h.command("/auto")
+	h.forward(100)
+	h.forward(101)
+	h.dispatch(M{"photo": []M{{"file_id": "poster"}}, "caption": "Example\nSeason: 1\nEpisodes: 1"})
+	mid := h.ui().Mid
+	h.tap("start")
+	for range 12 {
+		if h.inbox().FindOne(t.Context(), M{"state": "awaiting"}).Err() == nil {
+			break
+		}
+		h.advance()
+	}
+	tap := func(op string) { h.recoveryTap(mid, h.paused().Nonce, op) }
+	tap("source")
+	h.forward(200)
+	h.forward(199)
+	h.forward(10200)
+	h.dispatch(M{"forward_origin": M{"type": "channel", "chat": M{"id": -100666}, "message_id": 202}})
+	if c := h.paused(); c.Page != "source_last" || c.Candidate.First != 200 {
+		t.Fatal("invalid range accepted", c.Page)
+	}
+	tap("home")
+	if c := h.paused(); c.Candidate != nil || c.SourceOverride != nil {
+		t.Fatal("back committed a range")
+	}
+	tap("source")
+	h.forward(200)
+	h.forward(202)
+	if h.paused().Page != "source_confirm" || h.videos != 0 {
+		t.Fatal("premature delivery")
+	}
+	tap("apply_source")
+	h.drain()
+	var files []string
+	for _, call := range h.calls {
+		if call.Method == "sendVideo" {
+			files = append(files, fmt.Sprint(call.Body["video"]))
+		}
+	}
+	if fmt.Sprint(files) != "[file200 file201 file202]" {
+		t.Fatal(files)
+	}
+}
