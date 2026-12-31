@@ -257,11 +257,19 @@ func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) 
 			l = l.ForEpisodeScan()
 			for _, src := range c.Sources {
 				if slot, _ := l.Parse(src.Caption); slot.Episode <= 0 {
-					reason := s.episodeReason(ctx, key["_id"].(string), src.ID, l)
+					reason, choice := s.episodeEvidence(ctx, key["_id"].(string), src.ID, l)
+					if choice != nil && choice.Text == src.Caption {
+						c.Choice = choice
+					}
 					c.ScanNotice = strings.Replace(c.ScanNotice, "Episode number missing or ambiguous.", reason, 1)
 					break
 				}
 			}
+		}
+	}
+	if c.Choice != nil {
+		if r, e := s.inbox().UpdateOne(ctx, key, M{"$set": M{"progress.choice": c.Choice, "progress.scannotice": c.ScanNotice}}); e != nil || r.MatchedCount != 1 {
+			return
 		}
 	}
 	p := c.renderRecovery(uid, mid, "", c.Nonce)

@@ -30,6 +30,12 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 	}
 	var rows [][]M
 	switch c.Page {
+	case "verify_caption":
+		if c.Choice != nil {
+			title = "Verify episode"
+			body = fmt.Sprintf("Watch message %d first. Confirm only if the video is Episode %02d. This re-scans the range and uses the caption for this file only.", c.Choice.ID, c.Choice.Episode)
+			rows = [][]M{{btn(fmt.Sprintf("Confirm Episode %02d", c.Choice.Episode), "accept_caption")}, back}
+		}
 	case "source_first", "source_last", "source_confirm":
 		title = "Update Range"
 		body = "Forward the FIRST video or paste its Telegram message link."
@@ -76,6 +82,10 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 		if c.Phase == "validate" || c.Phase == "scan_error" {
 			rows = append(rows, []M{btn("ʀᴇ-sᴄᴀɴ", "retry")})
 			if c.AutoScan && c.Sent == 0 && len(c.Receipts) == 0 {
+				if c.Choice != nil && c.Phase == "scan_error" {
+					body = html.EscapeString(c.ScanNotice) + "\n\nCheck the video, then verify the caption or correct the source and tap Re-scan."
+					rows = append(rows, []M{btn("Verify Caption", "verify_caption")})
+				}
 				rows = append(rows, []M{btn("Update Range", "source")})
 			}
 		}
@@ -114,6 +124,12 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 	c.AutoScan = q.Kind == "auto"
 	resume := false
 	switch {
+	case op == "verify_caption" && c.Page == "" && canScan && c.AutoScan && c.Phase == "scan_error" && c.Choice != nil:
+		c.Page = "verify_caption"
+	case op == "accept_caption" && c.Page == "verify_caption" && canScan && c.AutoScan && c.Phase == "scan_error" && c.Choice != nil:
+		c.Approved = append(c.Approved, *c.Choice)
+		c = c.restartScan(c.SourceOverride)
+		resume = true
 	case op == "source" && c.Page == "" && canScan && c.AutoScan:
 		c.Candidate = nil
 		c.Page = "source_first"

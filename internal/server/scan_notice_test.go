@@ -155,3 +155,67 @@ func TestAutoEpisodeEvidence(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCaptionChoiceRescan(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprint(changed), func(t *testing.T) {
+			h := newNative(t)
+			h.command("/auto")
+			h.rangeTask("auto", 100)
+			mid := h.ui().Mid
+			tr := h.Client.Transport
+			file := "video"
+			h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+				if !strings.HasSuffix(r.URL.Path, "/forwardMessage") {
+					return tr.RoundTrip(r)
+				}
+				raw, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				var p M
+				json.Unmarshal(raw, &p)
+				if p["message_id"] != float64(101) {
+					return tr.RoundTrip(r)
+				}
+				return controlResponse(fmt.Sprintf(`{"ok":true,"result":{"message_id":777,"video":{"file_id":"%s","file_name":"S01E02_720p.mkv"},"caption":"Episode 01 (s1) 720p"}}`, file)), nil
+			})
+			h.tap("start")
+			wait := func() {
+				for range 10 {
+					if h.inbox().FindOne(t.Context(), M{"state": "awaiting"}).Err() == nil {
+						return
+					}
+					h.advance()
+				}
+				t.Fatal("not paused")
+			}
+			wait()
+			c := h.paused()
+			if c.Choice == nil || c.Choice.ID != 101 || c.Choice.Episode != 1 {
+				t.Fatal(c.ScanNotice)
+			}
+			h.recoveryTap(mid, c.Nonce, "accept_caption")
+			if h.paused().Nonce != c.Nonce {
+				t.Fatal("bypassed confirmation")
+			}
+			h.recoveryTap(mid, c.Nonce, "verify_caption")
+			if h.paused().Page != "verify_caption" {
+				t.Fatal("no verification")
+			}
+			if changed {
+				file = "new"
+			}
+			h.recoveryTap(mid, h.paused().Nonce, "accept_caption")
+			if changed {
+				wait()
+				if h.videos != 0 || h.paused().Choice.File != "new" {
+					t.Fatal("reused stale approval")
+				}
+				return
+			}
+			h.drain()
+			if h.videos != 3 || h.ui().Queue != nil {
+				t.Fatal(h.videos)
+			}
+		})
+	}
+}

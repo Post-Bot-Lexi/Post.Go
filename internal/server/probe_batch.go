@@ -124,7 +124,15 @@ func (x *execution) probeBatch() bool {
 		}
 		id := first + int64(i)
 		videos[fmt.Sprintf("videos.%d", id)] = slot.Raw
-		c.Sources = append(c.Sources, auto.Source{Chat: j.Chat, ID: id, Caption: sourceMessageText(decodePost(slot.Raw))})
+		m := decodePost(slot.Raw)
+		text := sourceMessageText(m)
+		for _, v := range c.Approved {
+			if v.matches(id, m) {
+				text = m.Caption
+				break
+			}
+		}
+		c.Sources = append(c.Sources, auto.Source{Chat: j.Chat, ID: id, Caption: text})
 	}
 	if len(videos) > 0 {
 		if _, err := x.s.inbox().UpdateOne(x.ctx, M{"_id": x.v.Key, "state": "sending"}, M{"$set": videos}); err != nil {

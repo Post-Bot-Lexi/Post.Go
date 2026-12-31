@@ -68,7 +68,9 @@ func (x *execution) explainScan(l auto.Labels, keys []string, err error) bool {
 		case l.QualityConflict(src.Caption):
 			return x.blockScan("Conflicting quality labels.", src.ID)
 		case slot.Episode <= 0:
-			return x.blockScan(x.s.episodeReason(x.ctx, x.v.Key, src.ID, l), src.ID)
+			reason, choice := x.s.episodeEvidence(x.ctx, x.v.Key, src.ID, l)
+			c.Choice = choice
+			return x.blockScan(reason, src.ID)
 		case !slices.Contains(keys, slot.Quality):
 			return x.blockScan("Quality missing, ambiguous or not enabled. Expected "+strings.Join(keys, ", ")+".", src.ID)
 		case season > 0 && n > 0 && season != n:
@@ -96,16 +98,40 @@ func (c *deliveryCursor) applySource(j *jobInput) {
 	}
 }
 func (c deliveryCursor) restartScan(r *scanRange) deliveryCursor {
-	return deliveryCursor{Job: c.Job, Phase: "probe", Prepared: c.Prepared, SourceOverride: r, ArchiveID: c.ArchiveID, Movie: c.Movie, AutoScan: c.AutoScan}
+	var approved []captionChoice
+	if r == c.SourceOverride {
+		approved = c.Approved
+	}
+	return deliveryCursor{Approved: approved, Job: c.Job, Phase: "probe", Prepared: c.Prepared, SourceOverride: r, ArchiveID: c.ArchiveID, Movie: c.Movie, AutoScan: c.AutoScan}
 }
 
 // Read only the failed receipt. Keep private text, filenames and file IDs out of logs.
+type captionChoice struct {
+	ID         int64
+	File, Text string
+	Episode    int
+}
+
+func (v *captionChoice) matches(id int64, m Message) bool {
+	if v == nil || v.ID != id || v.File == "" || sourceMessageText(m) != v.Text {
+		return false
+	}
+	if m.Video != nil {
+		return m.Video.ID == v.File
+	}
+	return m.Document != nil && m.Document.ID == v.File
+}
+
 func (s *Server) episodeReason(ctx context.Context, key string, id int64, l auto.Labels) string {
+	reason, _ := s.episodeEvidence(ctx, key, id, l)
+	return reason
+}
+func (s *Server) episodeEvidence(ctx context.Context, key string, id int64, l auto.Labels) (string, *captionChoice) {
 	const fallback = "Episode number missing or ambiguous."
 	var row struct{ Videos map[string][]byte }
 	k := fmt.Sprint(id)
 	if s.inbox().FindOne(ctx, M{"_id": key}, options.FindOne().SetProjection(M{"videos." + k: 1})).Decode(&row) != nil || len(row.Videos[k]) == 0 {
-		return fallback
+		return fallback, nil
 	}
 	m := decodePost(row.Videos[k])
 	name := ""
@@ -115,19 +141,29 @@ func (s *Server) episodeReason(ctx context.Context, key string, id int64, l auto
 	if m.Document != nil {
 		name = m.Document.Name
 	}
-	a, _ := l.Parse(m.Caption)
-	b, _ := l.Parse(name)
+	a, sa := l.Parse(m.Caption)
+	b, sb := l.Parse(name)
 	combined, _ := l.Parse(sourceMessageText(m))
 	log.Printf("stage=episode_check caption_ep=%d filename_ep=%d merged_ep=%d caption_quality=%s filename_quality=%s caption_present=%t filename_present=%t", a.Episode, b.Episode, combined.Episode, a.Quality, b.Quality, m.Caption != "", name != "")
 	switch {
 	case a.Episode > 0 && b.Episode > 0 && a.Episode != b.Episode:
-		return fmt.Sprintf("Episode mismatch. Caption says %02d, filename says %02d. Verify the video and correct the conflicting label.", a.Episode, b.Episode)
+		reason := fmt.Sprintf("Episode mismatch. Caption says %02d, filename says %02d. Verify the video before continuing.", a.Episode, b.Episode)
+		if a.Quality == "" || a.Quality != b.Quality || sa < 0 || sb < 0 || sb > 0 && sa != sb || combined.Episode >= 0 {
+			return reason, nil
+		}
+		v := &captionChoice{ID: id, Text: sourceMessageText(m), Episode: a.Episode}
+		if m.Video != nil {
+			v.File = m.Video.ID
+		} else if m.Document != nil {
+			v.File = m.Document.ID
+		}
+		return reason, v
 	case a.Episode < 0:
-		return "Conflicting episode numbers in the caption."
+		return "Conflicting episode numbers in the caption.", nil
 	case b.Episode < 0:
-		return "Conflicting episode numbers in the filename."
+		return "Conflicting episode numbers in the filename.", nil
 	case a.Episode == 0 && b.Episode == 0:
-		return fallback + " Neither caption nor filename has a recognized episode label."
+		return fallback + " Neither caption nor filename has a recognized episode label.", nil
 	}
-	return fallback
+	return fallback, nil
 }
