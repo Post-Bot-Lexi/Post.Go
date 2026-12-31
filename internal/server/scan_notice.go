@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"log"
 	"slices"
 	"strings"
 
@@ -65,7 +68,7 @@ func (x *execution) explainScan(l auto.Labels, keys []string, err error) bool {
 		case l.QualityConflict(src.Caption):
 			return x.blockScan("Conflicting quality labels.", src.ID)
 		case slot.Episode <= 0:
-			return x.blockScan("Episode number missing or ambiguous.", src.ID)
+			return x.blockScan(x.s.episodeReason(x.ctx, x.v.Key, src.ID, l), src.ID)
 		case !slices.Contains(keys, slot.Quality):
 			return x.blockScan("Quality missing, ambiguous or not enabled. Expected "+strings.Join(keys, ", ")+".", src.ID)
 		case season > 0 && n > 0 && season != n:
@@ -94,4 +97,37 @@ func (c *deliveryCursor) applySource(j *jobInput) {
 }
 func (c deliveryCursor) restartScan(r *scanRange) deliveryCursor {
 	return deliveryCursor{Job: c.Job, Phase: "probe", Prepared: c.Prepared, SourceOverride: r, ArchiveID: c.ArchiveID, Movie: c.Movie, AutoScan: c.AutoScan}
+}
+
+// Read only the failed receipt. Keep private text, filenames and file IDs out of logs.
+func (s *Server) episodeReason(ctx context.Context, key string, id int64, l auto.Labels) string {
+	const fallback = "Episode number missing or ambiguous."
+	var row struct{ Videos map[string][]byte }
+	k := fmt.Sprint(id)
+	if s.inbox().FindOne(ctx, M{"_id": key}, options.FindOne().SetProjection(M{"videos." + k: 1})).Decode(&row) != nil || len(row.Videos[k]) == 0 {
+		return fallback
+	}
+	m := decodePost(row.Videos[k])
+	name := ""
+	if m.Video != nil {
+		name = m.Video.Name
+	}
+	if m.Document != nil {
+		name = m.Document.Name
+	}
+	a, _ := l.Parse(m.Caption)
+	b, _ := l.Parse(name)
+	combined, _ := l.Parse(sourceMessageText(m))
+	log.Printf("stage=episode_check caption_ep=%d filename_ep=%d merged_ep=%d caption_quality=%s filename_quality=%s caption_present=%t filename_present=%t", a.Episode, b.Episode, combined.Episode, a.Quality, b.Quality, m.Caption != "", name != "")
+	switch {
+	case a.Episode > 0 && b.Episode > 0 && a.Episode != b.Episode:
+		return fmt.Sprintf("Episode mismatch. Caption says %02d, filename says %02d. Verify the video and correct the conflicting label.", a.Episode, b.Episode)
+	case a.Episode < 0:
+		return "Conflicting episode numbers in the caption."
+	case b.Episode < 0:
+		return "Conflicting episode numbers in the filename."
+	case a.Episode == 0 && b.Episode == 0:
+		return fallback + " Neither caption nor filename has a recognized episode label."
+	}
+	return fallback
 }

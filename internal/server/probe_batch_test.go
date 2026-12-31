@@ -68,3 +68,55 @@ func TestPrivateProbeBatches(t *testing.T) {
 		x.c.Index += size
 	}
 }
+
+func TestAutoProbeHundred(t *testing.T) {
+	h := newNative(t)
+	x := execution{s: h.Server, ctx: t.Context(), v: Entry{User: 7, Key: "batch-test"}, q: &workQueue{Kind: "auto"}, j: jobInput{First: 1, Last: 150, Chat: -123}}
+	if _, e := h.inbox().InsertOne(t.Context(), M{"_id": x.v.Key, "state": "sending"}); e != nil {
+		t.Fatal(e)
+	}
+	var n atomic.Int32
+	gate := make(chan struct{})
+	cleaned := 0
+	h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		var p M
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			return nil, err
+		}
+		switch path.Base(r.URL.Path) {
+		case "forwardMessage":
+			if n.Add(1) == 100 {
+				close(gate)
+			}
+			select {
+			case <-gate:
+			case <-time.After(4 * time.Second):
+				t.Error("not parallel")
+			}
+			id := int(p["message_id"].(float64))
+			return controlResponse(fmt.Sprintf(`{"ok":true,"result":{"message_id":%d,"video":{"file_id":"file%d"}}}`, id+1000, id)), nil
+		case "deleteMessages":
+			cleaned++
+			ids := p["message_ids"].([]any)
+			if p["chat_id"] != float64(7) || len(ids) != 100 {
+				t.Error(p)
+			}
+			for i, v := range ids {
+				if v != float64(1001+i) {
+					t.Error(v)
+				}
+			}
+		default:
+			t.Error(r.URL.Path)
+		}
+		return controlResponse(`{"ok":true,"result":true}`), nil
+	})
+	if !x.probeBatch() || cleaned != 1 || n.Load() != 100 || x.c.Index != 100 || len(x.c.Sources) != 100 {
+		t.Fatal(n.Load(), cleaned, x.c.Index)
+	}
+	for i, v := range x.c.Sources {
+		if v.ID != int64(i+1) {
+			t.Fatal(i, v)
+		}
+	}
+}

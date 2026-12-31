@@ -251,6 +251,19 @@ func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) 
 		return
 	}
 	c.AutoScan = true
+	if c.Phase == "scan_error" && strings.HasPrefix(c.ScanNotice, "Episode number missing or ambiguous.") {
+		q.useSnapshot(c.Job)
+		if l, e := q.Config.Format.labels(); e == nil {
+			l = l.ForEpisodeScan()
+			for _, src := range c.Sources {
+				if slot, _ := l.Parse(src.Caption); slot.Episode <= 0 {
+					reason := s.episodeReason(ctx, key["_id"].(string), src.ID, l)
+					c.ScanNotice = strings.Replace(c.ScanNotice, "Episode number missing or ambiguous.", reason, 1)
+					break
+				}
+			}
+		}
+	}
 	p := c.renderRecovery(uid, mid, "", c.Nonce)
 	out := s.nested(ctx, "editMessageText", p)
 	ok := out.OK || strings.Contains(out.Description, "message is not modified")

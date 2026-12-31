@@ -25,7 +25,11 @@ func (x *execution) probeBatch() bool {
 			x.hold("Invalid verification range.")
 			return false
 		}
-		c.Probes = make([]probeSlot, min(10, j.Last-first+1))
+		limit := int64(10)
+		if x.q.Kind == "auto" {
+			limit = 100
+		}
+		c.Probes = make([]probeSlot, min(limit, j.Last-first+1))
 	}
 	var wg sync.WaitGroup
 	waits := make([]time.Time, len(c.Probes))

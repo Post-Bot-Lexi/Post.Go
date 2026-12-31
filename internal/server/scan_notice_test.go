@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"io"
 	"net/http"
 	"strings"
@@ -137,5 +138,20 @@ func TestUpdateBlockedSourceRange(t *testing.T) {
 	}
 	if fmt.Sprint(files) != "[file200 file201 file202]" {
 		t.Fatal(files)
+	}
+}
+
+func TestAutoEpisodeEvidence(t *testing.T) {
+	h := newNative(t)
+	m := Message{Caption: "🍿 ᴇᴘɪꜱᴏᴅᴇ - 15 (s1)\n🎬 Qᴜᴀʟɪᴛʏ - 720ᴘ", Video: &fileInfo{ID: "test", Name: "S01E16_720p.mkv"}}
+	if _, e := h.inbox().InsertOne(t.Context(), M{"_id": "evidence", "videos": M{"21629": taskBody(&m)}}); e != nil {
+		t.Fatal(e)
+	}
+	l := auto.Labels{}.ForEpisodeScan()
+	if slot, _ := l.Parse(sourceMessageText(m)); slot.Episode >= 0 {
+		t.Fatal("conflicting episode accepted")
+	}
+	if got := h.episodeReason(t.Context(), "evidence", 21629, l); !strings.Contains(got, "Caption says 15, filename says 16") {
+		t.Fatal(got)
 	}
 }
