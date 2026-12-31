@@ -52,6 +52,19 @@ func directoryPlain(raw string) string {
 		return r
 	}, strings.ToLower(norm.NFKC.String(raw)))
 }
+
+// Ignore invisible formatting inside a title only when comparing against
+// an explicitly supplied name. Never strip letters, numbers or season tags.
+func visibleTitle(raw string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\u200c', '\u200d', '\u200e', '\u200f', '\u2060', '\ufeff', '\ufe0f':
+			return -1
+		}
+		return r
+	}, raw)
+}
+
 func cleanChat(raw string) string {
 	words := strings.FieldsFunc(directoryPlain(raw), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	return strings.Join(slices.DeleteFunc(words, func(w string) bool { return w == "hindi" }), " ")
@@ -262,8 +275,6 @@ func directoryReason(e error) string {
 		return "Bot needs Post Messages"
 	}
 	switch e.Error() {
-	case "The chat name does not match Telegram.":
-		return "Telegram title mismatch"
 	case "destination unavailable":
 		return "Cannot verify chat ID or access"
 	}
@@ -413,7 +424,11 @@ func (s *Server) directoryInput(ctx context.Context, p *Picker, m *Message, clos
 						r.ID = probe.Selected[0]
 						actual := cleanChat(probe.Title)
 						if actual != "" && r.Name != "" && directoryKey(actual) != directoryKey(r.Name) {
-							e = errors.New("The chat name does not match Telegram.")
+							if directoryKey(visibleTitle(probe.Title)) == directoryKey(r.Name) {
+								actual = r.Name
+							} else {
+								e = fmt.Errorf("Telegram title mismatch (received %s)", html.EscapeString(probe.Title))
+							}
 						}
 						if actual != "" {
 							r.Name = actual

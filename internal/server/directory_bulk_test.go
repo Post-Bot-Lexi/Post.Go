@@ -63,3 +63,45 @@ func TestDirectoryBulkPartialReport(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryChannelTitleVariants(t *testing.T) {
+	for _, tc := range []struct {
+		title string
+		want  bool
+	}{
+		{"Tokyo Ghoul", true}, {"Tokyo Ghoul Hindi", true}, {"Tokyo G\u200bhoul Hindi", true}, {"Tokyo Ghoul:re", false}, {"Tokyo Ghoul Season 2", false},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			h := newNative(t)
+			h.command("/settings")
+			h.harness.tap("dir:list:0")
+			h.harness.tap("dir:add:0")
+			const url = "https://t.me/Nino_Robot?start=ExampleToken"
+			h.command("Tokyo Ghoul Hindi / -1004480000001 /* " + url + "\nAnother Hindi / -1004480000002 /* https://t.me/Nino_Robot?start=Another")
+			original := h.Client.Transport
+			h.Client.Transport = fakeTransport(func(req *http.Request) (*http.Response, error) {
+				if path.Base(req.URL.Path) != "getChat" {
+					return original.RoundTrip(req)
+				}
+				var p M
+				if err := json.NewDecoder(req.Body).Decode(&p); err != nil {
+					return nil, err
+				}
+				title := tc.title
+				if p["chat_id"] == float64(-1004480000002) {
+					title = "Another"
+				}
+				b, _ := json.Marshal(M{"ok": true, "result": M{"id": p["chat_id"], "title": title, "type": "channel"}})
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(b)))}, nil
+			})
+			h.command(checkChats)
+			saved, e := h.directory(t.Context(), M{"_id": int64(-1004480000001)}, 1)
+			if e != nil || (len(saved) == 1) != tc.want || tc.want && saved[0].Link != url {
+				t.Fatal("unexpected title decision", saved, e)
+			}
+			if !tc.want && !strings.Contains(fmt.Sprint(h.calls), tc.title) {
+				t.Error("no actual title for review")
+			}
+		})
+	}
+}
