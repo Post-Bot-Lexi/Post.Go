@@ -222,3 +222,24 @@ func TestParallelScanOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactEPVariants(t *testing.T) {
+	l := Labels{}.ForEpisodeScan()
+	for _, raw := range []string{"S01EP03 480p", "s01 ep03_480p.mkv", "S01EP03 480", "[S01 EP 03] 480ᴘ", "S01Episode03 480p", "S01 E03 480p", "S01E03 480p"} {
+		slot, s := l.Parse(raw)
+		if slot.Episode != 3 || slot.Quality != "480" || s != 1 {
+			t.Errorf("%s: %v season %d", raw, slot, s)
+		}
+	}
+	if v, _ := l.Parse("S01EP03 480p\nS01E04 480p"); v.Episode != -1 {
+		t.Fatal(v)
+	}
+	if _, s := l.Parse("S01EP03 480p\nS02E03 480p"); s != -1 {
+		t.Fatal(s)
+	}
+	for _, raw := range []string{"XS01EP03", "S01EP03x", "S01EP", "S01EPP03"} {
+		if v, _ := l.Parse(raw); v.Episode != 0 {
+			t.Fatal(raw, v)
+		}
+	}
+}
