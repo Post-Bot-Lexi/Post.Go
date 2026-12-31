@@ -235,8 +235,7 @@ func markup(p M, m Message) {
 }
 
 // Only the final delivery chats from the task's settings snapshot may pin.
-// The matched anime directory channel is always delivery-only, even if
-// selected in both lists or reordered in the destination picker.
+// Directory matches use a separate season-details receipt, even on overlap.
 func (q *workQueue) mayPin(j jobInput, dest int64) bool {
 	if q.Kind != "auto" && q.Kind != "anime" {
 		return true
@@ -247,6 +246,37 @@ func (q *workQueue) mayPin(j jobInput, dest int64) bool {
 		directory = j.Final[0]
 	}
 	return dest < 0 && dest != directory && slices.Contains(q.Config.Final, dest)
+}
+
+func (q *workQueue) seasonDestination(j jobInput, dest int64) bool {
+	return (q.Kind == "anime" || q.Kind == "auto") && !j.Movie && dest < 0 && dest == j.DirectoryChat && slices.Contains(j.Final, dest)
+}
+
+// Only a unique season starter can be pinned. Never substitute an episode
+// template, generic intro or an unrelated season.
+func (q *workQueue) seasonStarter(j jobInput, index int) bool {
+	if index < 0 || index >= j.Intro || index >= len(j.Posts) {
+		return false
+	}
+	if j.Cached {
+		return index == 0
+	}
+	key := directoryKey(q.Config.Titles[strconv.FormatInt(j.DirectoryChat, 10)])
+	if key == "" {
+		return false
+	}
+	found := -1
+	for i, raw := range j.Posts[:min(j.Intro, len(j.Posts))] {
+		m := decodePost(raw)
+		name, n := directoryIdentity(m.Caption + m.Text)
+		if n > 0 && directoryKey(name) == key {
+			if found >= 0 {
+				return false
+			}
+			found = i
+		}
+	}
+	return found == index
 }
 
 func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
@@ -466,13 +496,14 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		}
 	case "pin":
 		// Recheck here for pending pin receipts saved before an upgrade.
-		if q.mayPin(x.j, c.PinChat) {
+		if (!c.SeasonPin && q.mayPin(x.j, c.PinChat)) || (c.SeasonPin && q.seasonDestination(x.j, c.PinChat)) {
 			if _, ok := x.call("pinChatMessage", M{"chat_id": c.PinChat, "message_id": c.Pin, "disable_notification": true}); !ok {
 				return
 			}
 		}
 		c.Phase = c.After
 		c.Pin = 0
+		c.SeasonPin = false
 	case "helpers", "resolved", "request_links", "recheck":
 		if c.Phase == "helpers" || c.Phase == "recheck" {
 			if err := x.links(); err != nil {
@@ -980,7 +1011,9 @@ func (x *execution) deliver() bool {
 	if q.Kind == "auto" && c.Target == 0 {
 		c.Receipts = append(c.Receipts, helpers.Input{ID: sent.ID, Caption: fmt.Sprint(p["caption"]), Helper: q.Config.Format.Qualities[c.Index%len(q.Config.Format.Qualities)].Helper})
 	}
-	if q.Kind == "change" && c.Index == 0 && q.StreamCount == 0 || q.Kind == "anime" && c.Index == 0 && q.mayPin(j, dest) {
+	season := q.Kind == "anime" && q.seasonDestination(j, dest) && q.seasonStarter(j, c.Index)
+	if season || q.Kind == "change" && c.Index == 0 && q.StreamCount == 0 || q.Kind == "anime" && c.Index == 0 && q.mayPin(j, dest) {
+		c.SeasonPin = season
 		c.Pin = sent.ID
 		c.PinChat = dest
 	}
@@ -1328,7 +1361,9 @@ func (x *execution) publish() bool {
 			_ = json.Unmarshal(sent.Entities, &c.LastEntities)
 		}
 	}
-	if first && x.q.mayPin(x.j, dest) {
+	season := c.Part == 1 && c.Index == 0 && x.q.seasonDestination(x.j, dest)
+	if season || first && x.q.mayPin(x.j, dest) {
+		c.SeasonPin = season
 		c.Pin = sent.ID
 		c.PinChat = dest
 

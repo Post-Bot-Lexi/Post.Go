@@ -70,6 +70,7 @@ func (q *workQueue) version() queueVersion { return queueVersion{q.Revision, q.A
 var errQueueChanged = errors.New("queue changed")
 
 type workQueue struct {
+	ClearedStarts    int    `bson:"clearedstarts,omitempty"`
 	Ending           string `bson:"ending,omitempty"`
 	expected         queueVersion
 	Boot, Resume     string
@@ -97,6 +98,7 @@ type taskUI struct {
 	Queue        *workQueue
 }
 type deliveryCursor struct {
+	SeasonPin                                bool `bson:"seasonpin,omitempty"`
 	ArchiveID                                int64
 	Movie                                    bool
 	Detected                                 []quality
@@ -1503,6 +1505,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 		finish("review")
 		return true
 	}
+	s.retireAutoStarts(ctx, uid, q)
 	remove := []int64{ui.Notice}
 	if editNotice != "" {
 		result := s.nested(ctx, "sendMessage", autoPrompt(uid, editNotice))
@@ -1541,6 +1544,40 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 	finish("done")
 	return true
 }
+
+// Telegram edits one keyboard at a time. Retire older buttons only after
+// the new ready panel and its queue have both been confirmed. Older callback
+// revisions remain invalid even when an old Telegram message is uneditable.
+func (s *Server) retireAutoStarts(ctx context.Context, uid int64, q *workQueue) {
+	if q.Kind != "auto" || q.Step != "ready" || len(q.Jobs) < 2 {
+		return
+	}
+	last := len(q.Jobs) - 1
+	start := max(0, q.ClearedStarts)
+	cleared := start
+	for i := start; i < last; i++ {
+		mid := q.Jobs[i].Mid
+		if ctx.Err() != nil {
+			break
+		}
+		if mid > 0 && mid != q.Jobs[last].Mid {
+			out := s.nested(ctx, "editMessageReplyMarkup", M{"chat_id": uid, "message_id": mid, "reply_markup": M{"inline_keyboard": [][]M{}}})
+			if !out.OK && !(out.Code == 400 && (strings.Contains(out.Description, "message is not modified") || strings.Contains(out.Description, "message to edit not found"))) {
+				continue
+			}
+		}
+		if cleared == i {
+			cleared++
+		}
+	}
+	if cleared > start {
+		key := s.taskKey(uid)
+		key["queue.revision"] = q.Revision
+		key["queue.step"] = "ready"
+		s.DB.Collection("go_panels_v1").UpdateOne(ctx, key, M{"$set": M{"queue.clearedstarts": cleared}})
+	}
+}
+
 func (s *Server) yieldTask(ctx context.Context, v Entry, c *deliveryCursor, due time.Time) {
 	s.finish(ctx, v, "ready", M{"progress": c, "due": due})
 }

@@ -115,6 +115,7 @@ func (q *workQueue) restartDraft(old *workQueue) {
 			old.Jobs[i].Snapshot = &cfg
 		}
 	}
+	q.ClearedStarts = min(old.ClearedStarts, n)
 	q.Jobs = append(old.Jobs[:n:n], q.Jobs...)
 }
 
