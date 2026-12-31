@@ -1,11 +1,8 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	"log"
 	"slices"
 	"strings"
 
@@ -66,15 +63,9 @@ func (x *execution) explainScan(l auto.Labels, keys []string, err error) bool {
 		slot, n := l.Parse(src.Caption)
 		switch {
 		case l.QualityConflict(src.Caption):
-			reason, choice := x.s.qualityEvidence(x.ctx, x.v.Key, src.ID, l)
-			if choice != nil && choice.Text == src.Caption && slices.Contains(keys, choice.Quality) {
-				c.Choice = choice
-			}
-			return x.blockScan(reason, src.ID)
+			return x.blockScan("Conflicting quality labels. Check the caption.", src.ID)
 		case slot.Episode <= 0:
-			reason, choice := x.s.episodeEvidence(x.ctx, x.v.Key, src.ID, l)
-			c.Choice = choice
-			return x.blockScan(reason, src.ID)
+			return x.blockScan("Episode number missing or ambiguous. Check the caption.", src.ID)
 		case !slices.Contains(keys, slot.Quality):
 			return x.blockScan("Quality missing, ambiguous or not enabled. Expected "+strings.Join(keys, ", ")+".", src.ID)
 		case season > 0 && n > 0 && season != n:
@@ -102,107 +93,5 @@ func (c *deliveryCursor) applySource(j *jobInput) {
 	}
 }
 func (c deliveryCursor) restartScan(r *scanRange) deliveryCursor {
-	var approved []captionChoice
-	if r == c.SourceOverride {
-		approved = c.Approved
-	}
-	return deliveryCursor{Approved: approved, Job: c.Job, Phase: "probe", Prepared: c.Prepared, SourceOverride: r, ArchiveID: c.ArchiveID, Movie: c.Movie, AutoScan: c.AutoScan}
-}
-
-// Read only the failed receipt. Keep private text, filenames and file IDs out of logs.
-type captionChoice struct {
-	ID         int64
-	File, Text string
-	Episode    int
-	Quality    string `bson:"quality,omitempty"`
-}
-
-func (v *captionChoice) matches(id int64, m Message) bool {
-	if v == nil || v.ID != id || v.File == "" || sourceMessageText(m) != v.Text {
-		return false
-	}
-	if m.Video != nil {
-		return m.Video.ID == v.File
-	}
-	return m.Document != nil && m.Document.ID == v.File
-}
-
-func (s *Server) episodeReason(ctx context.Context, key string, id int64, l auto.Labels) string {
-	reason, _ := s.episodeEvidence(ctx, key, id, l)
-	return reason
-}
-func (s *Server) episodeEvidence(ctx context.Context, key string, id int64, l auto.Labels) (string, *captionChoice) {
-	return s.scanEvidence(ctx, key, id, l, false)
-}
-func (s *Server) qualityEvidence(ctx context.Context, key string, id int64, l auto.Labels) (string, *captionChoice) {
-	return s.scanEvidence(ctx, key, id, l, true)
-}
-func (s *Server) scanEvidence(ctx context.Context, key string, id int64, l auto.Labels, quality bool) (string, *captionChoice) {
-	fallback := "Episode number missing or ambiguous."
-	if quality {
-		fallback = "Conflicting quality labels."
-	}
-	var row struct{ Videos map[string][]byte }
-	k := fmt.Sprint(id)
-	if s.inbox().FindOne(ctx, M{"_id": key}, options.FindOne().SetProjection(M{"videos." + k: 1})).Decode(&row) != nil || len(row.Videos[k]) == 0 {
-		return fallback, nil
-	}
-	m := decodePost(row.Videos[k])
-	name := ""
-	if m.Video != nil {
-		name = m.Video.Name
-	}
-	if m.Document != nil {
-		name = m.Document.Name
-	}
-	a, sa := l.Parse(m.Caption)
-	b, sb := l.Parse(name)
-	combined, _ := l.Parse(sourceMessageText(m))
-	log.Printf("stage=episode_check caption_ep=%d filename_ep=%d merged_ep=%d caption_quality=%s filename_quality=%s caption_present=%t filename_present=%t", a.Episode, b.Episode, combined.Episode, a.Quality, b.Quality, m.Caption != "", name != "")
-	if quality {
-		ac, bc := l.QualityConflict(m.Caption), l.QualityConflict(name)
-		log.Printf("stage=quality_check caption_conflict=%t filename_conflict=%t", ac, bc)
-		switch {
-		case ac && bc:
-			return fallback + " Both caption and filename contain conflicting qualities.", nil
-		case ac:
-			return fallback + " Check the caption for multiple quality labels.", nil
-		case bc:
-			return fallback + " Check the filename for multiple quality labels.", nil
-		case a.Quality != "" && b.Quality != "" && a.Quality != b.Quality:
-			reason := fmt.Sprintf("Conflicting quality labels. Caption says %sp, filename says %sp.", a.Quality, b.Quality)
-			if a.Episode <= 0 || b.Episode < 0 || b.Episode > 0 && a.Episode != b.Episode || sa < 0 || sb < 0 || sb > 0 && sa != sb || !l.QualityConflict(sourceMessageText(m)) {
-				return reason, nil
-			}
-			v := &captionChoice{ID: id, Text: sourceMessageText(m), Episode: a.Episode, Quality: a.Quality}
-			if m.Video != nil {
-				v.File = m.Video.ID
-			} else if m.Document != nil {
-				v.File = m.Document.ID
-			}
-			return reason, v
-		}
-		return fallback, nil
-	}
-	switch {
-	case a.Episode > 0 && b.Episode > 0 && a.Episode != b.Episode:
-		reason := fmt.Sprintf("Episode mismatch. Caption says %02d, filename says %02d. Verify the video before continuing.", a.Episode, b.Episode)
-		if a.Quality == "" || a.Quality != b.Quality || sa < 0 || sb < 0 || sb > 0 && sa != sb || combined.Episode >= 0 {
-			return reason, nil
-		}
-		v := &captionChoice{ID: id, Text: sourceMessageText(m), Episode: a.Episode}
-		if m.Video != nil {
-			v.File = m.Video.ID
-		} else if m.Document != nil {
-			v.File = m.Document.ID
-		}
-		return reason, v
-	case a.Episode < 0:
-		return "Conflicting episode numbers in the caption.", nil
-	case b.Episode < 0:
-		return "Conflicting episode numbers in the filename.", nil
-	case a.Episode == 0 && b.Episode == 0:
-		return fallback + " Neither caption nor filename has a recognized episode label.", nil
-	}
-	return fallback, nil
+	return deliveryCursor{Job: c.Job, Phase: "probe", Prepared: c.Prepared, SourceOverride: r, ArchiveID: c.ArchiveID, Movie: c.Movie, AutoScan: c.AutoScan}
 }

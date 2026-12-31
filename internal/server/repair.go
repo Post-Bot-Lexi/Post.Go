@@ -274,7 +274,7 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 		s.finish(ctx, v, "review", M{})
 		return
 	}
-	slot, season := labels.ForEpisodeScan().Parse(sourceMessageText(*m))
+	slot, season := labels.ForEpisodeScan().Parse(m.Caption)
 	if !q.Config.Format.accepts(*m) || slot != row.Missing || season < 0 || season > 0 && row.Season > 0 && season != row.Season {
 		c.Missing = row.Missing
 		p := c.recoveryPanel(v.User, job.Mid, "Check the caption and season. ")
@@ -295,7 +295,7 @@ func (s *Server) repairInput(ctx context.Context, v Entry, q *workQueue, m *Mess
 	for _, src := range c.Sources {
 		pos = max(pos, src.ID+1)
 	}
-	c.Sources = append(c.Sources, auto.Source{Chat: job.Chat, ID: pos, Caption: sourceMessageText(*m)})
+	c.Sources = append(c.Sources, auto.Source{Chat: job.Chat, ID: pos, Caption: m.Caption})
 	res, e := s.inbox().UpdateOne(ctx, query, M{"$set": M{"state": "ready", "progress": c, "due": time.Now(), fmt.Sprintf("videos.%d", pos): taskBody(m)}, "$unset": M{"missing": "", "season": ""}})
 	if e != nil || res.ModifiedCount != 1 {
 		s.finish(ctx, v, "review", M{})

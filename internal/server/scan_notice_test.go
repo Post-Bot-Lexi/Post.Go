@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"io"
 	"net/http"
 	"strings"
@@ -138,105 +137,5 @@ func TestUpdateBlockedSourceRange(t *testing.T) {
 	}
 	if fmt.Sprint(files) != "[file200 file201 file202]" {
 		t.Fatal(files)
-	}
-}
-
-func TestAutoEpisodeEvidence(t *testing.T) {
-	h := newNative(t)
-	m := Message{Caption: "🍿 ᴇᴘɪꜱᴏᴅᴇ - 15 (s1)\n🎬 Qᴜᴀʟɪᴛʏ - 720ᴘ", Video: &fileInfo{ID: "test", Name: "S01E16_720p.mkv"}}
-	if _, e := h.inbox().InsertOne(t.Context(), M{"_id": "evidence", "videos": M{"21629": taskBody(&m)}}); e != nil {
-		t.Fatal(e)
-	}
-	l := auto.Labels{}.ForEpisodeScan()
-	if slot, _ := l.Parse(sourceMessageText(m)); slot.Episode >= 0 {
-		t.Fatal("conflicting episode accepted")
-	}
-	if got := h.episodeReason(t.Context(), "evidence", 21629, l); !strings.Contains(got, "Caption says 15, filename says 16") {
-		t.Fatal(got)
-	}
-}
-
-func TestCaptionChoiceRescan(t *testing.T) {
-	for _, filename := range []string{"S01E02_720p.mkv", "S01E01_480p.mkv"} {
-		qualityConflict := filename == "S01E01_480p.mkv"
-		for _, changed := range []bool{false, true} {
-			t.Run(filename+fmt.Sprint(changed), func(t *testing.T) {
-				h := newNative(t)
-				h.command("/auto")
-				h.rangeTask("auto", 100)
-				mid := h.ui().Mid
-				tr := h.Client.Transport
-				file := "video"
-				h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
-					if !strings.HasSuffix(r.URL.Path, "/forwardMessage") {
-						return tr.RoundTrip(r)
-					}
-					raw, _ := io.ReadAll(r.Body)
-					r.Body = io.NopCloser(bytes.NewReader(raw))
-					var p M
-					json.Unmarshal(raw, &p)
-					if p["message_id"] != float64(101) {
-						return tr.RoundTrip(r)
-					}
-					return controlResponse(fmt.Sprintf(`{"ok":true,"result":{"message_id":777,"video":{"file_id":"%s","file_name":"%s"},"caption":"Episode 01 (s1) 720p"}}`, file, filename)), nil
-				})
-				h.tap("start")
-				wait := func() {
-					for range 10 {
-						if h.inbox().FindOne(t.Context(), M{"state": "awaiting"}).Err() == nil {
-							return
-						}
-						h.advance()
-					}
-					t.Fatal("not paused")
-				}
-				wait()
-				c := h.paused()
-				if c.Choice == nil || c.Choice.ID != 101 || c.Choice.Episode != 1 {
-					t.Fatal(c.ScanNotice)
-				}
-				legacy := "Episode number missing or ambiguous."
-				if qualityConflict {
-					legacy = "Conflicting quality labels."
-					if !strings.Contains(c.ScanNotice, "720p") || !strings.Contains(c.ScanNotice, "480p") {
-						t.Fatal(c.ScanNotice)
-					}
-				}
-				// Upgrade a paused checkpoint saved before caption verification existed.
-				qry := M{"user": 7, "state": "awaiting"}
-				if _, err := h.inbox().UpdateOne(t.Context(), qry, M{"$unset": M{"progress.choice": ""}, "$set": M{"progress.scannotice": legacy + "\nMessage 101"}}); err != nil {
-					t.Fatal(err)
-				}
-				h.Boot = "upgrade"
-				h.calls = nil
-				h.recoverNative(t.Context(), 7)
-				if h.paused().Choice == nil || len(h.calls) != 2 || !strings.Contains(fmt.Sprint(h.calls), "verify_caption") {
-					t.Fatal("upgrade failed", h.calls)
-				}
-				h.recoveryTap(mid, c.Nonce, "accept_caption")
-				if h.paused().Nonce != c.Nonce {
-					t.Fatal("bypassed confirmation")
-				}
-				h.recoveryTap(mid, c.Nonce, "verify_caption")
-				if h.paused().Page != "verify_caption" {
-					t.Fatal("no verification")
-				}
-				if changed {
-					file = "new"
-				}
-				h.recoveryTap(mid, h.paused().Nonce, "accept_caption")
-				if changed {
-					wait()
-					if h.videos != 0 || h.paused().Choice.File != "new" {
-						t.Fatal("reused stale approval")
-					}
-					return
-				}
-				h.drain()
-				if h.videos != 3 || h.ui().Queue != nil {
-					t.Fatal(h.videos)
-				}
-			})
-		}
 	}
 }

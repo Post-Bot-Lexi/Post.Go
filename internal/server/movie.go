@@ -129,8 +129,8 @@ func (cfg taskSettings) movieQuality(j *jobInput, m *Message) (quality, error) {
 	if e != nil {
 		return quality{}, e
 	}
-	slot, _ := labels.ForEpisodeScan().Parse(sourceMessageText(*m))
-	if _, e = movieOrder(labels, []auto.Source{{ID: m.ID, Caption: sourceMessageText(*m)}}, []string{slot.Quality}, d); e != nil {
+	slot, _ := labels.ForEpisodeScan().Parse(m.Caption)
+	if _, e = movieOrder(labels, []auto.Source{{ID: m.ID, Caption: m.Caption}}, []string{slot.Quality}, d); e != nil {
 		return quality{}, e
 	}
 	for _, row := range cfg.Format.Qualities {
@@ -209,29 +209,4 @@ func checkSeriesSources(sources []auto.Source) error {
 		}
 	}
 	return nil
-}
-
-// A filename contributes evidence only if it has recognizable metadata.
-// A generic filename must not disable the documented blank-caption fallback.
-func sourceText(text, filename string) string {
-	l := auto.Labels{}.ForEpisodeScan()
-	slot, season := l.Parse(filename)
-	if slot.Episode == 0 && slot.Quality == "" && season == 0 && !l.QualityConflict(filename) {
-		return text
-	}
-	if strings.TrimSpace(text) == "" {
-		return filename
-	}
-	return text + "\n" + filename
-}
-
-func sourceMessageText(m Message) string {
-	var name string
-	if m.Video != nil {
-		name = m.Video.Name
-	}
-	if m.Document != nil {
-		name = m.Document.Name
-	}
-	return sourceText(m.Caption, name)
 }

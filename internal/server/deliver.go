@@ -461,7 +461,7 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 				break
 			}
 			id := x.j.First + int64(c.Index)
-			c.Sources = append(c.Sources, auto.Source{Chat: x.j.Chat, ID: id, Caption: sourceMessageText(src)})
+			c.Sources = append(c.Sources, auto.Source{Chat: x.j.Chat, ID: id, Caption: src.Caption})
 			if _, err := s.inbox().UpdateOne(ctx, M{"_id": v.Key, "state": "sending"}, M{"$set": M{fmt.Sprintf("videos.%d", id): c.Probe}}); err != nil {
 				x.hold("Source storage failed.")
 				return
@@ -1142,7 +1142,7 @@ func (x *execution) links() error {
 			input.Items = nil
 			for _, post := range posts {
 				if post.Video {
-					input.Items = append(input.Items, helpers.Input{ID: post.ID, Caption: sourceText(post.Text, post.FileName)})
+					input.Items = append(input.Items, helpers.Input{ID: post.ID, Caption: post.Text})
 				}
 			}
 			if len(x.j.Keys) == 0 || len(input.Items) == 0 || len(input.Items)%len(x.j.Keys) != 0 || x.j.Repeat > 0 && len(input.Items)/len(x.j.Keys) != x.j.Repeat {

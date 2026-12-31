@@ -9,7 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"html"
 	"log"
-	"slices"
+
 	"strconv"
 	"strings"
 	"time"
@@ -223,6 +223,8 @@ func (s *Server) legacyNotice(ctx context.Context, uid int64) time.Time {
 	return time.Time{}
 }
 
+const captionRescanNotice = "Filename checks are off. Tap Re-scan to check the original captions and continue this task."
+
 // Re-display a waiting checkpoint without issuing a new delivery claim or
 // invalidating callbacks from the original prompt.
 func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) {
@@ -253,30 +255,13 @@ func (s *Server) restoreAutoPause(ctx context.Context, uid int64, q *workQueue) 
 	}
 	key["noticeboot"] = s.Boot
 	c.AutoScan = true
-	prefix := "Episode number missing or ambiguous."
-	quality := strings.HasPrefix(c.ScanNotice, "Conflicting quality labels.")
-	if quality {
-		prefix = "Conflicting quality labels."
-	}
-	if c.Phase == "scan_error" && c.Choice == nil && strings.HasPrefix(c.ScanNotice, prefix+"\n") {
-		q.useSnapshot(c.Job)
-		if l, e := q.Config.Format.labels(); e == nil {
-			l = l.ForEpisodeScan()
-			for _, src := range c.Sources {
-				if !strings.HasPrefix(c.ScanNotice, fmt.Sprintf("%s\nMessage %d ", prefix, src.ID)) && c.ScanNotice != fmt.Sprintf("%s\nMessage %d", prefix, src.ID) {
-					continue
-				}
-				reason, choice := s.scanEvidence(ctx, key["_id"].(string), src.ID, l, quality)
-				if choice != nil && choice.Text == src.Caption && (!quality || slices.Contains(q.Config.keys(), choice.Quality)) {
-					c.Choice = choice
-				}
-				c.ScanNotice = strings.Replace(c.ScanNotice, prefix, reason, 1)
-				break
-			}
+	// Retire obsolete filename decisions without starting or replaying any work.
+	if c.Phase == "scan_error" && c.Sent == 0 && len(c.Receipts) == 0 && (c.Page == "verify_caption" || strings.Contains(strings.ToLower(c.ScanNotice), "filename")) {
+		c.ScanNotice = captionRescanNotice
+		if c.Page == "verify_caption" {
+			c.Page = ""
 		}
-	}
-	if c.Choice != nil {
-		if r, e := s.inbox().UpdateOne(ctx, key, M{"$set": M{"progress.choice": c.Choice, "progress.scannotice": c.ScanNotice}}); e != nil || r.MatchedCount != 1 {
+		if r, e := s.inbox().UpdateOne(ctx, key, M{"$set": M{"progress.scannotice": c.ScanNotice, "progress.page": c.Page}, "$unset": M{"progress.choice": "", "progress.approved": ""}}); e != nil || r.MatchedCount != 1 {
 			return
 		}
 	}
