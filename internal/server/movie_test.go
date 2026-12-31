@@ -159,3 +159,17 @@ func TestMovieDirectChange(t *testing.T) {
 		t.Fatal(h.calls)
 	}
 }
+
+func TestSparseMovieOrder(t *testing.T) {
+	d, _ := caption.Parse(film)
+	src := []auto.Source{{Chat: -1, ID: 11, Caption: "1080p"}, {Chat: -1, ID: 14, Caption: "480p"}, {Chat: -1, ID: 16, Caption: "720p"}}
+	keys := []string{"480", "720", "1080"}
+	got, err := movieOrder(auto.Labels{}, src, keys, d)
+	if err != nil || !slices.Equal(got, []int64{14, 16, 11}) {
+		t.Fatal(got, err)
+	}
+	src[2].ID = 14
+	if _, err := movieOrder(auto.Labels{}, src, keys, d); err == nil {
+		t.Fatal("duplicate ID")
+	}
+}

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,8 +12,8 @@ import (
 
 // Keep confirmed private receipts across a flood wait, including a wait on cleanup.
 type probeSlot struct {
-	Raw                       []byte
-	Missing, Failed, Rejected bool
+	Raw                                 []byte
+	Missing, Failed, Rejected, NonVideo bool
 }
 
 func (x *execution) probeBatch() bool {
@@ -41,11 +42,19 @@ func (x *execution) probeBatch() bool {
 				waits[i] = r.retryAt()
 			case !r.OK && x.q.Kind == "auto" && r.Code == 400 && missingSource(r.Description):
 				slot.Missing = true
+				slot.NonVideo = strings.Contains(strings.ToLower(r.Description), "service message")
 			case !r.OK || json.Unmarshal(r.Result, &m) != nil || m.ID <= 0:
 				slot.Failed = true
 			default:
 				slot.Raw = taskBody(&m)
 				slot.Rejected = detect && !x.q.Config.Format.accepts(m)
+				if x.q.Kind == "auto" && (m.Animation != nil || m.Sticker != nil || len(m.Pinned) > 0) {
+					slot.Rejected = true
+					slot.NonVideo = true
+				}
+				if slot.Rejected && m.Video == nil && !(episodeFormat{}).accepts(m) {
+					slot.NonVideo = true
+				}
 			}
 		})
 	}
@@ -97,6 +106,11 @@ func (x *execution) probeBatch() bool {
 	videos := M{}
 	for i, slot := range slots {
 		if slot.Missing || slot.Rejected {
+			if x.q.Kind == "auto" && slot.NonVideo {
+				c.KnownNonVideos++
+				c.Gap = true
+				continue
+			}
 			if c.ScanGap == 0 {
 				c.ScanGap = first + int64(i)
 				c.GapRejected = slot.Rejected

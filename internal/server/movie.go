@@ -33,7 +33,7 @@ func movieOrder(labels auto.Labels, sources []auto.Source, keys []string, detail
 	for i, s := range sources {
 		bad := func(reason string) error { return &sourceConflict{reason, []int64{s.ID}} }
 		slot, season := labels.ForEpisodeScan().Parse(s.Caption)
-		if s.ID <= 0 || (i > 0 && (s.Chat != sources[0].Chat || s.ID != sources[i-1].ID+1)) || slot.Episode != 0 || season != 0 {
+		if s.ID <= 0 || (i > 0 && (s.Chat != sources[0].Chat || s.ID <= sources[i-1].ID)) || slot.Episode != 0 || season != 0 {
 			return nil, bad("Invalid movie range or unexpected episode/season label.")
 		}
 		if prev := byQuality[slot.Quality]; prev != 0 {

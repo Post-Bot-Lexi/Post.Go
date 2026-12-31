@@ -48,6 +48,9 @@ func (f episodeFormat) accepts(m Message) bool {
 }
 func (x *execution) validateAuto() bool {
 	c := &x.c
+	if len(c.Sources) == 0 {
+		return x.blockScan("No accepted videos found in this range.")
+	}
 	if x.j.Detect && x.q.Kind != "auto" && !x.j.SeasonFormat {
 		seen := map[string]bool{}
 		names := []string{"480", "720", "1080", "2160"}
@@ -107,7 +110,7 @@ func (x *execution) validateAuto() bool {
 	if x.j.Movie {
 		details, err := caption.Parse(decodePost(x.j.Cover).Caption)
 		order, e := movieOrder(labels, c.Sources, keys, details)
-		if err != nil || e != nil || c.Gap {
+		if err != nil || e != nil || (c.Gap && x.q.Kind != "auto") {
 			if err != nil {
 				return x.blockScan("Invalid movie details. Check the poster caption.")
 			}
@@ -149,15 +152,19 @@ func (x *execution) validateAuto() bool {
 			first = slot.Episode
 		}
 	}
-	if c.Gap && first == 0 {
+	// A missing Telegram ID could be a deleted video. Only allow sequence
+	// fallback if the probe positively identified every skipped non-video.
+	knownOnly := x.q.Kind == "auto" && c.Gap && c.KnownNonVideos > 0 && c.ScanGap == 0 && int64(len(c.Sources))+c.KnownNonVideos == x.j.Last-x.j.First+1
+	if c.Gap && first == 0 && !knownOnly {
 		return x.blockScan("Cannot infer episode order across a source gap.")
 	}
 	c.Offset = max(0, first-1)
 	f := x.q.Config.Format
 	scan := labels.ScanBatches
-	// repairInput stores owner-supplied replacements at IDs above the
-	// requested source range. Only that verified repair permits a gap.
-	if c.Gap && slices.ContainsFunc(c.Sources, func(src auto.Source) bool { return src.ID > x.j.Last }) {
+	// Unknown gaps and manual repairs both require a complete labelled grid.
+	if knownOnly {
+		scan = labels.ScanFiltered
+	} else if c.Gap && (x.q.Kind == "auto" || slices.ContainsFunc(c.Sources, func(src auto.Source) bool { return src.ID > x.j.Last })) {
 		scan = labels.ScanRepaired
 	}
 	items, e := scan(c.Sources, c.Offset+1, len(c.Sources)/len(keys), keys, f.ScanBatch, f.ScanWorkers)

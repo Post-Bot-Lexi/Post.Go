@@ -171,16 +171,27 @@ func (l Labels) Scan(src []Source, first, count int, qualities []string) ([]Item
 	return l.ScanBatches(src, first, count, qualities, 1, 1)
 }
 func (l Labels) ScanBatches(src []Source, first, count int, qualities []string, batch, workers int) ([]Item, error) {
-	return l.scanBatches(src, first, count, qualities, batch, workers, true)
+	return l.scanBatches(src, first, count, qualities, batch, workers, true, true)
 }
 
 // ScanRepaired only accepts a fully labelled grid of unique source receipts.
 // The caller has explicitly repaired a gap, so the original source IDs need
 // not be consecutive. Blank-caption sequence fallback is never used here.
 func (l Labels) ScanRepaired(src []Source, first, count int, qualities []string, batch, workers int) ([]Item, error) {
-	return l.scanBatches(src, first, count, qualities, batch, workers, false)
+	return l.scanBatches(src, first, count, qualities, batch, workers, false, false)
 }
-func (l Labels) scanBatches(src []Source, first, count int, qualities []string, batch, workers int, contiguous bool) ([]Item, error) {
+
+// ScanFiltered preserves source IDs after confirmed non-video posts are removed.
+// Sequence fallback is safe only when every skipped post was identified.
+func (l Labels) ScanFiltered(src []Source, first, count int, qualities []string, batch, workers int) ([]Item, error) {
+	for i := 1; i < len(src); i++ {
+		if src[i].ID <= src[i-1].ID {
+			return nil, fmt.Errorf("unordered source IDs")
+		}
+	}
+	return l.scanBatches(src, first, count, qualities, batch, workers, false, true)
+}
+func (l Labels) scanBatches(src []Source, first, count int, qualities []string, batch, workers int, contiguous, allowBlank bool) ([]Item, error) {
 	if first < 1 || count < 1 || len(qualities) == 0 || len(qualities) > MaxQualities || len(src)%len(qualities) != 0 || len(src)/len(qualities) != count {
 		return nil, fmt.Errorf("incomplete range of %d posts", len(src))
 	}
@@ -198,7 +209,7 @@ func (l Labels) scanBatches(src []Source, first, count int, qualities []string, 
 			break
 		}
 	}
-	if blank && !contiguous {
+	if blank && !allowBlank {
 		return nil, fmt.Errorf("repaired range requires explicit labels")
 	}
 	parsed := make([]Item, len(src))
