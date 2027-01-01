@@ -416,3 +416,27 @@ func TestRejectLaunchedFileBotCheckpointWithoutPanelBoundary(t *testing.T) {
 		t.Fatal("accepted a launched batch without its Generate-panel boundary")
 	}
 }
+
+func TestWaitFromRenewsLeaseDuringGeneration(t *testing.T) {
+	g := Allocation{Bot: "MyBot"}
+	remote := &fake{clicks: 1}
+	renewals := 0
+	post, err := g.waitFromWithHeartbeat(
+		t.Context(), remote, 3, time.Second, time.Nanosecond,
+		func() error { renewals++; return nil },
+		func(post session.Post) bool { return completedCurrentBatch(post, 3, 2) },
+	)
+	if err != nil || post.ID != 4 || renewals == 0 {
+		t.Fatalf("completion=%+v err=%v lease renewals=%d", post, err, renewals)
+	}
+
+	wantErr := errors.New("lease owner changed")
+	_, err = g.waitFromWithHeartbeat(
+		t.Context(), remote, 3, time.Second, time.Nanosecond,
+		func() error { return wantErr },
+		func(post session.Post) bool { return completedCurrentBatch(post, 3, 2) },
+	)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("lost lease heartbeat error = %v, want %v", err, wantErr)
+	}
+}
