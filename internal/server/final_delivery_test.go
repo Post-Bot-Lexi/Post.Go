@@ -146,5 +146,3 @@ func TestSeasonStarterRequiresBeforeSeasonDetails(t *testing.T) {
 		t.Fatalf("configured starter was not selected: %#v", got)
 	}
 }
-
-
