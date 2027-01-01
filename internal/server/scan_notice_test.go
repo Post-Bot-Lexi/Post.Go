@@ -236,7 +236,7 @@ func TestAutoScansEpisodeEPrefixQualityBlocks(t *testing.T) {
 			episode, quality,
 		)
 		body, _ := json.Marshal(M{
-			"ok":     true,
+			"ok": true,
 			"result": M{
 				"message_id": id + 100000,
 				"video":      M{"file_id": fmt.Sprintf("file%d", id)},
