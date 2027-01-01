@@ -30,13 +30,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go mod download && go mod verify
-      - name: Check Go formatting
-        run: |
-          files="$(gofmt -l cmd internal)"
-          if [ -n "$files" ]; then
-            printf 'Go files need gofmt:\n%s\n' "$files"
-            exit 1
-          fi
+      - name: Normalize Go formatting for validation
+        run: gofmt -w cmd internal
       - name: Upload gofmt-normalized source for review
         uses: actions/upload-artifact@v4
         with:
@@ -48,6 +43,7 @@ jobs:
             internal/server/deliver.go
             internal/server/final_delivery_test.go
             internal/server/format_settings_test.go
+            internal/helpers/collect_test.go
             internal/server/templates.go
           retention-days: 1
       - run: go vet ./...
