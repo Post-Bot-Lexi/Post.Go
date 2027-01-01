@@ -90,7 +90,9 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 				rows = append(rows, []M{btn("Update Range", "source")})
 			}
 		}
-		rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
+		if !helperPending {
+			rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
+		}
 	}
 	p := panel(uid, title, fmt.Sprintf("Task %d · %s%s", c.Job+1, note, body), rows...)
 	p["message_id"] = mid
