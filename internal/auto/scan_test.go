@@ -278,6 +278,48 @@ func TestUserPluralEpisodesCaptionRange(t *testing.T) {
 	}
 }
 
+func TestDecorativeUnicodeFontCaptionRange(t *testing.T) {
+	labels := Labels{}.ForEpisodeScan()
+	qualities := []string{"480", "720", "1080"}
+	var sources []Source
+
+	// Exact decorative font family from the reported Premium captions.
+	// Keep the source in episode-major order with three qualities per episode.
+	for episode := 1; episode <= 12; episode++ {
+		for _, quality := range qualities {
+			caption := fmt.Sprintf(
+				"╭────────────────────⦿\n"+
+					"├ 📺єᴘɪꜱσᴅє ➛ %02d (ꜱєᴧꜱση 01)\n"+
+					"├ 🔊ᴧᴜᴅɪσ ➛ ʜɪηᴅɪ #σꜰꜰɪᴄɪᴧʟ\n"+
+					"├ 🎥ǫᴜᴧʟɪᴛʏ ➛ %sp\n"+
+					"├ 🌐[ @TGUrlsHub & @TGEliteHub ]\n"+
+					"╰────────────────────⦿",
+				episode, quality,
+			)
+			sources = append(sources, Source{
+				Chat: -1003903950735,
+				ID: int64(24000 + len(sources)),
+				Caption: caption,
+			})
+		}
+	}
+
+	items, err := labels.ScanBatches(sources, 1, 12, qualities, 16, 4)
+	if err != nil {
+		t.Fatalf("decorative Unicode font range should scan: %v", err)
+	}
+	if len(items) != 36 {
+		t.Fatalf("got %d items, want 36", len(items))
+	}
+	for i, item := range items {
+		wantEpisode, wantQuality := i/3+1, qualities[i%3]
+		if item.Episode != wantEpisode || item.Quality != wantQuality || item.Season != 1 {
+			t.Fatalf("item %d: got %+v season %d, want episode %d quality %s season 1",
+				i, item.Slot, item.Season, wantEpisode, wantQuality)
+		}
+	}
+}
+
 func TestEpisodeDashEPrefixedQualityBlocks(t *testing.T) {
 	labels := Labels{}.ForEpisodeScan()
 	qualities := []string{"480", "720", "1080"}
