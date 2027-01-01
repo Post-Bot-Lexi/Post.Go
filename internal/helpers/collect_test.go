@@ -137,15 +137,19 @@ func TestCheckpointWhilePeerBlocked(t *testing.T) {
 type batchBoundaryRemote struct {
 	mu                                    sync.Mutex
 	posts                                 []session.Post
-	nextID                                int64
+	nextID, previousPanelID, currentPanel int64
 	commands, forwards, generates, ranges int
 	generated                             bool
 }
 
 func newBatchBoundaryRemote() *batchBoundaryRemote {
 	return &batchBoundaryRemote{
-		posts:  []session.Post{{ID: 9, Text: "Anime links completed: 1/1"}},
+		posts: []session.Post{
+			{ID: 8, Text: "Files added: 1", Generate: []byte("old-generate")},
+			{ID: 9, ReplyTo: 8, Text: "Anime links completed: 1/1"},
+		},
 		nextID: 10,
+		previousPanelID: 8,
 	}
 }
 
@@ -167,7 +171,7 @@ func (r *batchBoundaryRemote) Range(_ context.Context, channel, first, last int6
 	}
 	return []session.Post{{
 		ID:    21,
-		Text:  "Episode: 01\nQuality: 480ᴘ",
+		Text:  "Episode: 01\\nQuality: 480ᴘ",
 		Links: []string{"https://t.me/MyBot?start=ok"},
 	}}, nil
 }
@@ -176,21 +180,11 @@ func (r *batchBoundaryRemote) Command(context.Context, string, string, int64) er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.commands++
-	// A delayed completion from the previous File Bot batch arrives after
-	// this batch's Generate panel, with the same count but no reply reference.
 	r.nextID++
 	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Send me the anime episode"})
-	var panelID int64
-	for _, post := range r.posts {
-		if len(post.Generate) > 0 {
-			panelID = post.ID
-		}
-	}
-	if panelID <= 0 {
-		panic("current File Bot panel not found")
-	}
+	// A delayed completion from the previous batch arrives after the new prompt.
 	r.nextID++
-	r.posts = append(r.posts, session.Post{ID: r.nextID, ReplyTo: panelID, Text: "Anime links completed: 1/1"})
+	r.posts = append(r.posts, session.Post{ID: r.nextID, ReplyTo: r.previousPanelID, Text: "Anime links completed: 1/1"})
 	return nil
 }
 
@@ -205,12 +199,12 @@ func (r *batchBoundaryRemote) Forward(context.Context, int64, int64, string, int
 	defer r.mu.Unlock()
 	r.forwards++
 	r.nextID++
-	panelID := r.nextID
-	r.posts = append(r.posts, session.Post{ID: panelID, Text: "Files added: 1", Generate: []byte("generate")})
-	// This stale completion is newer than the current panel, but belongs to
-	// the previous batch. Matching only its count and message ID is unsafe.
+	r.currentPanel = r.nextID
+	r.posts = append(r.posts, session.Post{ID: r.currentPanel, Text: "Files added: 1", Generate: []byte("generate")})
+	// A previous batch can still send the same completion count even after
+	// the current panel exists. Its Telegram reply target must keep it stale.
 	r.nextID++
-	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Anime links completed: 1/1"})
+	r.posts = append(r.posts, session.Post{ID: r.nextID, ReplyTo: r.previousPanelID, Text: "Anime links completed: 1/1"})
 	return nil
 }
 
@@ -225,25 +219,25 @@ func (r *batchBoundaryRemote) Generate(context.Context, string, session.Post) er
 func (r *batchBoundaryRemote) completeInCurrentPanel(editPanel bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.nextID++
 	if editPanel {
 		for i := range r.posts {
-			if len(count.FindStringSubmatch(r.posts[i].Text)) == 2 && len(r.posts[i].Generate) > 0 {
+			if r.posts[i].ID == r.currentPanel {
 				r.posts[i].Text = "Anime links completed: 1/1"
 				return
 			}
 		}
 		panic("current File Bot panel not found")
 	}
-	r.nextID++
-	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Anime links completed: 1/1"})
+	r.posts = append(r.posts, session.Post{ID: r.nextID, ReplyTo: r.currentPanel, Text: "Anime links completed: 1/1"})
 }
 
-// A previous batch's delayed completion must not release a new range. The
-// current batch is complete only when its own Generate panel is completed,
-// whether the bot edits that panel or sends a separate completion message.
+// A stale completion can be newer than the current Generate panel while still
+// belonging to the previous batch. Only an edit of the current panel or a
+// reply to that exact panel may complete the current range.
 func TestFileBotWaitsForCurrentBatchCompletion(t *testing.T) {
 	for _, editPanel := range []bool{false, true} {
-		name := "new completion message"
+		name := "new completion reply"
 		if editPanel {
 			name = "edited Generate panel"
 		}
@@ -267,7 +261,7 @@ func TestFileBotWaitsForCurrentBatchCompletion(t *testing.T) {
 				t.Fatalf("Collect returned before the current File Bot batch completed: %v", err)
 			}
 			if len(saved.Groups) != 1 || !saved.Groups[0].Launched || saved.Groups[0].Complete ||
-				saved.Groups[0].PanelID <= saved.Groups[0].Before {
+				saved.Groups[0].PanelID != r.currentPanel {
 				t.Fatalf("current batch boundary was not checkpointed: %#v", saved.Groups)
 			}
 			if r.commands != 1 || r.forwards != 1 || r.generates != 1 || r.ranges != 0 {
