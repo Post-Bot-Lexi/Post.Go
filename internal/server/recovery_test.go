@@ -51,7 +51,7 @@ func TestPendingFileBotBatchCannotBeSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := &workQueue{Kind: "auto", Step: "running", Active: active, Jobs: []jobInput{{Mid: mid}}}
-	cb := &Callback{ID: "pending-skip", Data: "job:recover:pending-helper-batch:skip"}
+	cb := &Callback{ID: "pending-skip", Data: "job:recover:" + progress.Nonce + ":skip"}
 	cb.Message.ID = mid
 	cb.Message.From.ID = h.Bot
 	h.Server.recoveryAction(ctx, Entry{Key: "unrelated", User: 7, Bot: h.Bot, Seq: 77}, q, cb)
