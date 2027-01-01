@@ -14,6 +14,8 @@ func TestFileBotCollectionsDoNotOverlapAcrossTasks(t *testing.T) {
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	s := &Server{
+		DB:  database(t),
+		Config: Config{Bot: 1200},
 		collectLinks: func(ctx context.Context, _ helpers.Config, _ *deliveryCursor, _ helpers.Save) error {
 			now := active.Add(1)
 			for {
