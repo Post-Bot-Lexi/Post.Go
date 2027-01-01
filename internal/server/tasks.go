@@ -133,7 +133,7 @@ type deliveryCursor struct {
 	Order                                    []int64
 	Sources                                  []auto.Source
 	Index, Target, Part, Sent, Extra, Offset int
-	AnimeBeforeEpisode                       int `bson:"anime_before_episode,omitempty"
+	AnimeBeforeEpisode                       int `bson:"anime_before_episode,omitempty"`
 	Probe                                    []byte
 	Probes                                   []probeSlot `bson:"probes,omitempty"`
 	Buffered                                 [][]byte    `bson:"buffered,omitempty"`
