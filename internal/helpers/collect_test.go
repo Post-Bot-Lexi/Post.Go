@@ -275,7 +275,7 @@ type independentBatchRemote struct {
 	mu            sync.Mutex
 	goodForwarded bool
 	goodGenerated bool
-	goodPanel      int64
+	goodPanel     int64
 }
 
 func (r *independentBatchRemote) Latest(context.Context, int64) (int64, error) {

@@ -1347,6 +1347,7 @@ func (x *execution) deliver() bool {
 	}
 	return true
 }
+
 var errFileBotBatchBusy = errors.New("the shared File Bots are reserved by another batch")
 
 const fileBotLeaseTTL = 24 * time.Hour
@@ -1366,10 +1367,10 @@ func (x *execution) acquireFileBotLease() error {
 		{"expires_at": M{"$lte": now}},
 	}}
 	update := M{"$set": M{
-		"owner": owner,
-		"user": x.v.User,
-		"entry": x.v.Key,
-		"job": x.c.Job,
+		"owner":      owner,
+		"user":       x.v.User,
+		"entry":      x.v.Key,
+		"job":        x.c.Job,
 		"expires_at": now.Add(fileBotLeaseTTL),
 		"updated_at": now,
 	}}
@@ -1394,7 +1395,7 @@ func (x *execution) renewFileBotLease(progress helpers.Progress) error {
 		x.ctx,
 		M{"_id": x.s.Bot, "owner": x.fileBotLeaseOwner()},
 		M{"$set": M{
-			"progress": progress,
+			"progress":   progress,
 			"expires_at": now.Add(fileBotLeaseTTL),
 			"updated_at": now,
 		}},
