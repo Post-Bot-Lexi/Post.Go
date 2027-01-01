@@ -943,11 +943,31 @@
     "rows": [
       [
         [
+          "ʙᴇғᴏʀᴇ ꜱᴇᴀꜱᴏɴ ᴅᴇᴛᴀɪʟꜱ",
+          ""
+        ],
+        [
+          "ꜱᴇᴀꜱᴏɴ ꜱᴛᴀʀᴛᴇʀꜱ",
+          ""
+        ]
+      ],
+      [
+        [
           "ᴀғᴛᴇʀ ꜱᴇᴀꜱᴏɴ ᴅᴇᴛᴀɪʟꜱ",
           ""
         ],
         [
+          "ʙᴇғᴏʀᴇ ᴇᴀᴄʜ ᴇᴘɪꜱᴏᴅᴇ",
+          ""
+        ]
+      ],
+      [
+        [
           "ᴀғᴛᴇʀ ᴇᴀᴄʜ ᴇᴘɪꜱᴏᴅᴇ",
+          ""
+        ],
+        [
+          "ᴀғᴛᴇʀ ғɪɴᴀʟ ᴇᴘɪꜱᴏᴅᴇ",
           ""
         ]
       ],
@@ -960,11 +980,11 @@
     ]
   },
   "as:f:3:0": {
-    "text": "Aғᴛᴇʀ sᴇᴀsᴏɴ ᴅᴇᴛᴀɪʟs\n\nEmpty\n\n0/5 items. Sent in order. Leave empty to skip.",
+    "text": "Bᴇғᴏʀᴇ ꜱᴇᴀꜱᴏɴ ᴅᴇᴛᴀɪʟs\n\nNo message is saved. Add one message to send before the season details or episode post.",
     "rows": [
       [
         [
-          "✚ ᴀᴅᴅ ɪᴛᴇᴍ",
+          "✚ ᴀᴅᴅ ᴍᴇꜱꜱᴀɢᴇ",
           ""
         ]
       ],
@@ -983,11 +1003,11 @@
     ]
   },
   "as:f:3:1": {
-    "text": "Aғᴛᴇʀ ᴇᴀᴄʜ ᴇᴘɪsᴏᴅᴇ\n\nEmpty\n\n0/5 items. Sent in order. Leave empty to skip.",
+    "text": "Sᴇᴀsᴏɴ sᴛᴀʀᴛᴇʀs\n\nA saved starter is sent before the matching season details. Seasons without a saved starter are skipped.\nNo season starters are saved.",
     "rows": [
       [
         [
-          "✚ ᴀᴅᴅ ɪᴛᴇᴍ",
+          "✚ ᴀᴅᴅ sᴛᴀʀᴛᴇʀ",
           ""
         ]
       ],
@@ -1558,6 +1578,98 @@
       [
         [
           "ᴅɪꜱᴀʙʟᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇꜱᴇᴛ ᴛᴏ ᴅᴇғᴀᴜʟᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "as:f:3:2": {
+    "text": "Aғᴛᴇʀ sᴇᴀsᴏɴ ᴅᴇᴛᴀɪʟs\n\nEmpty\n\n0/5 items. Sent in order. Leave empty to skip.",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ɪᴛᴇᴍ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇꜱᴇᴛ ᴛᴏ ᴅᴇғᴀᴜʟᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "as:f:3:3": {
+    "text": "Bᴇғᴏʀᴇ ᴇᴀᴄʜ ᴇᴘɪsᴏᴅᴇ\n\nNo message is saved. Add one message to send before the season details or episode post.",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ᴍᴇꜱꜱᴀɢᴇ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇꜱᴇᴛ ᴛᴏ ᴅᴇғᴀᴜʟᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "as:f:3:4": {
+    "text": "Aғᴛᴇʀ ᴇᴀᴄʜ ᴇᴘɪsᴏᴅᴇ\n\nEmpty\n\n0/5 items. Sent in order. Leave empty to skip.",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ɪᴛᴇᴍ",
+          ""
+        ]
+      ],
+      [
+        [
+          "ʀᴇꜱᴇᴛ ᴛᴏ ᴅᴇғᴀᴜʟᴛ",
+          ""
+        ]
+      ],
+      [
+        [
+          "❮❮ ʙᴀᴄᴋ",
+          "primary"
+        ]
+      ]
+    ]
+  },
+  "as:f:3:5": {
+    "text": "Aғᴛᴇʀ ғɪɴᴀʟ ᴇᴘɪsᴏᴅᴇ\n\nEmpty\n\n0/5 items. Sent in order. Leave empty to skip.",
+    "rows": [
+      [
+        [
+          "✚ ᴀᴅᴅ ɪᴛᴇᴍ",
           ""
         ]
       ],
