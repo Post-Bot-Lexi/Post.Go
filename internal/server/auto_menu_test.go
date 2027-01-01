@@ -199,8 +199,9 @@ func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.command("/settings")
-	mid := h.ui().Mid
+	// autoMenu edits an existing panel; a stable positive message ID is enough
+	// for this owner-only panel unit test and avoids creating unrelated legacy UI.
+	mid := int64(777)
 	_, locked, err := h.Server.autoMenu(ctx, 7, mid, "as:f:SeasonStarters", nil)
 	if err != nil {
 		t.Fatal(err)
