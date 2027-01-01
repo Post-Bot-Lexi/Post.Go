@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"golang.org/x/sync/errgroup"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -46,13 +45,13 @@ type Link struct {
 	URL, Text    string
 }
 type Allocation struct {
-	PeerID                              int64
-	Bot                                 string
-	Before                              int64
-	Indices                             []int
-	Count                               int
-	CommandID, Pending, PanelID         int64
-	Prompt, Skipped, Launched, Complete bool
+	PeerID                                      int64
+	Bot                                         string
+	Before                                      int64
+	Indices                                     []int
+	Count                                       int
+	CommandID, Pending, PanelID                 int64
+	Started, Prompt, Skipped, Launched, Complete bool
 }
 type Progress struct {
 	Before, Last int64
@@ -60,6 +59,18 @@ type Progress struct {
 	Assigned     bool
 }
 type Save func(Progress) error
+
+// HasActiveBatch reports whether any File Bot may still be waiting for input,
+// processing forwarded items or generating links. It deliberately treats an
+// uncertain command/forward receipt as active until an explicit completion.
+func (p Progress) HasActiveBatch() bool {
+	for _, g := range p.Groups {
+		if !g.Complete && !g.Skipped && (g.Started || g.Prompt || g.Pending != 0 || g.Launched) {
+			return true
+		}
+	}
+	return false
+}
 
 var count = regexp.MustCompile(`(?i)files added\s*:\s*(\d+)`)
 var complete = regexp.MustCompile(`(?i)anime links completed\s*:\s*(\d+)\s*/\s*(\d+)`)
@@ -210,55 +221,85 @@ func (c Config) assign(p *Progress) error {
 
 // A slow helper must not keep successful peers' receipts in RAM. Only the
 // coordinator changes the checkpoint, so each save sees a consistent snapshot.
-func (c Config) startHelpers(parent context.Context, r Remote, p *Progress, save Save) error {
-	ctx, cancel := context.WithCancel(parent)
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer cancel()
+func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Save) error {
 	type result struct {
-		index    int
-		prompt   bool
-		promptID int64
+		index  int
+		prompt session.Post
+		err    error
 	}
-	replies := make(chan result, len(p.Groups))
-	pending := 0
-	for i, g := range p.Groups {
+	var pending []int
+	started := false
+	for i := range p.Groups {
+		g := &p.Groups[i]
 		if g.Skipped || g.Prompt {
 			continue
 		}
-		pending++
-		wg.Go(func() {
-			err := r.Command(ctx, g.Bot, "/anime", g.CommandID)
-			var prompt session.Post
-			if err == nil {
-				prompt, err = g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool { return strings.Contains(strings.ToLower(post.Text), "send me the anime") })
-			}
-			replies <- result{index: i, prompt: err == nil, promptID: prompt.ID}
-		})
+		// Persist the stable command ID and Started fence before sending /anime.
+		// A retry reuses the same Telegram random ID and first checks the inbox.
+		if !g.Started {
+			g.Started = true
+			started = true
+		}
+		pending = append(pending, i)
 	}
-	for range pending {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case reply := <-replies:
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			g := &p.Groups[reply.index]
-			g.Prompt = reply.prompt
-			g.Skipped = !reply.prompt
-			if reply.prompt {
-				if reply.promptID <= g.Before {
-					return errors.New("File Bot prompt did not advance its inbox checkpoint")
-				}
-				g.Before = reply.promptID
-			}
-			if err := save(*p); err != nil {
-				return err
-			}
+	if started {
+		if err := save(*p); err != nil {
+			return err
 		}
 	}
-	return ctx.Err()
+	if len(pending) == 0 {
+		return ctx.Err()
+	}
+
+	replies := make(chan result, len(pending))
+	var wg sync.WaitGroup
+	for _, index := range pending {
+		g := p.Groups[index]
+		wg.Go(func() {
+			commandErr := r.Command(ctx, g.Bot, "/anime", g.CommandID)
+			// Even when the command acknowledgement is lost, look for its prompt.
+			// The stable CommandID makes a retry idempotent.
+			prompt, waitErr := g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool {
+				return strings.Contains(strings.ToLower(post.Text), "send me the anime")
+			})
+			replies <- result{index: index, prompt: prompt, err: waitErr}
+			if waitErr != nil && commandErr != nil {
+				// Preserve both failure reasons for the coordinator's checkpoint.
+				replies <- result{index: -1, err: errors.Join(commandErr, waitErr)}
+			}
+		})
+	}
+	wg.Wait()
+	close(replies)
+
+	var failures []error
+	for reply := range replies {
+		if reply.index < 0 {
+			failures = append(failures, reply.err)
+			continue
+		}
+		g := &p.Groups[reply.index]
+		if reply.err == nil && reply.prompt.ID > g.Before {
+			g.Prompt = true
+			g.Skipped = false
+			g.Before = reply.prompt.ID
+		} else {
+			g.Prompt = false
+			g.Skipped = false
+			if reply.err != nil {
+				failures = append(failures, fmt.Errorf("File Bot %s prompt: %w", g.Bot, reply.err))
+			} else {
+				failures = append(failures, fmt.Errorf("File Bot %s prompt did not advance its inbox checkpoint", g.Bot))
+			}
+		}
+		if err := save(*p); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }
 
 // Collect must receive the immutable configuration persisted with this task.
@@ -387,30 +428,27 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 // Each worker owns a private cursor. Serialize whole-checkpoint writes so
 // a slow worker cannot overwrite a newer receipt from another bot.
 func (c Config) runHelpers(ctx context.Context, r Remote, p *Progress, save Save) error {
-	group, work := errgroup.WithContext(ctx)
 	var mu sync.Mutex
-	var failed error
+	var wg sync.WaitGroup
+	failures := make([]error, len(p.Groups))
 	for i, initial := range slices.Clone(p.Groups) {
-		group.Go(func() error {
-			return c.runHelper(work, r, &initial, func(next Allocation) error {
+		wg.Go(func() {
+			failures[i] = c.runHelper(ctx, r, &initial, func(next Allocation) error {
 				mu.Lock()
 				defer mu.Unlock()
-				if failed != nil {
-					return failed
-				}
 				snapshot := *p
 				snapshot.Groups = slices.Clone(p.Groups)
 				snapshot.Groups[i] = next
 				if err := save(snapshot); err != nil {
-					failed = err
 					return err
 				}
 				*p = snapshot
-				return work.Err()
+				return nil
 			})
 		})
 	}
-	return group.Wait()
+	wg.Wait()
+	return errors.Join(failures...)
 }
 
 func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoint func(Allocation) error) error {
