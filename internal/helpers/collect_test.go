@@ -118,7 +118,13 @@ func TestCheckpointWhilePeerBlocked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	stop := errors.New("checkpoint")
-	p := Progress{Groups: []Allocation{{Bot: "Fast", CommandID: 1}, {Bot: "Slow", CommandID: 2}}}
+	// Model the inbox baseline explicitly: the Fast bot's prompt is the
+	// next message after this checkpoint. The test is about cancellation of
+	// a blocked peer, not legacy messages already present in its inbox.
+	p := Progress{Groups: []Allocation{
+		{Bot: "Fast", CommandID: 1, Before: 1},
+		{Bot: "Slow", CommandID: 2, Before: 1},
+	}}
 	_, err := c.Collect(ctx, stalledPeer{&fake{}}, &p, func(p Progress) error {
 		if p.Groups[0].Prompt {
 			return stop
