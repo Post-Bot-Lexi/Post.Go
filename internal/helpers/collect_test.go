@@ -167,7 +167,7 @@ func (r *batchBoundaryRemote) Range(_ context.Context, channel, first, last int6
 	}
 	return []session.Post{{
 		ID:    21,
-		Text:  "Episode: 01\\nQuality: 480p\\nhttps://t.me/MyBot?start=ok",
+		Text:  "Episode: 01\nQuality: 480p\nhttps://t.me/MyBot?start=ok",
 		Links: []string{"https://t.me/MyBot?start=ok"},
 	}}, nil
 }
