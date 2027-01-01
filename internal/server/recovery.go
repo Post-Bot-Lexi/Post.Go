@@ -56,8 +56,8 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 	default:
 		if c.Phase == "helpers" {
 			title = "File Bot batch pending"
-			body = "The current File Bot range has not been confirmed by every assigned bot. Resume checks the same saved Generate panel; it never launches a second range while this batch is pending."
-			rows = [][]M{{btn("ʀᴇsᴜᴍᴇ & ᴄʜᴇᴄᴋ", "resume")}, {btn("ꜱᴋɪᴘ ᴛʜɪs ᴛᴀsᴋ", "skip")}}
+			body = "The current File Bot range has not been confirmed by every assigned bot. Resume checks the same saved Generate panel; the task cannot be skipped or replaced while a remote bot may still be processing this batch."
+			rows = [][]M{{btn("ʀᴇsᴜᴍᴇ & ᴄʜᴇᴄᴋ", "resume")}}
 		} else if c.Phase == "scan_error" {
 			title = "Auto · Scan blocked"
 			body = "Check the source videos, episode numbers and qualities. Retry this task after correcting the source, or skip it."
@@ -122,6 +122,9 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 	}
 	links := c.Phase == "request_links"
 	helperPending := c.Phase == "helpers"
+	if helperPending && op != "resume" {
+		return
+	}
 	canScan := (c.Phase == "scan_error" || c.Phase == "validate") && c.Sent == 0 && len(c.Receipts) == 0
 	c.AutoScan = q.Kind == "auto"
 	resume := false
