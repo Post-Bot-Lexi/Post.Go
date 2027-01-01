@@ -36,18 +36,18 @@ func TestFileBotCollectionsDoNotOverlapAcrossTasks(t *testing.T) {
 	format := episodeFormat{Qualities: []quality{defaultQuality("480", "480p")}}
 	queue := &workQueue{Kind: "auto", Config: taskSettings{
 		Processing: []int64{-100111},
-		Final: []int64{-100222},
-		Links: -100333,
-		Helpers: []string{"FileBot"},
-		Format: format,
+		Final:      []int64{-100222},
+		Links:      -100333,
+		Helpers:    []string{"FileBot"},
+		Format:     format,
 	}}
 	makeExecution := func(uid int64) *execution {
 		return &execution{
-			s: s,
+			s:   s,
 			ctx: context.Background(),
-			v: Entry{User: uid, Seq: uid},
-			q: queue,
-			j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\nSeason: 02\nEpisodes: 12"})},
+			v:   Entry{User: uid, Seq: uid},
+			q:   queue,
+			j:   jobInput{Cover: taskBody(&Message{Caption: "Night Sky\nSeason: 02\nEpisodes: 12"})},
 		}
 	}
 	results := make(chan error, 2)
