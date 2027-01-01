@@ -140,7 +140,6 @@ func TestUpdateBlockedSourceRange(t *testing.T) {
 	}
 }
 
-
 func TestScanReportsAllCaptionErrorsTogether(t *testing.T) {
 	h := newNative(t)
 	h.command("/auto")

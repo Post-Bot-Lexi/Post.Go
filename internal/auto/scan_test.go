@@ -244,7 +244,6 @@ func TestCompactEPVariants(t *testing.T) {
 	}
 }
 
-
 func TestUserPluralEpisodesCaptionRange(t *testing.T) {
 	var src []Source
 	qualities := []string{"480", "720", "1080"}

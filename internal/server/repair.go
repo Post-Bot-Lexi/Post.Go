@@ -147,6 +147,9 @@ func (x *execution) validateAuto() bool {
 		}
 	}
 
+	if report, ids := scanCaptionIssueReport(labels, keys, c.Sources, season, total, c.Gap && first == 0); report != "" {
+		return x.blockScan(report, ids...)
+	}
 	filtered := x.q.Kind == "auto" && c.Gap && c.KnownNonVideos > 0 && c.ScanGap == 0 && int64(len(c.Sources))+c.KnownNonVideos == x.j.Last-x.j.First+1
 	if c.Gap && first == 0 {
 		complete := total > 0 && len(c.Sources)/len(keys) == total && len(c.Sources)%len(keys) == 0
@@ -158,9 +161,6 @@ func (x *execution) validateAuto() bool {
 		}
 	}
 	c.Offset = max(0, first-1)
-	if report, ids := scanCaptionIssueReport(labels, keys, c.Sources, season, total); report != "" {
-		return x.blockScan(report, ids...)
-	}
 	f := x.q.Config.Format
 	scan := labels.ScanBatches
 	if filtered {

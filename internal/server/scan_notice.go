@@ -81,7 +81,7 @@ func compactScanIDs(ids []int64) string {
 
 // scanCaptionIssueReport examines every source caption and groups all detected
 // problems by reason. It does not alter acceptance, ordering, or source mapping.
-func scanCaptionIssueReport(l auto.Labels, keys []string, sources []auto.Source, expectedSeason, total int) (string, []int64) {
+func scanCaptionIssueReport(l auto.Labels, keys []string, sources []auto.Source, expectedSeason, total int, allowUnlabelled bool) (string, []int64) {
 	if len(sources) == 0 {
 		return "", nil
 	}
@@ -121,10 +121,10 @@ func scanCaptionIssueReport(l auto.Labels, keys []string, sources []auto.Source,
 		if qualityConflict {
 			add(src.ID, "Conflicting quality labels. Check the caption.")
 		}
-		if slot.Episode <= 0 {
+		if slot.Episode <= 0 && !allowUnlabelled {
 			add(src.ID, "Episode number missing or ambiguous. Check the caption.")
 		}
-		if !qualityConflict && !slices.Contains(keys, slot.Quality) {
+		if !allowUnlabelled && !qualityConflict && !slices.Contains(keys, slot.Quality) {
 			add(src.ID, "Quality missing, ambiguous or not enabled. Expected "+strings.Join(keys, ", ")+".")
 		}
 		if season < 0 {
@@ -140,7 +140,7 @@ func scanCaptionIssueReport(l auto.Labels, keys []string, sources []auto.Source,
 			add(src.ID, fmt.Sprintf("Episode %d exceeds the declared total of %d.", slot.Episode, total))
 		}
 
-		if slot.Episode > 0 && !qualityConflict && slices.Contains(keys, slot.Quality) {
+		if !allowUnlabelled && slot.Episode > 0 && !qualityConflict && slices.Contains(keys, slot.Quality) {
 			if previous := seen[slot]; previous != 0 {
 				reason := fmt.Sprintf("Duplicate episode %02d · quality %s. Check both messages.", slot.Episode, slot.Quality)
 				add(previous, reason)
@@ -170,7 +170,7 @@ func scanCaptionIssueReport(l auto.Labels, keys []string, sources []auto.Source,
 
 // Explain a rejected range only after every source caption has been checked.
 func (x *execution) explainScan(l auto.Labels, keys []string, err error) bool {
-	report, ids := scanCaptionIssueReport(l, keys, x.c.Sources, 0, 0)
+	report, ids := scanCaptionIssueReport(l, keys, x.c.Sources, 0, 0, false)
 	if report == "" {
 		report = err.Error()
 	}
