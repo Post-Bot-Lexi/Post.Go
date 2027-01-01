@@ -261,9 +261,11 @@ func autoField(c taskSettings, k string) (string, settingRows) {
 			}
 			rows.add("✚ Add Starter", "as:starter_add")
 		}
-		for _, starter := range x {
-			label := fmt.Sprintf("Season %02d · %s", starter.Season, strings.Title(strings.ReplaceAll(starter.Item.Kind, "_", " ")))
-			rows = append(rows, []M{button("Replace "+label, fmt.Sprintf("as:starter_replace:%d", starter.Season)), button("Remove "+label, fmt.Sprintf("as:starter_remove:%d", starter.Season))})
+		if c.Format.BeforeSeason != nil {
+			for _, starter := range x {
+				label := fmt.Sprintf("Season %02d · %s", starter.Season, strings.Title(strings.ReplaceAll(starter.Item.Kind, "_", " ")))
+				rows = append(rows, []M{button("Replace "+label, fmt.Sprintf("as:starter_replace:%d", starter.Season)), button("Remove "+label, fmt.Sprintf("as:starter_remove:%d", starter.Season))})
+			}
 		}
 	case []quality:
 		var bs []M
@@ -337,7 +339,7 @@ func autoField(c taskSettings, k string) (string, settingRows) {
 			}
 		}
 	}
-	if _, ok := v.(*formatTemplate); !ok {
+	if _, ok := v.(*formatTemplate); !ok && !(k == "SeasonStarters" && c.Format.BeforeSeason == nil) {
 		rows.add("Reset to Default", "as:reset:"+k)
 	}
 	rows.add("Back", fmt.Sprintf("as:g:%d", autoGroupID(k)))
@@ -490,7 +492,7 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 	candidate := c
 	title := "Review changes"
 	confirm := op == "remove" || op == "defaults"
-	if (op == "starter_add" || op == "starter_replace" || op == "starter_season" || op == "starter_message") && c.Format.BeforeSeason == nil {
+	if (op == "starter_add" || op == "starter_replace" || op == "starter_remove" || op == "starter_season" || op == "starter_message" || op == "reset" && k == "SeasonStarters") && c.Format.BeforeSeason == nil {
 		back("as:f:SeasonStarters")
 		return show("Season Starters", "Configure Before Season Details first to unlock season-specific starter messages. Saved starters remain stored but will not be sent until this message is configured.", rows)
 	}
