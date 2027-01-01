@@ -22,6 +22,12 @@ func TestNativeFormatEditor(t *testing.T) {
 	edit("EpisodeExtras")
 	h.dispatch(M{"voice": M{"file_id": "note"}})
 	save()
+	edit("BeforeSeason")
+	h.dispatch(M{"text":"Season {season}","entities":[]M{{"type":"bold","offset":0,"length":15}},"reply_markup":M{"inline_keyboard":[][]M{{{"text":"Details","url":"https://example.org"}}}}})
+	save()
+	edit("BeforeEpisode")
+	h.dispatch(M{"text":"Episode {episode}","entities":[]M{{"type":"italic","offset":0,"length":17}}})
+	save()
 	openAutoField(h, "ShowEpisode")
 	click("as:toggle:ShowEpisode")
 	save()
@@ -59,7 +65,7 @@ func TestNativeFormatEditor(t *testing.T) {
 	}
 	h.command("/auto")
 	cfg := h.ui().Queue.Config.Format
-	if cfg.Video == nil || cfg.Video.Text != "Title {episode} {quality}" || len(cfg.Video.Entities) != 1 || len(cfg.SeasonExtras) != 1 || cfg.SeasonExtras[0].ID != "seasonSticker" || len(cfg.EpisodeExtras) != 1 || cfg.EpisodeExtras[0].ID != "note" || cfg.ShowEpisode == nil || *cfg.ShowEpisode || cfg.Columns != 1 || cfg.VideoCover != "custom" || len(cfg.Qualities) != 2 || cfg.Qualities[0].Button != "Owner HD" || cfg.Qualities[0].Helper != "FileBot" {
+	if cfg.Video == nil || cfg.Video.Text != "Title {episode} {quality}" || len(cfg.Video.Entities) != 1 || len(cfg.SeasonExtras) != 1 || cfg.SeasonExtras[0].ID != "seasonSticker" || len(cfg.EpisodeExtras) != 1 || cfg.EpisodeExtras[0].ID != "note" || cfg.BeforeSeason == nil || cfg.BeforeSeason.Text != "Season {season}" || len(cfg.BeforeSeason.Buttons) != 1 || cfg.BeforeEpisode == nil || cfg.BeforeEpisode.Text != "Episode {episode}" || cfg.ShowEpisode == nil || *cfg.ShowEpisode || cfg.Columns != 1 || cfg.VideoCover != "custom" || len(cfg.Qualities) != 2 || cfg.Qualities[0].Button != "Owner HD" || cfg.Qualities[0].Helper != "FileBot" {
 		t.Fatal(cfg)
 	}
 	h.command("/auto_settings")

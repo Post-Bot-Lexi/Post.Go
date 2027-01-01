@@ -37,7 +37,7 @@ func (f episodeFormat) switches() map[string]bool {
 	return map[string]bool{"ShowSeason": toggleValue(f.ShowSeason), "ShowEpisode": toggleValue(f.ShowEpisode), "AllowDocuments": toggleValue(f.AllowDocuments), "Above": f.Above}
 }
 func extraFromMessage(m *Message) (extraItem, bool) {
-	i := extraItem{Text: m.Caption}
+	i := extraItem{Text: m.Caption, LinkPreview: m.LinkPreview, Spoiler: m.Spoiler, Above: m.Above, Buttons: m.Markup.Rows}
 	raw := m.Entities
 	switch {
 	case m.Sticker != nil:
@@ -114,10 +114,16 @@ func (c taskSettings) formatValue(k string, m *Message) any {
 		if n := len(m.Photo); n > 0 && m.Photo[n-1].ID != "" {
 			return m.Photo[n-1].ID
 		}
-	case "SeasonExtras", "EpisodeExtras":
+	case "BeforeSeason", "BeforeEpisode":
+		if i, ok := extraFromMessage(m); ok {
+			return &i
+		}
+	case "SeasonExtras", "EpisodeExtras", "FinalEpisodeExtras":
 		items := c.Format.SeasonExtras
 		if k == "EpisodeExtras" {
 			items = c.Format.EpisodeExtras
+		} else if k == "FinalEpisodeExtras" {
+			items = c.Format.FinalEpisodeExtras
 		}
 		if i, ok := extraFromMessage(m); ok && len(items) < 5 {
 			return append(items, i)
@@ -214,8 +220,10 @@ func (s *Server) formatPanel(ctx context.Context, uid, mid int64, action string,
 			switch k {
 			case "EpisodePrefixes", "SeasonPrefixes":
 				val = []string{}
-			case "EpisodeExtras", "SeasonExtras":
+			case "EpisodeExtras", "SeasonExtras", "FinalEpisodeExtras":
 				val = []extraItem{}
+			case "BeforeSeason", "BeforeEpisode":
+				val = (*extraItem)(nil)
 			case "VideoCover", "PosterPhoto":
 				val = ""
 			case "Columns":
@@ -255,7 +263,7 @@ func (s *Server) formatPanel(ctx context.Context, uid, mid int64, action string,
 		note = "✨ Format saved. "
 	}
 	f := c.Format
-	body := note + fmt.Sprintf("Changes apply to new Auto queues. Existing tasks keep their settings.\nResolutions · %s\nSeason extras · %d\nEpisode extras · %d", strings.Join(c.keys(), " / "), len(f.SeasonExtras), len(f.EpisodeExtras))
+	body := note + fmt.Sprintf("Changes apply to new Auto queues. Existing tasks keep their settings.\nResolutions · %s\nBefore Season Details · %s\nSeason Starters · %d\nSeason extras · %d\nBefore Each Episode · %s\nEpisode extras · %d\nFinal episode extras · %d", strings.Join(c.keys(), " / "), describeAuto(f.BeforeSeason), len(f.SeasonStarters), len(f.SeasonExtras), describeAuto(f.BeforeEpisode), len(f.EpisodeExtras), len(f.FinalEpisodeExtras))
 	rows := [][]M{}
 	switches := f.switches()
 	for _, field := range formatFields {

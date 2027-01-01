@@ -25,7 +25,7 @@ var autoGroups = []autoGroup{
 	{"Post Templates", []string{"Heading", "Counter", "Video", "Poster", "audio", "branding"}},
 	{"Media", []string{"PosterPhoto", "VideoCover", "Above", "AllowDocuments"}},
 	{"Quality", []string{"Qualities", "Columns"}},
-	{"Post Extras", []string{"SeasonExtras", "EpisodeExtras"}},
+	{"Post Extras", []string{"BeforeSeason", "SeasonStarters", "SeasonExtras", "BeforeEpisode", "EpisodeExtras", "FinalEpisodeExtras"}},
 	{"Destinations", []string{"change_chats", "anime_chats", "links_chat"}},
 	{"File Bots", []string{"helpers", "MetadataBatch", "PromptTimeout", "CountTimeout", "ForwardDelay"}},
 	{"Processing", []string{"ScanBatch", "ScanWorkers", "MediaWorkers", "ScanProgress", "EpisodeProgress"}},
@@ -35,7 +35,7 @@ var autoGroups = []autoGroup{
 var autoLabel = map[string]string{
 	"Heading": "Season Heading", "Counter": "Episode Heading", "Video": "Video Caption", "Poster": "Poster Caption", "audio": "Audio", "branding": "Branding",
 	"PosterPhoto": "Poster Photo", "VideoCover": "Video Cover", "Above": "Caption above media", "AllowDocuments": "Allow Video Documents", "Qualities": "Required qualities", "Columns": "Button Columns",
-	"SeasonExtras": "After Season Details", "EpisodeExtras": "After Each Episode", "change_chats": "Processing and backups", "anime_chats": "Final delivery", "links_chat": "File Bot output", "helpers": "File Bot usernames",
+	"BeforeSeason": "Before Season Details", "SeasonStarters": "Season Starters", "SeasonExtras": "After Season Details", "BeforeEpisode": "Before Each Episode", "EpisodeExtras": "After Each Episode", "FinalEpisodeExtras": "After Final Episode", "change_chats": "Processing and backups", "anime_chats": "Final delivery", "links_chat": "File Bot output", "helpers": "File Bot usernames",
 	"MetadataBatch": "Metadata Batch", "PromptTimeout": "Prompt timeout (s)", "CountTimeout": "Count timeout (s)", "ForwardDelay": "Forward delay (ms)", "ScanBatch": "Scan Batch", "ScanWorkers": "Scan Workers", "MediaWorkers": "Media Workers", "ScanProgress": "Progress every N IDs", "EpisodeProgress": "Progress every N episodes", "EpisodePrefixes": "Episode Prefixes", "SeasonPrefixes": "Season Prefixes", "ShowSeason": "Season heading", "ShowEpisode": "Episode heading",
 }
 
@@ -100,6 +100,20 @@ func describeAuto(v any) string {
 			return "Empty"
 		}
 		return strings.Join(names, " → ")
+	case *extraItem:
+		if x == nil {
+			return "Not set"
+		}
+		return strings.Title(strings.ReplaceAll(x.Kind, "_", " "))
+	case []seasonStarter:
+		if len(x) == 0 {
+			return "None configured"
+		}
+		var names []string
+		for _, starter := range x {
+			names = append(names, fmt.Sprintf("Season %02d · %s", starter.Season, strings.Title(strings.ReplaceAll(starter.Item.Kind, "_", " "))))
+		}
+		return strings.Join(names, " · ")
 	case []quality:
 		var names []string
 		for _, q := range x {
@@ -130,16 +144,29 @@ func autoSequence(f episodeFormat) string {
 	if toggleValue(f.ShowSeason) {
 		season = "Season heading → " + season
 	}
-	if toggleValue(f.ShowEpisode) {
-		episode = "Episode heading → " + episode
+	if f.BeforeSeason != nil {
+		season = "Before Season Details → " + strings.Title(f.BeforeSeason.Kind) + " → " + season
+	}
+	if len(f.SeasonStarters) > 0 {
+		season = fmt.Sprintf("%d season-specific starters → ", len(f.SeasonStarters)) + season
 	}
 	for _, item := range f.SeasonExtras {
 		season += " → " + strings.Title(item.Kind)
 	}
+	if toggleValue(f.ShowEpisode) {
+		episode = "Episode heading → " + episode
+	}
+	if f.BeforeEpisode != nil {
+		episode = "Before Each Episode → " + strings.Title(f.BeforeEpisode.Kind) + " → " + episode
+	}
 	for _, item := range f.EpisodeExtras {
 		episode += " → " + strings.Title(item.Kind)
 	}
-	return "Starting at episode 1\n" + season + "\n\nEach episode in order\n" + episode
+	final := "After Final Episode (when the delivered range reaches the Season Details episode total)"
+	for _, item := range f.FinalEpisodeExtras {
+		final += " → " + strings.Title(item.Kind)
+	}
+	return "Season start\n" + season + "\n\nEach delivered episode\n" + episode + "\n\n" + final
 }
 
 type settingRows [][]M
@@ -201,7 +228,7 @@ func autoField(c taskSettings, k string) (string, settingRows) {
 	case []extraItem:
 		body += fmt.Sprintf("\n\n%d/5 items. Sent in order. Leave empty to skip.", len(x))
 		if len(x) < 5 {
-			rows.add("Add Item", edit)
+			rows.add("✚ Add Item", edit)
 		}
 		if len(x) > 0 {
 			rows.add("Preview", "as:preview:"+k)
@@ -212,6 +239,26 @@ func autoField(c taskSettings, k string) (string, settingRows) {
 				row = append(row, button(fmt.Sprintf("Move %d up", i+1), fmt.Sprintf("as:up:%s:%d", k, i)))
 			}
 			rows = append(rows, row)
+		}
+	case *extraItem:
+		if x == nil {
+			body = "No message is saved. Add one message to send before the season details or episode post."
+			rows.add("✚ Add Message", edit)
+		} else {
+			body += "\n\nTelegram media, captions, UTF-16 entities, inline buttons and link previews are preserved."
+			rows.add("Replace Message", edit)
+			rows.add("Remove Message", "as:remove:"+k+":0")
+			rows.add("Preview", "as:preview:"+k)
+		}
+	case []seasonStarter:
+		body = "A saved starter is sent before the matching season details. Seasons without a saved starter are skipped."
+		if len(x) == 0 {
+			body += "\nNo season starters are saved."
+		}
+		rows.add("✚ Add Starter", "as:starter_add")
+		for _, starter := range x {
+			label := fmt.Sprintf("Season %02d · %s", starter.Season, strings.Title(strings.ReplaceAll(starter.Item.Kind, "_", " ")))
+			rows = append(rows, []M{button("Replace "+label, fmt.Sprintf("as:starter_replace:%d", starter.Season)), button("Remove "+label, fmt.Sprintf("as:starter_remove:%d", starter.Season))})
 		}
 	case []quality:
 		var bs []M
@@ -324,8 +371,16 @@ func autoHint(k, op string) string {
 		return "Send or forward the formatted template with its placeholders. URL buttons are supported."
 	case "PosterPhoto", "VideoCover":
 		return "Send the replacement image as a Telegram photo to update this template."
-	case "SeasonExtras", "EpisodeExtras":
-		return "Send one sticker, text, photo, video, GIF, audio, voice note, video note or file."
+	case "BeforeSeason", "BeforeEpisode":
+		name := "season"
+		if k == "BeforeEpisode" {
+			name = "episode"
+		}
+		return "Send or forward a text or media message. Use {"+name+"} for the number. Formatting, UTF-16 entities, media file_id, inline buttons and link previews are preserved."
+	case "SeasonStarters":
+		return "Send one sticker, text, photo, video, GIF, audio, voice note, video note or file for the selected season."
+	case "SeasonExtras", "EpisodeExtras", "FinalEpisodeExtras":
+		return "Send one sticker, text, photo, video, GIF, audio, voice note, video note or file. After Final Episode runs when the delivered episode number reaches the Season Details episode total."
 	case "helpers", "EpisodePrefixes", "SeasonPrefixes", "Aliases", "Field Aliases":
 		return "Send the new list of values separated by commas to replace the current list."
 	case "Qualities":
@@ -358,6 +413,9 @@ func autoSet(c *taskSettings, k string, value any) bool {
 			value = &b
 		}
 		if t, ok := value.(formatTemplate); ok {
+			value = &t
+		}
+		if t, ok := value.(extraItem); ok && dst.Kind() == reflect.Pointer {
 			value = &t
 		}
 		if !reflect.TypeOf(value).AssignableTo(dst.Type()) {
@@ -428,6 +486,73 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 	title := "Review changes"
 	confirm := op == "remove" || op == "defaults"
 	switch op {
+	case "starter_add":
+		flow.Step = "as:starter_season"
+		back("as:f:SeasonStarters")
+		return show("Add Season Starter", "Send the season number from Season Details, for example 02. The next message will be saved as that season's starter.", rows)
+	case "starter_replace":
+		season, e := strconv.Atoi(k)
+		if e != nil || season < 1 || season > 999 {
+			return "", nil, nil
+		}
+		flow.Step = fmt.Sprintf("as:starter_message:%d", season)
+		back("as:f:SeasonStarters")
+		return show("Replace Season Starter", fmt.Sprintf("Send the new sticker or message for Season %02d.", season), rows)
+	case "starter_season":
+		if m == nil {
+			flow.Step = a
+			back("as:f:SeasonStarters")
+			return show("Add Season Starter", "Send a season number from 1 to 999, for example 02.", rows)
+		}
+		value := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(m.Text)), "season"))
+		season, e := strconv.Atoi(strings.TrimSpace(value))
+		if e != nil || season < 1 || season > 999 {
+			flow.Step = a
+			back("as:f:SeasonStarters")
+			return show("Add Season Starter", "Send a season number from 1 to 999, for example 02.", rows)
+		}
+		flow.Step = fmt.Sprintf("as:starter_message:%d", season)
+		back("as:f:SeasonStarters")
+		return show("Add Season Starter", fmt.Sprintf("Now send the sticker or message to use before Season %02d.", season), rows)
+	case "starter_message":
+		season, e := strconv.Atoi(k)
+		if m == nil {
+			flow.Step = a
+			back("as:f:SeasonStarters")
+			return show("Season Starter", "Send one supported Telegram text or media message for this season.", rows)
+		}
+		item, ok := extraFromMessage(m)
+		if e != nil || season < 1 || season > 999 || !ok {
+			flow.Step = a
+			back("as:f:SeasonStarters")
+			return show("Season Starter", "Send one supported Telegram text or media message for this season.", rows)
+		}
+		starters := slices.Clone(c.Format.SeasonStarters)
+		found := false
+		for index := range starters {
+			if starters[index].Season == season {
+				starters[index].Item = item
+				found = true
+				break
+			}
+		}
+		if !found {
+			starters = append(starters, seasonStarter{Season: season, Item: item})
+		}
+		slices.SortFunc(starters, func(a, b seasonStarter) int { return a.Season - b.Season })
+		candidate.Format.SeasonStarters = starters
+		k, group, base, title = "SeasonStarters", autoGroupID("SeasonStarters"), "as:f:SeasonStarters", "Review changes"
+	case "starter_remove":
+		season, e := strconv.Atoi(k)
+		if e != nil || season < 1 || season > 999 {
+			return "", nil, nil
+		}
+		starters := slices.DeleteFunc(slices.Clone(c.Format.SeasonStarters), func(item seasonStarter) bool { return item.Season == season })
+		if len(starters) == len(c.Format.SeasonStarters) {
+			return "", nil, nil
+		}
+		candidate.Format.SeasonStarters = starters
+		k, group, base, title, confirm = "SeasonStarters", autoGroupID("SeasonStarters"), "as:f:SeasonStarters", "Review changes", true
 	case "g":
 		n, e := strconv.Atoi(k)
 		if e != nil || n < 0 || n >= len(autoGroups) {
@@ -460,7 +585,7 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 			sha = "Unavailable"
 		}
 		body := fmt.Sprintf("Go %s · Revision %d\nCommit %s\n", strings.TrimPrefix(runtime.Version(), "go"), c.Revision, sha)
-		for _, key := range strings.Fields("Heading Counter Video Poster PosterPhoto VideoCover SeasonExtras EpisodeExtras ScanBatch ScanWorkers MediaWorkers ScanProgress EpisodeProgress MetadataBatch PromptTimeout CountTimeout ForwardDelay Columns EpisodePrefixes SeasonPrefixes Qualities change_chats anime_chats links_chat helpers ShowSeason ShowEpisode Above AllowDocuments audio branding") {
+		for _, key := range strings.Fields("Heading Counter Video Poster PosterPhoto VideoCover BeforeSeason SeasonStarters SeasonExtras BeforeEpisode EpisodeExtras FinalEpisodeExtras ScanBatch ScanWorkers MediaWorkers ScanProgress EpisodeProgress MetadataBatch PromptTimeout CountTimeout ForwardDelay Columns EpisodePrefixes SeasonPrefixes Qualities change_chats anime_chats links_chat helpers ShowSeason ShowEpisode Above AllowDocuments audio branding") {
 			body += fmt.Sprintf("\n%s · %.72s", autoLabel[key], autoSummary(c, key))
 		}
 		back("auto_settings")
@@ -573,6 +698,10 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 			autoSet(&candidate, k, !v.(bool))
 		case "up", "down", "remove":
 			switch x := v.(type) {
+			case *extraItem:
+				if op == "remove" {
+					autoSet(&candidate, k, (*extraItem)(nil))
+				}
 			case []quality:
 				candidate.Format.Qualities = autoListAction(x, op, i)
 			case []extraItem:
