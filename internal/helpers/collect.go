@@ -221,7 +221,15 @@ func (c Config) assign(p *Progress) error {
 
 // A slow helper must not keep successful peers' receipts in RAM. Only the
 // coordinator changes the checkpoint, so each save sees a consistent snapshot.
-func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Save) error {
+func (c Config) startHelpers(parent context.Context, r Remote, p *Progress, save Save) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	defer func() {
+		// If a checkpoint cannot be committed, stop any still-running command
+		// workers before returning. A peer's own command failure does not cancel
+		// its siblings; it is accumulated and reported after all replies settle.
+	}()
+
 	type result struct {
 		index      int
 		prompt     session.Post
@@ -235,8 +243,6 @@ func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Sa
 		if g.Skipped || g.Prompt {
 			continue
 		}
-		// Persist the stable command ID and Started fence before sending /anime.
-		// A retry reuses the same Telegram random ID and first checks the inbox.
 		if !g.Started {
 			g.Started = true
 			started = true
@@ -245,11 +251,12 @@ func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Sa
 	}
 	if started {
 		if err := save(*p); err != nil {
+			cancel()
 			return err
 		}
 	}
 	if len(pending) == 0 {
-		return ctx.Err()
+		return parent.Err()
 	}
 
 	replies := make(chan result, len(pending))
@@ -258,38 +265,43 @@ func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Sa
 		g := p.Groups[index]
 		wg.Go(func() {
 			commandErr := r.Command(ctx, g.Bot, "/anime", g.CommandID)
-			// Even when the command acknowledgement is lost, look for its prompt.
-			// The stable CommandID makes a retry idempotent.
 			prompt, waitErr := g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool {
 				return strings.Contains(strings.ToLower(post.Text), "send me the anime")
 			})
 			replies <- result{index: index, prompt: prompt, commandErr: commandErr, waitErr: waitErr}
 		})
 	}
-	wg.Wait()
-	close(replies)
-
 	var failures []error
-	for reply := range replies {
-		g := &p.Groups[reply.index]
-		if reply.waitErr == nil && reply.prompt.ID > g.Before {
-			g.Prompt = true
-			g.Skipped = false
-			g.Before = reply.prompt.ID
-		} else {
-			g.Prompt = false
-			g.Skipped = false
-			if reply.waitErr != nil {
-				failures = append(failures, fmt.Errorf("File Bot %s prompt: %w", g.Bot, errors.Join(reply.commandErr, reply.waitErr)))
+	for range pending {
+		select {
+		case <-parent.Done():
+			cancel()
+			wg.Wait()
+			return errors.Join(append(failures, parent.Err())...)
+		case reply := <-replies:
+			g := &p.Groups[reply.index]
+			if reply.waitErr == nil && reply.prompt.ID > g.Before {
+				g.Prompt = true
+				g.Skipped = false
+				g.Before = reply.prompt.ID
 			} else {
-				failures = append(failures, fmt.Errorf("File Bot %s prompt did not advance its inbox checkpoint", g.Bot))
+				g.Prompt = false
+				g.Skipped = false
+				if reply.waitErr != nil {
+					failures = append(failures, fmt.Errorf("File Bot %s prompt: %w", g.Bot, errors.Join(reply.commandErr, reply.waitErr)))
+				} else {
+					failures = append(failures, fmt.Errorf("File Bot %s prompt did not advance its inbox checkpoint", g.Bot))
+				}
+			}
+			if err := save(*p); err != nil {
+				cancel()
+				wg.Wait()
+				return errors.Join(append(failures, err)...)
 			}
 		}
-		if err := save(*p); err != nil {
-			failures = append(failures, err)
-		}
 	}
-	if err := ctx.Err(); err != nil {
+	wg.Wait()
+	if err := parent.Err(); err != nil {
 		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
