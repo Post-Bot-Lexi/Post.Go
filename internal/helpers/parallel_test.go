@@ -57,7 +57,7 @@ func (r *barrierRemote) Inbox(ctx context.Context, bot string) ([]session.Post, 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.clicks[bot] {
-		return []session.Post{{ID: 4, ReplyTo: 3, Text: "Anime links completed: 2/2"}}, nil
+		return []session.Post{{ID: 4, ReplyTo: 3, ReplyTo: 3, Text: "Anime links completed: 2/2"}}, nil
 	}
 	return []session.Post{{ID: 3, Text: "Files added: 2", Generate: []byte("go")}}, nil
 }
