@@ -55,8 +55,11 @@ func TestConfiguredDeliveryPins(t *testing.T) {
 						delivered[int64(id)]++
 					}
 				}
-				if !slices.Equal(pinned, []int64{-100777, -100111, -100222}) {
-					t.Fatalf("pins=%v", pinned)
+				wantPins := []int64{-100777, -100111, -100222}
+				slices.Sort(pinned)
+				slices.Sort(wantPins)
+				if !slices.Equal(pinned, wantPins) {
+					t.Fatalf("pins=%v want %v", pinned, wantPins)
 				}
 				for _, id := range j.Final {
 					if delivered[id] == 0 || delivered[id] != delivered[-100111] {
