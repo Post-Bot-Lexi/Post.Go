@@ -71,6 +71,7 @@ func completedCurrentBatch(post session.Post, panelID int64, expected int) bool 
 	parts := complete.FindStringSubmatch(post.Text)
 	return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(expected)
 }
+
 var deep = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.)?t\.me/([a-z0-9_]+)\?start=([a-z0-9_-]{1,64})$`)
 var urlText = regexp.MustCompile(`(?i)(?:https?://|tg://|(?:www\.)?t\.me/)[^\s<>]+`)
 var ErrTimeout = errors.New("File Bot response timeout")
