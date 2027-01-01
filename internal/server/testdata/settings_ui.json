@@ -1003,11 +1003,11 @@
     ]
   },
   "as:f:3:1": {
-    "text": "Sᴇᴀsᴏɴ sᴛᴀʀᴛᴇʀs\n\nA saved starter is sent before the matching season details. Seasons without a saved starter are skipped.\nNo season starters are saved.",
+    "text": "Sᴇᴀꜱᴏɴ ꜱᴛᴀʀᴛᴇʀꜱ\n\nConfigure Before Season Details first to unlock season-specific starter messages. Saved starters remain stored but will not be sent until this message is configured.",
     "rows": [
       [
         [
-          "✚ ᴀᴅᴅ sᴛᴀʀᴛᴇʀ",
+          "ᴄᴏɴғɪɢᴜʀᴇ ʙᴇғᴏʀᴇ ꜱᴇᴀꜱᴏɴ ᴅᴇᴛᴀɪʟꜱ",
           ""
         ]
       ],
@@ -1529,7 +1529,7 @@
     ]
   },
   "as:g:8": {
-    "text": "Dᴇʟɪᴠᴇʀʏ\n\nStarting at episode 1\nSeason heading → Original Season Details\n\nEach episode in order\nEpisode heading → Poster with 480p → 720p → 1080p buttons",
+    "text": "Dᴇʟɪᴠᴇʀʏ\n\nSeason start\nSeason heading → Original Season Details\n\nEach delivered episode\nEpisode heading → Poster with 480p → 720p → 1080p buttons\n\nAfter Final Episode (when the delivered range reaches the Season Details episode total)",
     "rows": [
       [
         [
