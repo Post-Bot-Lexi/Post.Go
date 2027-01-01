@@ -50,33 +50,131 @@ func (x *execution) blockScan(reason string, ids ...int64) bool {
 	return false
 }
 
-// Explain a rejected range without changing scan acceptance or mapping.
-func (x *execution) explainScan(l auto.Labels, keys []string, err error) bool {
-	c := &x.c
-	seen := map[auto.Slot]int64{}
-	season := 0
-	blank := !slices.ContainsFunc(c.Sources, func(src auto.Source) bool { return strings.TrimSpace(src.Caption) != "" })
-	for _, src := range c.Sources {
-		if blank {
-			break
-		}
-		slot, n := l.Parse(src.Caption)
-		switch {
-		case l.QualityConflict(src.Caption):
-			return x.blockScan("Conflicting quality labels. Check the caption.", src.ID)
-		case slot.Episode <= 0:
-			return x.blockScan("Episode number missing or ambiguous. Check the caption.", src.ID)
-		case !slices.Contains(keys, slot.Quality):
-			return x.blockScan("Quality missing, ambiguous or not enabled. Expected "+strings.Join(keys, ", ")+".", src.ID)
-		case season > 0 && n > 0 && season != n:
-			return x.blockScan(fmt.Sprintf("Season mismatch. Expected %d, found %d.", season, n), src.ID)
-		case seen[slot] != 0:
-			return x.blockScan(fmt.Sprintf("Duplicate episode %02d · quality %s. Check both messages.", slot.Episode, slot.Quality), seen[slot], src.ID)
-		}
-		season = max(season, n)
-		seen[slot] = src.ID
+// compactScanIDs keeps a complete error report readable when adjacent source IDs fail.
+func compactScanIDs(ids []int64) string {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 {
+		return ""
 	}
-	return x.blockScan(err.Error())
+	var parts []string
+	first, last := ids[0], ids[0]
+	appendRange := func() {
+		if first == last {
+			parts = append(parts, fmt.Sprint(first))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d–%d", first, last))
+		}
+	}
+	for _, id := range ids[1:] {
+		if id == last+1 {
+			last = id
+			continue
+		}
+		appendRange()
+		first, last = id, id
+	}
+	appendRange()
+	return strings.Join(parts, ", ")
+}
+
+// scanCaptionIssueReport examines every source caption and groups all detected
+// problems by reason. It does not alter acceptance, ordering, or source mapping.
+func scanCaptionIssueReport(l auto.Labels, keys []string, sources []auto.Source, expectedSeason, total int) (string, []int64) {
+	if len(sources) == 0 {
+		return "", nil
+	}
+	blank := !slices.ContainsFunc(sources, func(src auto.Source) bool {
+		return strings.TrimSpace(src.Caption) != ""
+	})
+	if blank {
+		return "", nil
+	}
+
+	byID := make(map[int64]map[string]bool)
+	grouped := make(map[string][]int64)
+	var reasons []string
+	add := func(id int64, reason string) {
+		if id <= 0 {
+			return
+		}
+		if byID[id] == nil {
+			byID[id] = make(map[string]bool)
+		}
+		if byID[id][reason] {
+			return
+		}
+		byID[id][reason] = true
+		if _, exists := grouped[reason]; !exists {
+			reasons = append(reasons, reason)
+		}
+		grouped[reason] = append(grouped[reason], id)
+	}
+
+	detectedSeason := expectedSeason
+	seen := make(map[auto.Slot]int64)
+	for _, src := range sources {
+		slot, season := l.Parse(src.Caption)
+		qualityConflict := l.QualityConflict(src.Caption)
+
+		if qualityConflict {
+			add(src.ID, "Conflicting quality labels. Check the caption.")
+		}
+		if slot.Episode <= 0 {
+			add(src.ID, "Episode number missing or ambiguous. Check the caption.")
+		}
+		if !qualityConflict && !slices.Contains(keys, slot.Quality) {
+			add(src.ID, "Quality missing, ambiguous or not enabled. Expected "+strings.Join(keys, ", ")+".")
+		}
+		if season < 0 {
+			add(src.ID, "Conflicting season labels. Check the caption.")
+		} else if season > 0 {
+			if detectedSeason > 0 && season != detectedSeason {
+				add(src.ID, fmt.Sprintf("Season mismatch. Expected %d, found %d.", detectedSeason, season))
+			} else if detectedSeason == 0 {
+				detectedSeason = season
+			}
+		}
+		if total > 0 && slot.Episode > total {
+			add(src.ID, fmt.Sprintf("Episode %d exceeds the declared total of %d.", slot.Episode, total))
+		}
+
+		if slot.Episode > 0 && !qualityConflict && slices.Contains(keys, slot.Quality) {
+			if previous := seen[slot]; previous != 0 {
+				reason := fmt.Sprintf("Duplicate episode %02d · quality %s. Check both messages.", slot.Episode, slot.Quality)
+				add(previous, reason)
+				add(src.ID, reason)
+			} else {
+				seen[slot] = src.ID
+			}
+		}
+	}
+	if len(reasons) == 0 {
+		return "", nil
+	}
+
+	var lines []string
+	for _, reason := range reasons {
+		lines = append(lines, "• "+reason+" — "+compactScanIDs(grouped[reason]))
+	}
+	var ids []int64
+	for _, src := range sources {
+		if len(byID[src.ID]) > 0 && !slices.Contains(ids, src.ID) {
+			ids = append(ids, src.ID)
+		}
+	}
+	report := fmt.Sprintf("Caption checks finished for the complete range. Found errors in %d source message(s):\n%s", len(ids), strings.Join(lines, "\n"))
+	return report, ids
+}
+
+// Explain a rejected range only after every source caption has been checked.
+func (x *execution) explainScan(l auto.Labels, keys []string, err error) bool {
+	report, ids := scanCaptionIssueReport(l, keys, x.c.Sources, 0, 0)
+	if report == "" {
+		report = err.Error()
+	}
+	return x.blockScan(report, ids...)
 }
 
 // Keep the replacement in the same durable checkpoint as the scan. A

@@ -243,3 +243,38 @@ func TestCompactEPVariants(t *testing.T) {
 		}
 	}
 }
+
+
+func TestUserPluralEpisodesCaptionRange(t *testing.T) {
+	var src []Source
+	qualities := []string{"480", "720", "1080"}
+	for episode := 1; episode <= 12; episode++ {
+		for _, quality := range qualities {
+			var caption string
+			if episode <= 2 {
+				caption = fmt.Sprintf("**╭━━━━━━━━━━━━━━━➣**\n**┣⪼ Season: 01**\n**┣⪼ Episodes: %02d**\n**┣⪼ Quality : %sp**\n**┣⪼ Audio : Hindi Official**\n**╰━━━━━━━━━━━━━━━➣**\n**POWERED BY :-**\n@NEW_ANIMES_HINDI_DUBBEDS", episode, quality)
+			} else {
+				caption = fmt.Sprintf("**╭━━━━━━━━━━━━━━━➣**\n**┣⪼ 𝖲𝖾𝖺𝗌𝗈𝗇: 01**\n**┣⪼ 𝖤ᴘɪ𝗌ᴏᴅᴇ𝗌: %02d**\n**┣⪼ 𝖰ᴜᴀʟɪᴛʏ : %sp**\n**┣⪼ 𝖠ᴜᴅ𝗂𝗈 : 𝖧𝗂𝗇𝖽𝗂 𝖮𝖿𝖿𝗂𝖼𝗂𝖺𝗅**\n**╰━━━━━━━━━━━━━━━➣**\n**❑ 𝖯𝖮𝖶𝖤𝖱𝖤𝖣 𝖡𝖸 :-**\n@NEW_ANIMES_HINDI_DUBBEDS", episode, quality)
+			}
+			src = append(src, Source{Chat: -1003903950735, ID: int64(22709 + len(src)), Caption: caption})
+		}
+	}
+
+	items, err := ScanBatches(src, 1, 12, qualities, 16, 4)
+	if err != nil {
+		t.Fatalf("the complete source range should scan: %v", err)
+	}
+	if len(items) != 36 {
+		t.Fatalf("got %d items, want 36", len(items))
+	}
+	for i, item := range items {
+		wantEpisode := i/len(qualities) + 1
+		wantQuality := qualities[i%len(qualities)]
+		if item.Slot != (Slot{Episode: wantEpisode, Quality: wantQuality}) {
+			t.Fatalf("item %d: got %+v, want episode %d quality %s", i, item.Slot, wantEpisode, wantQuality)
+		}
+	}
+	if items[0].ID != 22709 || items[len(items)-1].ID != 22744 {
+		t.Fatalf("unexpected source range: %d–%d", items[0].ID, items[len(items)-1].ID)
+	}
+}

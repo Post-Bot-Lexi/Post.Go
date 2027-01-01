@@ -139,3 +139,53 @@ func TestUpdateBlockedSourceRange(t *testing.T) {
 		t.Fatal(files)
 	}
 }
+
+
+func TestScanReportsAllCaptionErrorsTogether(t *testing.T) {
+	h := newNative(t)
+	h.command("/auto")
+	h.rangeTask("auto", 100)
+	original := h.Client.Transport
+	h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/forwardMessage") {
+			return original.RoundTrip(r)
+		}
+		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		var p M
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		switch p["message_id"] {
+		case float64(101):
+			return controlResponse(`{"ok":true,"result":{"message_id":901,"video":{"file_id":"bad-episode"},"caption":"720p"}}`), nil
+		case float64(102):
+			return controlResponse(`{"ok":true,"result":{"message_id":902,"video":{"file_id":"bad-quality"},"caption":"Episode 01"}}`), nil
+		default:
+			return original.RoundTrip(r)
+		}
+	})
+
+	h.tap("start")
+	for range 12 {
+		if h.inbox().FindOne(t.Context(), M{"state": "awaiting"}).Err() == nil {
+			break
+		}
+		h.advance()
+	}
+	c := h.paused()
+	for _, want := range []string{
+		"Caption checks finished for the complete range",
+		"Episode number missing or ambiguous",
+		"Quality missing, ambiguous or not enabled",
+		"Message 101",
+		"Message 102",
+	} {
+		if !strings.Contains(c.ScanNotice, want) {
+			t.Fatalf("combined report omitted %q: %s", want, c.ScanNotice)
+		}
+	}
+	if len(c.ScanCopies) != 2 || h.videos != 0 {
+		t.Fatalf("expected both bad sources to be reported before delivery: copies=%v videos=%d", c.ScanCopies, h.videos)
+	}
+}

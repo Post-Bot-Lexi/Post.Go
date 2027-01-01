@@ -137,21 +137,16 @@ func (x *execution) validateAuto() bool {
 	if err := checkSeriesSources(c.Sources); err != nil {
 		return x.blockScan(err.Error(), conflictIDs(err)...)
 	}
+	if season < 0 {
+		return x.blockScan("Conflicting season labels in season details.")
+	}
 	for _, src := range c.Sources {
-		slot, n := labels.Parse(src.Caption)
-		if season < 0 || n < 0 || season > 0 && n > 0 && season != n || total > 0 && slot.Episode > total {
-			if slot.Episode > total && total > 0 {
-				return x.blockScan(fmt.Sprintf("Episode %d exceeds the declared total of %d.", slot.Episode, total), src.ID)
-			}
-			if n < 0 || season < 0 {
-				return x.blockScan("Conflicting season labels.", src.ID)
-			}
-			return x.blockScan(fmt.Sprintf("Season mismatch. Expected %d, found %d.", season, n), src.ID)
-		}
+		slot, _ := labels.Parse(src.Caption)
 		if slot.Episode > 0 && (first == 0 || slot.Episode < first) {
 			first = slot.Episode
 		}
 	}
+
 	filtered := x.q.Kind == "auto" && c.Gap && c.KnownNonVideos > 0 && c.ScanGap == 0 && int64(len(c.Sources))+c.KnownNonVideos == x.j.Last-x.j.First+1
 	if c.Gap && first == 0 {
 		complete := total > 0 && len(c.Sources)/len(keys) == total && len(c.Sources)%len(keys) == 0
@@ -163,6 +158,9 @@ func (x *execution) validateAuto() bool {
 		}
 	}
 	c.Offset = max(0, first-1)
+	if report, ids := scanCaptionIssueReport(labels, keys, c.Sources, season, total); report != "" {
+		return x.blockScan(report, ids...)
+	}
 	f := x.q.Config.Format
 	scan := labels.ScanBatches
 	if filtered {
