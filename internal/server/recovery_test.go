@@ -29,6 +29,45 @@ func (h *nativeTest) paused() deliveryCursor {
 	}
 	return row.Progress
 }
+func TestPendingFileBotBatchCannotBeSkipped(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	const active = int64(9001)
+	const mid = int64(9002)
+	progress := deliveryCursor{
+		Job: 0, Phase: "helpers", Nonce: "pending-helper-batch",
+		Progress: helpers.Progress{Groups: []helpers.Allocation{{Bot: "FileBot", Started: true}}},
+	}
+	panel := progress.recoveryPanel(7, mid, "")
+	rows := panel["reply_markup"].(M)["inline_keyboard"].([][]M)
+	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0]["callback_data"] != "job:recover:pending-helper-batch:resume" {
+		t.Fatalf("pending helper panel exposed a task-switch action: %#v", rows)
+	}
+	key := fmt.Sprintf("%d:%d", h.Bot, active)
+	if _, err := h.inbox().InsertOne(ctx, M{
+		"_id": key, "bot": h.Bot, "user": int64(7), "state": "awaiting",
+		"progress": progress,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := &workQueue{Kind: "auto", Step: "running", Active: active, Jobs: []jobInput{{Mid: mid}}}
+	cb := &Callback{ID: "pending-skip", Data: "job:recover:pending-helper-batch:skip"}
+	cb.Message.ID = mid
+	cb.Message.From.ID = h.Bot
+	h.Server.recoveryAction(ctx, Entry{Key: "unrelated", User: 7, Bot: h.Bot, Seq: 77}, q, cb)
+
+	var saved struct {
+		State    string
+		Progress deliveryCursor
+	}
+	if err := h.inbox().FindOne(ctx, M{"_id": key}).Decode(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.State != "awaiting" || saved.Progress.Phase != "helpers" || saved.Progress.Page != "" || saved.Progress.Nonce != progress.Nonce {
+		t.Fatalf("replayed Skip callback changed a pending File Bot batch: %#v", saved)
+	}
+}
+
 func TestRecoveryActions(t *testing.T) {
 	for _, op := range []string{"resume", "check", "range", "regen", "skip"} {
 		t.Run(op, func(t *testing.T) {
