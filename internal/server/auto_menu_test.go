@@ -198,7 +198,7 @@ func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.command("/auto_settings")
+	h.command("/settings")
 	mid := h.ui().Mid
 	_, locked, err := h.Server.autoMenu(ctx, 7, mid, "as:f:SeasonStarters", nil)
 	if err != nil {
