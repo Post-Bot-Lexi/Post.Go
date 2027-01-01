@@ -157,3 +157,86 @@ func TestAutoDeletedPrivatePrompt(t *testing.T) {
 		t.Fatal(h.calls)
 	}
 }
+
+func TestFileBotLeaseReleasedOnPreflightFailure(t *testing.T) {
+	h := newNative(t)
+	bad := &execution{
+		s: h.Server, ctx: t.Context(),
+		v: Entry{Key: "bad-preflight", User: 7, Seq: 1},
+		q: &workQueue{Kind: "auto"},
+	}
+	if err := bad.links(); err == nil || !strings.Contains(err.Error(), "missing processing chat") {
+		t.Fatalf("preflight error = %v", err)
+	}
+	next := &execution{
+		s: h.Server, ctx: t.Context(),
+		v: Entry{Key: "next-task", User: 8, Seq: 2},
+		q: &workQueue{Kind: "auto"},
+	}
+	if err := next.acquireFileBotLease(); err != nil {
+		t.Fatalf("preflight failure leaked the shared File Bot lease: %v", err)
+	}
+	if err := next.releaseFileBotLease(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFileBotLeaseStaysHeldAcrossIncompleteBatchAndReleasesOnResume(t *testing.T) {
+	h := newNative(t)
+	ctx := t.Context()
+	for _, key := range []string{"batch-owner", "waiting-task"} {
+		if _, err := h.inbox().InsertOne(ctx, M{"_id": key, "state": "sending"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage := 0
+	h.Server.collectLinks = func(_ context.Context, _ helpers.Config, cursor *deliveryCursor, save helpers.Save) error {
+		stage++
+		if stage == 1 {
+			cursor.Progress = helpers.Progress{Groups: []helpers.Allocation{{Bot: "FileBot", Started: true}}}
+			if err := save(cursor.Progress); err != nil {
+				return err
+			}
+			return errors.New("File Bot completion is still pending")
+		}
+		cursor.Progress = helpers.Progress{Groups: []helpers.Allocation{{Bot: "FileBot", Complete: true}}}
+		return save(cursor.Progress)
+	}
+	makeExecution := func(key string, user, seq int64) *execution {
+		return &execution{
+			s: h.Server, ctx: ctx,
+			v: Entry{Key: key, User: user, Seq: seq},
+			q: &workQueue{Kind: "auto", Config: taskSettings{
+				Processing: []int64{-100111},
+				Final: []int64{-100222},
+				Links: -100333,
+				Helpers: []string{"FileBot"},
+				Format: episodeFormat{Qualities: []quality{defaultQuality("480", "480p")}},
+			}},
+			j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\\nSeason: 02\\nEpisodes: 12"})},
+		}
+	}
+	owner := makeExecution("batch-owner", 7, 1)
+	if err := owner.links(); err == nil || !strings.Contains(err.Error(), "completion is still pending") {
+		t.Fatalf("incomplete batch returned %v", err)
+	}
+	waiting := makeExecution("waiting-task", 8, 2)
+	if err := waiting.links(); !errors.Is(err, errFileBotBatchBusy) {
+		t.Fatalf("next range entered File Bots before completion: %v", err)
+	}
+	if stage != 1 {
+		t.Fatalf("File Bot collector ran %d times before resuming owner", stage)
+	}
+	if err := owner.links(); err != nil {
+		t.Fatalf("same task could not resume its own batch: %v", err)
+	}
+	if stage != 2 {
+		t.Fatalf("resume launched an unexpected second batch: calls=%d", stage)
+	}
+	if err := waiting.links(); err != nil {
+		t.Fatalf("next task remained blocked after previous batch completed: %v", err)
+	}
+	if stage != 3 {
+		t.Fatalf("next task did not run after completion: calls=%d", stage)
+	}
+}
