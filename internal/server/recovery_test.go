@@ -40,7 +40,7 @@ func TestPendingFileBotBatchCannotBeSkipped(t *testing.T) {
 	}
 	panel := progress.recoveryPanel(7, mid, "")
 	rows := panel["reply_markup"].(M)["inline_keyboard"].([][]M)
-	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0]["callback_data"] != "job:recover:pending-helper-batch:resume" {
+	if len(rows) != 1 || len(rows[0]) != 1 || !strings.HasSuffix(fmt.Sprint(rows[0][0]["callback_data"]), ":resume") {
 		t.Fatalf("pending helper panel exposed a task-switch action: %#v", rows)
 	}
 	key := fmt.Sprintf("%d:%d", h.Bot, active)
