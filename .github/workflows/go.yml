@@ -25,7 +25,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go mod download && go mod verify
-      - run: test -z "$(gofmt -l cmd internal)"
+      - name: Check Go formatting
+        run: |
+          files="$(gofmt -l cmd internal)"
+          if [ -n "$files" ]; then
+            printf '%s\\n' "$files"
+            exit 1
+          fi
       - run: go vet ./...
       - run: go test -count=1 -v ./...
       - run: go test -race ./...
