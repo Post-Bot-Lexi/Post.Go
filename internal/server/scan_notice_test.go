@@ -2,12 +2,15 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 )
 
 func TestScanNoticeAndRescan(t *testing.T) {
@@ -195,6 +198,18 @@ func TestAutoScansEpisodeEPrefixQualityBlocks(t *testing.T) {
 	const sourceChat int64 = -1003903950735
 	const firstID int64 = 23162
 	const lastID int64 = firstID + 35
+
+	// The default native fixture only accepts a single three-quality episode.
+	// This source range intentionally has 36 items, so accept arbitrary batches.
+	h.collectLinks = func(_ context.Context, cfg helpers.Config, c *deliveryCursor, save helpers.Save) error {
+		for _, item := range cfg.Items {
+			c.Links = append(c.Links, helpers.Link{
+				Source: item.ID,
+				URL:    fmt.Sprintf("https://t.me/FileBot?start=%d", item.ID),
+			})
+		}
+		return save(helpers.Progress{Assigned: true})
+	}
 
 	h.dispatch(M{"forward_origin": M{
 		"type":       "channel",
