@@ -135,7 +135,7 @@ func TestSeasonStarterRequiresBeforeSeasonDetails(t *testing.T) {
 		q: &workQueue{Kind: "auto", Config: taskSettings{Format: episodeFormat{
 			SeasonStarters: []seasonStarter{{Season: 2, Item: item}},
 		}}},
-		j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\\nSeason: 02\\nEpisodes: 12"})},
+		j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\nSeason: 02\nEpisodes: 12"})},
 	}
 	if got := x.seasonStarter(); got != nil {
 		t.Fatalf("starter remained active without Before Season Details: %#v", got)
@@ -153,7 +153,7 @@ func TestSeasonStarterRequiresBeforeSeasonDetails(t *testing.T) {
 		q: &workQueue{Kind: "auto", Config: taskSettings{Format: episodeFormat{
 			SeasonStarters: []seasonStarter{{Season: 2, Item: item}},
 		}}},
-		j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\\nSeason: 02\\nEpisodes: 12"})},
+		j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\nSeason: 02\nEpisodes: 12"})},
 	}
 	if got := x.seasonStarter(); got != nil {
 		t.Fatalf("starter remained active without Before Season Details: %#v", got)
