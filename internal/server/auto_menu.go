@@ -251,11 +251,16 @@ func autoField(c taskSettings, k string) (string, settingRows) {
 			rows.add("Preview", "as:preview:"+k)
 		}
 	case []seasonStarter:
-		body = "A saved starter is sent before the matching season details. Seasons without a saved starter are skipped."
-		if len(x) == 0 {
-			body += "\nNo season starters are saved."
+		if c.Format.BeforeSeason == nil {
+			body = "Configure Before Season Details first to unlock season-specific starter messages. Saved starters remain stored but will not be sent until this message is configured."
+			rows.add("Configure Before Season Details", "as:f:BeforeSeason")
+		} else {
+			body = "A saved starter is sent before the matching season details. Seasons without a saved starter are skipped."
+			if len(x) == 0 {
+				body += "\nNo season starters are saved."
+			}
+			rows.add("✚ Add Starter", "as:starter_add")
 		}
-		rows.add("✚ Add Starter", "as:starter_add")
 		for _, starter := range x {
 			label := fmt.Sprintf("Season %02d · %s", starter.Season, strings.Title(strings.ReplaceAll(starter.Item.Kind, "_", " ")))
 			rows = append(rows, []M{button("Replace "+label, fmt.Sprintf("as:starter_replace:%d", starter.Season)), button("Remove "+label, fmt.Sprintf("as:starter_remove:%d", starter.Season))})
@@ -485,6 +490,10 @@ func (s *Server) autoMenu(ctx context.Context, uid, mid int64, a string, m *Mess
 	candidate := c
 	title := "Review changes"
 	confirm := op == "remove" || op == "defaults"
+	if (op == "starter_add" || op == "starter_replace" || op == "starter_season" || op == "starter_message") && c.Format.BeforeSeason == nil {
+		back("as:f:SeasonStarters")
+		return show("Season Starters", "Configure Before Season Details first to unlock season-specific starter messages. Saved starters remain stored but will not be sent until this message is configured.", rows)
+	}
 	switch op {
 	case "starter_add":
 		flow.Step = "as:starter_season"
