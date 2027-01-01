@@ -16,11 +16,11 @@ func TestFileBotLeaseSerializesTasksAndExpiresSafely(t *testing.T) {
 	h := newNative(t)
 	makeExecution := func(key string, user int64, job int) *execution {
 		return &execution{
-			s: h.Server,
+			s:   h.Server,
 			ctx: t.Context(),
-			v: Entry{Key: key, User: user, Seq: int64(job + 1)},
-			q: &workQueue{Kind: "auto"},
-			c: deliveryCursor{Job: job},
+			v:   Entry{Key: key, User: user, Seq: int64(job + 1)},
+			q:   &workQueue{Kind: "auto"},
+			c:   deliveryCursor{Job: job},
 		}
 	}
 	first := makeExecution("first-task", 7, 0)
