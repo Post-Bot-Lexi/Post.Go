@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,6 +9,54 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestFileBotLeaseSerializesTasksAndExpiresSafely(t *testing.T) {
+	h := newNative(t)
+	makeExecution := func(key string, user int64, job int) *execution {
+		return &execution{
+			s: h.Server,
+			ctx: t.Context(),
+			v: Entry{Key: key, User: user, Seq: int64(job + 1)},
+			q: &workQueue{Kind: "auto"},
+			c: deliveryCursor{Job: job},
+		}
+	}
+	first := makeExecution("first-task", 7, 0)
+	second := makeExecution("second-task", 8, 0)
+	if err := first.acquireFileBotLease(); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.links(); !errors.Is(err, errFileBotBatchBusy) {
+		t.Fatalf("second task was allowed to start while the first batch was pending: %v", err)
+	}
+	if err := first.renewFileBotLease(helpers.Progress{Groups: []helpers.Allocation{{Bot: "FileBot", Started: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.releaseFileBotLease(); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.acquireFileBotLease(); err != nil {
+		t.Fatalf("second task could not acquire a completed batch lease: %v", err)
+	}
+	if err := second.releaseFileBotLease(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A crashed process cannot hold the lease forever. Reclaim only after the
+	// conservative expiry window, never while the previous batch is fresh.
+	if err := first.acquireFileBotLease(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.Collection("go_helper_leases_v1").UpdateOne(t.Context(),
+		M{"_id": h.Server.Bot, "owner": first.fileBotLeaseOwner()},
+		M{"$set": M{"expires_at": time.Now().Add(-time.Second)}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.acquireFileBotLease(); err != nil {
+		t.Fatalf("expired lease was not safely reclaimed: %v", err)
+	}
+}
 
 func TestFileBotLimitTen(t *testing.T) {
 	var names []string
