@@ -34,7 +34,7 @@ func (f *fake) Range(_ context.Context, channel, first, last int64) ([]session.P
 func (f *fake) Command(context.Context, string, string, int64) error { f.started++; return nil }
 func (f *fake) Inbox(context.Context, string) ([]session.Post, error) {
 	if f.clicks > 0 {
-		return []session.Post{{ID: 4, Text: "Anime links completed: 2/2"}}, nil
+		return []session.Post{{ID: 4, ReplyTo: 3, Text: "Anime links completed: 2/2"}}, nil
 	}
 	if len(f.sent) > 0 {
 		return []session.Post{{ID: 3, Text: fmt.Sprintf("Files added: %d", len(f.sent)), Generate: []byte("go")}}, nil
@@ -177,11 +177,20 @@ func (r *batchBoundaryRemote) Command(context.Context, string, string, int64) er
 	defer r.mu.Unlock()
 	r.commands++
 	// A delayed completion from the previous File Bot batch arrives after
-	// the new /anime prompt, but before this batch's Files Added panel.
+	// this batch's Generate panel, with the same count but no reply reference.
 	r.nextID++
 	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Send me the anime episode"})
+	var panelID int64
+	for _, post := range r.posts {
+		if len(post.Generate) > 0 {
+			panelID = post.ID
+		}
+	}
+	if panelID <= 0 {
+		panic("current File Bot panel not found")
+	}
 	r.nextID++
-	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Anime links completed: 1/1"})
+	r.posts = append(r.posts, session.Post{ID: r.nextID, ReplyTo: panelID, Text: "Anime links completed: 1/1"})
 	return nil
 }
 
@@ -196,7 +205,12 @@ func (r *batchBoundaryRemote) Forward(context.Context, int64, int64, string, int
 	defer r.mu.Unlock()
 	r.forwards++
 	r.nextID++
-	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Files added: 1", Generate: []byte("generate")})
+	panelID := r.nextID
+	r.posts = append(r.posts, session.Post{ID: panelID, Text: "Files added: 1", Generate: []byte("generate")})
+	// This stale completion is newer than the current panel, but belongs to
+	// the previous batch. Matching only its count and message ID is unsafe.
+	r.nextID++
+	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Anime links completed: 1/1"})
 	return nil
 }
 
