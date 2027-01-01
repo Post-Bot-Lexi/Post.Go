@@ -209,10 +209,10 @@ func TestFileBotLeaseStaysHeldAcrossIncompleteBatchAndReleasesOnResume(t *testin
 			v: Entry{Key: key, User: user, Seq: seq},
 			q: &workQueue{Kind: "auto", Config: taskSettings{
 				Processing: []int64{-100111},
-				Final: []int64{-100222},
-				Links: -100333,
-				Helpers: []string{"FileBot"},
-				Format: episodeFormat{Qualities: []quality{defaultQuality("480", "480p")}},
+				Final:      []int64{-100222},
+				Links:      -100333,
+				Helpers:    []string{"FileBot"},
+				Format:     episodeFormat{Qualities: []quality{defaultQuality("480", "480p")}},
 			}},
 			j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\\nSeason: 02\\nEpisodes: 12"})},
 		}
