@@ -224,12 +224,9 @@ func (c Config) assign(p *Progress) error {
 func (c Config) startHelpers(parent context.Context, r Remote, p *Progress, save Save) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	defer func() {
-		// If a checkpoint cannot be committed, stop any still-running command
-		// workers before returning. A peer's own command failure does not cancel
-		// its siblings; it is accumulated and reported after all replies settle.
-	}()
 
+	// If a checkpoint cannot be committed, stop any still-running command
+	// workers. A peer's own failure does not cancel its siblings.
 	type result struct {
 		index      int
 		prompt     session.Post
