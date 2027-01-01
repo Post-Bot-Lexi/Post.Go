@@ -51,7 +51,7 @@ type Allocation struct {
 	Before                              int64
 	Indices                             []int
 	Count                               int
-	CommandID, Pending, PanelID          int64
+	CommandID, Pending, PanelID         int64
 	Prompt, Skipped, Launched, Complete bool
 }
 type Progress struct {
