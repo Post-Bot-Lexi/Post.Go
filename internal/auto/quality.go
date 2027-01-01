@@ -33,8 +33,8 @@ func correctedQuality(q string) string {
 }
 
 var barePixels = regexp.MustCompile(`\b[0-9]{3,4}\b`)
-var qualityPrefix = regexp.MustCompile(`\bquality[ \t:=-]*$`)
-var episodePrefix = regexp.MustCompile(`(?:\b(?:episode|ep)[ :#._'-]*[0-9]{1,4}|\bs[0-9]{1,3}\s*e(?:p(?:isode)?)?\s*[0-9]{1,4})[ \t|:/–—-]+$`)
+var qualityPrefix = regexp.MustCompile("\\bquality[^a-z0-9\\n]*$")
+var episodePrefix = regexp.MustCompile("(?:\\b(?:episode|ep)[^a-z0-9\\n]*[0-9]{1,4}|\\bs[0-9]{1,3}\\s*e(?:p(?:isode)?)?\\s*[0-9]{1,4})[^a-z0-9\\n]+$")
 var qualityList = regexp.MustCompile(`^(?:[/,|+]\s*(?:\d{3,4}|4k)|[\[(]?(?:sd|hd|fhd|uhd)\b)`)
 var qualityTail = regexp.MustCompile(`^(?:\s*[\[(]?(?:sd|hd|fhd|uhd)[\])]?)?\s*$`)
 

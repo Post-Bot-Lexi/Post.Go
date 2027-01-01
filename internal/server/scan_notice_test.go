@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Post-Bot-Lexi/PostBot.go/internal/auto"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 )
 
@@ -276,4 +277,34 @@ func TestAutoScansEpisodeEPrefixQualityBlocks(t *testing.T) {
 	if h.videos != 36 {
 		t.Fatalf("delivered %d videos, want 36", h.videos)
 	}
+}
+
+func TestPremiumFontCaptionRangeHasNoAuditErrors(t *testing.T) {
+	qualities := []string{"480", "720", "1080"}
+	var sources []auto.Source
+	for episode := 1; episode <= 12; episode++ {
+		for _, quality := range qualities {
+			sources = append(sources, auto.Source{
+				Chat:    -1003903950735,
+				ID:      int64(23162 + len(sources)),
+				Caption: autoPremiumFontCaption(episode, quality),
+			})
+		}
+	}
+	report, ids := scanCaptionIssueReport(auto.Labels{}.ForEpisodeScan(), qualities, sources, 1, 12, false)
+	if report != "" || len(ids) != 0 {
+		t.Fatalf("premium-font range was rejected: ids=%v report=%s", ids, report)
+	}
+}
+
+func autoPremiumFontCaption(episode int, quality string) string {
+	return fmt.Sprintf(
+		"> **╭────────────────────⦿\n"+
+			"> ├ 📺єᴘɪꜱσᴅє ➛** ***%02d*** **(ꜱєᴧꜱση** ***01*****)\n"+
+			"> ├ 🔊ᴧᴜᴅɪσ ➛** ***ʜɪηᴅɪ*** #σꜰꜰɪᴄɪᴧʟ\n"+
+			"> **├ 🎥ǫᴜᴧʟɪᴛʏ ➛** ***%sp***\n"+
+			"> **├ 🌐&#91;** @TGUrlsHub **&amp;** @TGEliteHub **&#93;\n"+
+			"> ╰────────────────────⦿**",
+		episode, quality,
+	)
 }

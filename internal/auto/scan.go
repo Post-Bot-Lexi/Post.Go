@@ -27,14 +27,30 @@ type Item struct {
 
 func (s Slot) Heading() string { return fmt.Sprintf("Episode %02d", s.Episode) }
 
-var episode = regexp.MustCompile(`\b(?:(?:episodes?|ep)\s*(?:number|no\.?)?[:#._ '’‘\s-]*(?:e[\s:#._'-]*)?|s\d{1,3}\s*e(?:p(?:isode)?)?\s*)0*(\d{1,4})\b`)
-var season = regexp.MustCompile(`\b(?:season\s*(?:number|no\.?)?[:#=\s-]*|(?:episode|ep)[:#._ '’‘\s-]*\d+\s+s)(\d{1,3})\b`)
+var episode = regexp.MustCompile("(?m)\\b(?:(?:episodes?|ep)\\s*(?:number|no\\.?)?[^a-z0-9\\n]*(?:e[^a-z0-9\\n]*)?|s\\d{1,3}\\s*e(?:p(?:isode)?)?\\s*)0*(\\d{1,4})\\b")
+var season = regexp.MustCompile("(?m)\\b(?:season\\s*(?:number|no\\.?)?[^a-z0-9\\n]*|(?:episode|ep)[^a-z0-9\\n]*\\d{1,4}[^a-z0-9\\n]+s[^a-z0-9\\n]*)(\\d{1,3})\\b")
 var parentheticalSeason = regexp.MustCompile(`[\[(]\s*s\s*0*(\d{1,3})\s*[\])]`)
 var shorthand = regexp.MustCompile(`\bs(\d{1,3})\s*e(?:p(?:isode)?)?\s*\d`)
 var resolution = regexp.MustCompile(`\b(?:\d{3,4}\s*[pрρϱᑭ🅿🅟]|4k)\b`)
-var field = regexp.MustCompile(`(?m)^[^\w\n]*quality[ \t]*[:=-][ \t]*(.*)$`)
+var field = regexp.MustCompile("(?m)^[^a-z0-9\\n]*quality[^a-z0-9\\n]*(.*)$")
 var alias = regexp.MustCompile(`\b(?:sd|hd|fhd|uhd|standard\s*definition|high\s*definition|full\s*hd|ultra\s*hd)\b`)
 var caps = []rune("ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡˣʏᴢ")
+
+var visualLetters = map[rune]rune{
+	// Greek and Cyrillic letters commonly substituted for Latin glyphs.
+	'α': 'a', 'а': 'a', 'β': 'b', 'в': 'b', 'ϲ': 'c', 'с': 'c',
+	'ε': 'e', 'е': 'e', 'ё': 'e', 'є': 'e', 'ҽ': 'e',
+	'ɡ': 'g', 'һ': 'h', 'і': 'i', 'ι': 'i', 'ј': 'j',
+	'κ': 'k', 'к': 'k', 'м': 'm', 'μ': 'm', 'η': 'n', 'п': 'n',
+	'о': 'o', 'ο': 'o', 'σ': 'o', 'ς': 'o', 'р': 'p', 'τ': 't',
+	'т': 't', 'υ': 'y', 'у': 'y', 'ν': 'v', 'χ': 'x',
+	'х': 'x', 'ζ': 'z', 'ѕ': 's',
+	// Small-cap lambda is used as a decorative "a" in several caption fonts.
+	'ᴧ': 'a',
+	// IPA/phonetic forms that are visually close to Latin letters.
+	'ɐ': 'a', 'ɑ': 'a', 'ɒ': 'o', 'ɵ': 'o', 'ɲ': 'n', 'ɳ': 'n',
+	'ŋ': 'n', 'ʃ': 's', 'ʂ': 's', 'ʋ': 'v', 'ʌ': 'v',
+}
 
 func fold(r rune) rune {
 	if strings.ContainsRune("рРρΡϱᑭ🅿🅟", r) {
@@ -54,12 +70,16 @@ func fold(r rune) rune {
 		}
 		return '0' + rune(n%10)
 	}
+	r = unicode.ToLower(r)
+	if latin, ok := visualLetters[r]; ok {
+		return latin
+	}
 	for i, c := range caps {
 		if c == r {
 			return 'a' + rune(i)
 		}
 	}
-	return unicode.ToLower(r)
+	return r
 }
 func number(re *regexp.Regexp, s string) int {
 	n := 0
