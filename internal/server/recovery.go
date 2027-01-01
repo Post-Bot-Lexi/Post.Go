@@ -90,7 +90,7 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 				rows = append(rows, []M{btn("Update Range", "source")})
 			}
 		}
-		if !helperPending {
+		if c.Phase != "helpers" {
 			rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
 		}
 	}
