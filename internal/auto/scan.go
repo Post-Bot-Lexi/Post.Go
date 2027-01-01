@@ -37,7 +37,30 @@ var alias = regexp.MustCompile(`\b(?:sd|hd|fhd|uhd|standard\s*definition|high\s*
 var caps = []rune("ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡˣʏᴢ")
 
 func fold(r rune) rune {
-	if strings.ContainsRune("рРρΡϱᑭ🅿🅟", r) {
+	// Decorative arrows are separators in captions such as 'Episode ➛ 01'.
+	if strings.ContainsRune("➛➜➝→➡⇒➞➟➠➤➥", r) {
+		return ' '
+	}
+	// Telegram captions often use mathematical alphabets, small capitals and
+	// Greek/Cyrillic lookalikes as decorative "fonts". NFKC handles the
+	// mathematical alphabets; keep an explicit, conservative table for the
+	// remaining glyphs that commonly replace ASCII letters in label words.
+	switch r {
+	case 'є', 'ԑ':
+		return 'e'
+	case 'σ', 'ο', 'о':
+		return 'o'
+	case 'η', 'н':
+		return 'n'
+	case 'ᴧ', 'λ':
+		return 'a'
+	case 'ǫ':
+		return 'q'
+	case 'ꜰ':
+		return 'f'
+	case 'ς':
+		return 's'
+	case 'р', 'Р', 'ρ', 'Ρ', 'ϱ', 'ᑭ', '🅿', '🅟':
 		return 'p'
 	}
 	if r < 128 {
