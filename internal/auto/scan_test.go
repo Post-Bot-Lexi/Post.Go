@@ -259,7 +259,7 @@ func TestUserPluralEpisodesCaptionRange(t *testing.T) {
 		}
 	}
 
-	items, err := ScanBatches(src, 1, 12, qualities, 16, 4)
+	items, err := (Labels{}).ScanBatches(src, 1, 12, qualities, 16, 4)
 	if err != nil {
 		t.Fatalf("the complete source range should scan: %v", err)
 	}
