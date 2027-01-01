@@ -905,6 +905,7 @@ func (x *execution) animeBeforeEpisode() bool {
 	}
 	c.Sent++
 	c.Target++
+	cursorTransitioned := false
 	if c.Target == len(targets) {
 		c.Target = 0
 		c.Phase = "deliver"
@@ -1288,15 +1289,18 @@ func (x *execution) deliver() bool {
 						c.Prepared = nil
 						pending = append(pending, *c)
 						if c.Job+1 < len(q.Jobs) {
-							*c = deliveryCursor{Job:c.Job+1,Prepared:pending}
+							*c = deliveryCursor{Job: c.Job + 1, Prepared: pending}
 						} else {
 							*c = pending[0]
 							c.Prepared = pending[1:]
 						}
+						// The cursor may now belong to the next queued job. Do not
+						// apply this job's episode-progress calculation to that cursor.
+						cursorTransitioned = true
 					}
 				}
 			}
-			if c.Index != n {
+			if !cursorTransitioned && c.Index != n {
 				if q.Kind == "auto" {
 					every := q.Config.Format.EpisodeProgress
 					if every <= 0 { every = 5 }
