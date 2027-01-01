@@ -63,6 +63,14 @@ type Save func(Progress) error
 
 var count = regexp.MustCompile(`(?i)files added\s*:\s*(\d+)`)
 var complete = regexp.MustCompile(`(?i)anime links completed\s*:\s*(\d+)\s*/\s*(\d+)`)
+
+func completedCurrentBatch(post session.Post, panelID int64, expected int) bool {
+	if panelID <= 0 || expected <= 0 || post.ID != panelID && post.ReplyTo != panelID {
+		return false
+	}
+	parts := complete.FindStringSubmatch(post.Text)
+	return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(expected)
+}
 var deep = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.)?t\.me/([a-z0-9_]+)\?start=([a-z0-9_-]{1,64})$`)
 var urlText = regexp.MustCompile(`(?i)(?:https?://|tg://|(?:www\.)?t\.me/)[^\s<>]+`)
 var ErrTimeout = errors.New("File Bot response timeout")
@@ -478,8 +486,10 @@ func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoi
 		return errors.New("missing File Bot batch panel checkpoint; verify links before continuing")
 	}
 	_, e := g.waitFrom(ctx, r, g.PanelID, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
-		parts := complete.FindStringSubmatch(post.Text)
-		return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(len(g.Indices))
+		// File Bots can either edit the Generate Links panel itself or send
+		// a separate completion reply. Ignore any unrelated delayed completion
+		// from a previous batch, even when its count happens to be identical.
+		return completedCurrentBatch(post, g.PanelID, len(g.Indices))
 	})
 	if e != nil {
 		return e
