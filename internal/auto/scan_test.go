@@ -317,3 +317,93 @@ func TestEpisodeDashEPrefixedQualityBlocks(t *testing.T) {
 		}
 	}
 }
+
+func premiumFontCaption(episode int, quality string) string {
+	return fmt.Sprintf(
+		"> **╭────────────────────⦿\n"+
+			"> ├ 📺єᴘɪꜱσᴅє ➛** ***%02d*** **(ꜱєᴧꜱση** ***01*****)\n"+
+			"> ├ 🔊ᴧᴜᴅɪσ ➛** ***ʜɪηᴅɪ*** #σꜰꜰɪᴄɪᴧʟ\n"+
+			"> **├ 🎥ǫᴜᴧʟɪᴛʏ ➛** ***%sp***\n"+
+			"> **├ 🌐&#91;** @TGUrlsHub **&amp;** @TGEliteHub **&#93;\n"+
+			"> ╰────────────────────⦿**",
+		episode, quality,
+	)
+}
+
+func TestPremiumFontCaptionRange(t *testing.T) {
+	labels := Labels{}.ForEpisodeScan()
+	qualities := []string{"480", "720", "1080"}
+	var sources []Source
+
+	for episode := 1; episode <= 12; episode++ {
+		for _, quality := range qualities {
+			caption := premiumFontCaption(episode, quality)
+			slot, season, conflict := labels.ParseEvidence(caption)
+			if conflict || slot != (Slot{Episode: episode, Quality: quality}) || season != 1 {
+				t.Fatalf("caption episode=%02d quality=%s parsed as %+v season=%d conflict=%v\n%s",
+					episode, quality, slot, season, conflict, caption)
+			}
+			sources = append(sources, Source{
+				Chat:    -1003903950735,
+				ID:      int64(23162 + len(sources)),
+				Caption: caption,
+			})
+		}
+	}
+
+	items, err := labels.ScanBatches(sources, 1, 12, qualities, 16, 4)
+	if err != nil {
+		t.Fatalf("premium-font source range should scan completely: %v", err)
+	}
+	if len(items) != 36 {
+		t.Fatalf("got %d items, want 36", len(items))
+	}
+	for i, item := range items {
+		want := Slot{Episode: i/len(qualities) + 1, Quality: qualities[i%len(qualities)]}
+		if item.Slot != want {
+			t.Fatalf("item %d: got %+v, want %+v", i, item.Slot, want)
+		}
+	}
+}
+
+func TestUnicodeFontVariants(t *testing.T) {
+	labels := Labels{}.ForEpisodeScan()
+	tests := []struct {
+		name    string
+		caption string
+		episode int
+		season  int
+		quality string
+	}{
+		{
+			name:    "Greek and Cyrillic lookalikes",
+			caption: "єᴘɪꜱσᴅє ➛ 01 (ꜱєᴧꜱση 01)\nǫᴜᴧʟɪᴛʏ ➛ 480p",
+			episode: 1, season: 1, quality: "480",
+		},
+		{
+			name:    "mathematical bold and Fraktur",
+			caption: "𝕰𝖕𝖎𝖘𝖔𝖉𝖊 ➛ 02 (𝕾𝖊𝖆𝖘𝖔𝖓 01)\n𝕼𝖚𝖆𝖑𝖎𝖙𝖞 ➛ 720𝖕",
+			episode: 2, season: 1, quality: "720",
+		},
+		{
+			name:    "fullwidth",
+			caption: "Ｅｐｉｓｏｄｅ ➛ ０３（Ｓｅａｓｏｎ ０１）\nＱｕａｌｉｔｙ ➛ １０８０ｐ",
+			episode: 3, season: 1, quality: "1080",
+		},
+		{
+			name:    "small capitals",
+			caption: "ᴇᴘɪꜱᴏᴅᴇ ➛ 04 (ꜱᴇᴀꜱᴏɴ 01)\nǫᴜᴀʟɪᴛʏ ➛ 480ᴘ",
+			episode: 4, season: 1, quality: "480",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			slot, season, conflict := labels.ParseEvidence(tt.caption)
+			want := Slot{Episode: tt.episode, Quality: tt.quality}
+			if conflict || slot != want || season != tt.season {
+				t.Fatalf("got %+v season=%d conflict=%v, want %+v season=%d",
+					slot, season, conflict, want, tt.season)
+			}
+		})
+	}
+}
