@@ -147,20 +147,4 @@ func TestSeasonStarterRequiresBeforeSeasonDetails(t *testing.T) {
 	}
 }
 
-func TestSeasonStarterRequiresBeforeSeasonDetails(t *testing.T) {
-	item := extraItem{Kind: "sticker", ID: "starterSticker"}
-	x := &execution{
-		q: &workQueue{Kind: "auto", Config: taskSettings{Format: episodeFormat{
-			SeasonStarters: []seasonStarter{{Season: 2, Item: item}},
-		}}},
-		j: jobInput{Cover: taskBody(&Message{Caption: "Night Sky\nSeason: 02\nEpisodes: 12"})},
-	}
-	if got := x.seasonStarter(); got != nil {
-		t.Fatalf("starter remained active without Before Season Details: %#v", got)
-	}
-	x.q.Config.Format.BeforeSeason = &extraItem{Kind: "text", Text: "Before {season}"}
-	got := x.seasonStarter()
-	if got == nil || got.ID != item.ID || got.Kind != item.Kind {
-		t.Fatalf("configured starter was not selected: %#v", got)
-	}
-}
+
