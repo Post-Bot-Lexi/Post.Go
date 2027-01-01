@@ -189,7 +189,7 @@ func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T)
 	starterFormat := episodeFormat{SeasonStarters: []seasonStarter{{
 		Season: 2, Item: extraItem{Kind: "sticker", ID: "savedStarter"},
 	}}}
-	starterData, err := json.Marshal(starterFormat)
+	starterData, err := json.Marshal(map[string]any{"SeasonStarters": starterFormat.SeasonStarters})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T)
 	}
 
 	starterFormat.BeforeSeason = &extraItem{Kind: "text", Text: "Before {season}"}
-	beforeData, err := json.Marshal(starterFormat)
+	beforeData, err := json.Marshal(map[string]any{"BeforeSeason": starterFormat.BeforeSeason})
 	if err != nil {
 		t.Fatal(err)
 	}
