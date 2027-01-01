@@ -54,7 +54,11 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 		body = "Send the first and last message IDs in the configured links channel, separated by a space. No new links will be generated."
 		rows = [][]M{back}
 	default:
-		if c.Phase == "scan_error" {
+		if c.Phase == "helpers" {
+			title = "File Bot batch pending"
+			body = "The current File Bot range has not been confirmed by every assigned bot. Resume checks the same saved Generate panel; the task cannot be skipped or replaced while a remote bot may still be processing this batch."
+			rows = [][]M{{btn("ʀᴇsᴜᴍᴇ & ᴄʜᴇᴄᴋ", "resume")}}
+		} else if c.Phase == "scan_error" {
 			title = "Auto · Scan blocked"
 			body = "Check the source videos, episode numbers and qualities. Retry this task after correcting the source, or skip it."
 			if c.Movie {
@@ -86,7 +90,9 @@ func (c *deliveryCursor) renderRecovery(uid, mid int64, note, nonce string) M {
 				rows = append(rows, []M{btn("Update Range", "source")})
 			}
 		}
-		rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
+		if c.Phase != "helpers" {
+			rows = append(rows, []M{btn("ꜱᴋɪᴘ ᴛʜɪꜱ ᴛᴀꜱᴋ", "skip")})
+		}
 	}
 	p := panel(uid, title, fmt.Sprintf("Task %d · %s%s", c.Job+1, note, body), rows...)
 	p["message_id"] = mid
@@ -117,6 +123,10 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 		return
 	}
 	links := c.Phase == "request_links"
+	helperPending := c.Phase == "helpers"
+	if helperPending && op != "resume" {
+		return
+	}
 	canScan := (c.Phase == "scan_error" || c.Phase == "validate") && c.Sent == 0 && len(c.Receipts) == 0
 	c.AutoScan = q.Kind == "auto"
 	resume := false
@@ -141,6 +151,9 @@ func (s *Server) recoveryAction(ctx context.Context, v Entry, q *workQueue, cb *
 		resume = true
 	case op == "retry" && c.Page == "" && canScan:
 		c = c.restartScan(c.SourceOverride)
+		resume = true
+	case op == "resume" && c.Page == "" && helperPending:
+		c.Phase = "helpers"
 		resume = true
 	case !links:
 		return

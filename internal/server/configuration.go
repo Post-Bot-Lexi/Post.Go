@@ -304,18 +304,24 @@ func (s *Server) autoSnapshot(ctx context.Context, d M, c *taskSettings) error {
 	if e := s.autoDefaults(ctx, c); e != nil {
 		return e
 	}
-	for _, field := range formatFields {
-		if raw, ok := d["go_format_"+field.key].(string); ok {
-			if err := json.Unmarshal([]byte(raw), &c.Format); err != nil {
-				return err
-			}
+	// The Auto editor persists the complete episodeFormat snapshot, not only
+	// fields exposed by the legacy format panel. Discover every stored native
+	// override so new fields (before messages, season starters and final extras)
+	// are not silently dropped when a new /auto queue is created.
+	formatKeys := make([]string, 0)
+	for key, value := range d {
+		if !strings.HasPrefix(key, "go_format_") {
+			continue
+		}
+		if _, ok := value.(string); ok {
+			formatKeys = append(formatKeys, key)
 		}
 	}
-	for _, k := range legacyFormatKeys {
-		if raw, ok := d["go_format_"+k].(string); ok {
-			if err := json.Unmarshal([]byte(raw), &c.Format); err != nil {
-				return err
-			}
+	slices.Sort(formatKeys)
+	for _, key := range formatKeys {
+		raw := d[key].(string)
+		if err := json.Unmarshal([]byte(raw), &c.Format); err != nil {
+			return fmt.Errorf("load Auto format override %s: %w", key, err)
 		}
 	}
 	changes := M{}

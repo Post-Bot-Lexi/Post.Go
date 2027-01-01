@@ -20,13 +20,17 @@ func TestAutoBackupCompatibility(t *testing.T) {
 	cfg.Format.EpisodePrefixes = []string{"Chapter"}
 	cfg.Format.Qualities[0].Aliases = []string{"480p", "Compact"}
 	cfg.Format.SeasonExtras = []extraItem{{Kind: "sticker", ID: "ExampleFile"}}
+	cfg.Format.FinalEpisodeExtras = []extraItem{{Kind: "text", Text: "Final {episode}"}}
+	cfg.Format.BeforeSeason = &extraItem{Kind: "text", Text: "Season {season}", Entities: []M{{"type": "bold", "offset": 0, "length": 15}}}
+	cfg.Format.BeforeEpisode = &extraItem{Kind: "photo", ID: "beforePhoto", Text: "Episode {episode}", Buttons: [][]M{{{"text": "Open", "url": "https://example.org"}}}}
+	cfg.Format.SeasonStarters = []seasonStarter{{Season: 2, Item: extraItem{Kind: "sticker", ID: "SeasonTwo"}}}
 	cfg.Format.Poster = &formatTemplate{Text: "Title {episode}", Buttons: [][]M{{{"text": "Watch", "url": "https://example.org"}}}}
 	raw, e := backupBytes(cfg)
 	if e != nil {
 		t.Fatal(e)
 	}
 	restored, e := parseBackup(raw)
-	if e != nil || restored.Format.Poster == nil || restored.Format.SeasonExtras[0].ID != "ExampleFile" || restored.Audio != "Hindi" {
+	if e != nil || restored.Format.Poster == nil || restored.Format.SeasonExtras[0].ID != "ExampleFile" || len(restored.Format.FinalEpisodeExtras) != 1 || restored.Format.BeforeSeason == nil || restored.Format.BeforeEpisode == nil || len(restored.Format.SeasonStarters) != 1 || restored.Format.SeasonStarters[0].Item.ID != "SeasonTwo" || restored.Audio != "Hindi" {
 		t.Fatal(string(raw), e)
 	}
 	for _, invalid := range [][]byte{bytes.Replace(raw, []byte(`"schema":1`), []byte(`"schema":1,"schema":1`), 1), bytes.ReplaceAll(raw, []byte("Hindi"), []byte("mongodb://hidden")), []byte("{}"), bytes.Repeat([]byte("x"), maxBackup+1)} {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"golang.org/x/sync/errgroup"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -46,13 +45,13 @@ type Link struct {
 	URL, Text    string
 }
 type Allocation struct {
-	PeerID                              int64
-	Bot                                 string
-	Before                              int64
-	Indices                             []int
-	Count                               int
-	CommandID, Pending                  int64
-	Prompt, Skipped, Launched, Complete bool
+	PeerID                                       int64
+	Bot                                          string
+	Before                                       int64
+	Indices                                      []int
+	Count                                        int
+	CommandID, Pending, PanelID                  int64
+	Started, Prompt, Skipped, Launched, Complete bool
 }
 type Progress struct {
 	Before, Last int64
@@ -61,8 +60,29 @@ type Progress struct {
 }
 type Save func(Progress) error
 
+// HasActiveBatch reports whether any File Bot may still be waiting for input,
+// processing forwarded items or generating links. It deliberately treats an
+// uncertain command/forward receipt as active until an explicit completion.
+func (p Progress) HasActiveBatch() bool {
+	for _, g := range p.Groups {
+		if !g.Complete && !g.Skipped && (g.Started || g.Prompt || g.Pending != 0 || g.Launched) {
+			return true
+		}
+	}
+	return false
+}
+
 var count = regexp.MustCompile(`(?i)files added\s*:\s*(\d+)`)
 var complete = regexp.MustCompile(`(?i)anime links completed\s*:\s*(\d+)\s*/\s*(\d+)`)
+
+func completedCurrentBatch(post session.Post, panelID int64, expected int) bool {
+	if panelID <= 0 || expected <= 0 || post.ID != panelID && post.ReplyTo != panelID {
+		return false
+	}
+	parts := complete.FindStringSubmatch(post.Text)
+	return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(expected)
+}
+
 var deep = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.)?t\.me/([a-z0-9_]+)\?start=([a-z0-9_-]{1,64})$`)
 var urlText = regexp.MustCompile(`(?i)(?:https?://|tg://|(?:www\.)?t\.me/)[^\s<>]+`)
 var ErrTimeout = errors.New("File Bot response timeout")
@@ -78,7 +98,7 @@ func pause(ctx context.Context, d time.Duration) error {
 		return nil
 	}
 }
-func (g *Allocation) wait(ctx context.Context, r Remote, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
+func (g *Allocation) waitAfter(ctx context.Context, r Remote, after int64, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		if e := ctx.Err(); e != nil {
@@ -89,7 +109,7 @@ func (g *Allocation) wait(ctx context.Context, r Remote, timeout time.Duration, 
 			return session.Post{}, e
 		}
 		for _, post := range list {
-			if post.ID > g.Before && match(post) {
+			if post.ID > after && match(post) {
 				return post, nil
 			}
 		}
@@ -102,10 +122,51 @@ func (g *Allocation) wait(ctx context.Context, r Remote, timeout time.Duration, 
 		}
 	}
 }
+func (g *Allocation) waitFrom(ctx context.Context, r Remote, from int64, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
+	return g.waitFromWithHeartbeat(ctx, r, from, timeout, 0, nil, match)
+}
+
+// waitFromWithHeartbeat renews a durable batch reservation while a File Bot
+// performs long-running link generation. The heartbeat is deliberately much
+// less frequent than the Inbox poll to avoid turning a wait into DB write load.
+func (g *Allocation) waitFromWithHeartbeat(ctx context.Context, r Remote, from int64, timeout, heartbeatEvery time.Duration, heartbeat func() error, match func(session.Post) bool) (session.Post, error) {
+	deadline := time.Now().Add(timeout)
+	nextHeartbeat := time.Now().Add(heartbeatEvery)
+	for {
+		if e := ctx.Err(); e != nil {
+			return session.Post{}, e
+		}
+		if heartbeat != nil && heartbeatEvery > 0 && !time.Now().Before(nextHeartbeat) {
+			if e := heartbeat(); e != nil {
+				return session.Post{}, fmt.Errorf("renew active File Bot batch lease: %w", e)
+			}
+			nextHeartbeat = time.Now().Add(heartbeatEvery)
+		}
+		list, e := r.Inbox(ctx, g.Bot)
+		if e != nil {
+			return session.Post{}, e
+		}
+		for _, post := range list {
+			if post.ID >= from && match(post) {
+				return post, nil
+			}
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return session.Post{}, ErrTimeout
+		}
+		if e = pause(ctx, min(left, time.Second)); e != nil {
+			return session.Post{}, e
+		}
+	}
+}
+func (g *Allocation) wait(ctx context.Context, r Remote, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
+	return g.waitAfter(ctx, r, g.Before, timeout, match)
+}
 func (g *Allocation) panel(ctx context.Context, r Remote, timeout time.Duration, n int) (session.Post, error) {
 	return g.wait(ctx, r, timeout, func(p session.Post) bool {
 		parts := count.FindStringSubmatch(p.Text)
-		return len(parts) == 2 && parts[1] == strconv.Itoa(n)
+		return len(parts) == 2 && parts[1] == strconv.Itoa(n) && len(p.Generate) > 0
 	})
 }
 func (c Config) validate() error {
@@ -176,45 +237,85 @@ func (c Config) assign(p *Progress) error {
 // coordinator changes the checkpoint, so each save sees a consistent snapshot.
 func (c Config) startHelpers(parent context.Context, r Remote, p *Progress, save Save) error {
 	ctx, cancel := context.WithCancel(parent)
-	var wg sync.WaitGroup
-	defer wg.Wait()
 	defer cancel()
+
+	// If a checkpoint cannot be committed, stop any still-running command
+	// workers. A peer's own failure does not cancel its siblings.
 	type result struct {
-		index  int
-		prompt bool
+		index      int
+		prompt     session.Post
+		commandErr error
+		waitErr    error
 	}
-	replies := make(chan result, len(p.Groups))
-	pending := 0
-	for i, g := range p.Groups {
+	var pending []int
+	started := false
+	for i := range p.Groups {
+		g := &p.Groups[i]
 		if g.Skipped || g.Prompt {
 			continue
 		}
-		pending++
+		if !g.Started {
+			g.Started = true
+			started = true
+		}
+		pending = append(pending, i)
+	}
+	if started {
+		if err := save(*p); err != nil {
+			cancel()
+			return err
+		}
+	}
+	if len(pending) == 0 {
+		return parent.Err()
+	}
+
+	replies := make(chan result, len(pending))
+	var wg sync.WaitGroup
+	for _, index := range pending {
+		g := p.Groups[index]
 		wg.Go(func() {
-			err := r.Command(ctx, g.Bot, "/anime", g.CommandID)
-			if err == nil {
-				_, err = g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool { return strings.Contains(strings.ToLower(post.Text), "send me the anime") })
-			}
-			replies <- result{i, err == nil}
+			commandErr := r.Command(ctx, g.Bot, "/anime", g.CommandID)
+			prompt, waitErr := g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool {
+				return strings.Contains(strings.ToLower(post.Text), "send me the anime")
+			})
+			replies <- result{index: index, prompt: prompt, commandErr: commandErr, waitErr: waitErr}
 		})
 	}
+	var failures []error
 	for range pending {
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-parent.Done():
+			cancel()
+			wg.Wait()
+			return errors.Join(append(failures, parent.Err())...)
 		case reply := <-replies:
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
 			g := &p.Groups[reply.index]
-			g.Prompt = reply.prompt
-			g.Skipped = !reply.prompt
+			if reply.waitErr == nil && reply.prompt.ID > g.Before {
+				g.Prompt = true
+				g.Skipped = false
+				g.Before = reply.prompt.ID
+			} else {
+				g.Prompt = false
+				g.Skipped = false
+				if reply.waitErr != nil {
+					failures = append(failures, fmt.Errorf("File Bot %s prompt: %w", g.Bot, errors.Join(reply.commandErr, reply.waitErr)))
+				} else {
+					failures = append(failures, fmt.Errorf("File Bot %s prompt did not advance its inbox checkpoint", g.Bot))
+				}
+			}
 			if err := save(*p); err != nil {
-				return err
+				cancel()
+				wg.Wait()
+				return errors.Join(append(failures, err)...)
 			}
 		}
 	}
-	return ctx.Err()
+	wg.Wait()
+	if err := parent.Err(); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }
 
 // Collect must receive the immutable configuration persisted with this task.
@@ -268,7 +369,7 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 	}
 	seenIndices := make([]bool, len(c.Items))
 	for _, g := range p.Groups {
-		if g.Complete && !g.Launched || g.Launched && (g.Count != len(g.Indices) || len(g.Indices) == 0) || len(g.Indices) > 0 && (!p.Assigned || !g.Prompt || g.Skipped) {
+		if g.Complete && (!g.Launched || g.PanelID <= g.Before) || g.Launched && (g.Count != len(g.Indices) || len(g.Indices) == 0 || g.PanelID <= g.Before) || len(g.Indices) > 0 && (!p.Assigned || !g.Prompt || g.Skipped) {
 			return nil, errors.New("inconsistent helper state")
 		}
 		for _, idx := range g.Indices {
@@ -343,30 +444,27 @@ func (c Config) Collect(ctx context.Context, r Remote, p *Progress, save Save) (
 // Each worker owns a private cursor. Serialize whole-checkpoint writes so
 // a slow worker cannot overwrite a newer receipt from another bot.
 func (c Config) runHelpers(ctx context.Context, r Remote, p *Progress, save Save) error {
-	group, work := errgroup.WithContext(ctx)
 	var mu sync.Mutex
-	var failed error
+	var wg sync.WaitGroup
+	failures := make([]error, len(p.Groups))
 	for i, initial := range slices.Clone(p.Groups) {
-		group.Go(func() error {
-			return c.runHelper(work, r, &initial, func(next Allocation) error {
+		wg.Go(func() {
+			failures[i] = c.runHelper(ctx, r, &initial, func(next Allocation) error {
 				mu.Lock()
 				defer mu.Unlock()
-				if failed != nil {
-					return failed
-				}
 				snapshot := *p
 				snapshot.Groups = slices.Clone(p.Groups)
 				snapshot.Groups[i] = next
 				if err := save(snapshot); err != nil {
-					failed = err
 					return err
 				}
 				*p = snapshot
-				return work.Err()
+				return nil
 			})
 		})
 	}
-	return group.Wait()
+	wg.Wait()
+	return errors.Join(failures...)
 }
 
 func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoint func(Allocation) error) error {
@@ -427,6 +525,10 @@ func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoi
 		if len(panel.Generate) == 0 {
 			return errors.New("Generate Links button missing")
 		}
+		if panel.ID <= g.Before {
+			return errors.New("File Bot batch panel did not advance its inbox checkpoint")
+		}
+		g.PanelID = panel.ID
 		g.Launched = true
 		if e = checkpoint(*g); e != nil {
 			return e
@@ -435,10 +537,20 @@ func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoi
 			return e
 		}
 	}
-	_, e := g.wait(ctx, r, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
-		parts := complete.FindStringSubmatch(post.Text)
-		return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(len(g.Indices))
-	})
+	if g.PanelID <= g.Before {
+		return errors.New("missing File Bot batch panel checkpoint; verify links before continuing")
+	}
+	_, e := g.waitFromWithHeartbeat(ctx, r, g.PanelID,
+		time.Duration(max(180, 30*len(g.Indices)))*time.Second,
+		5*time.Minute,
+		func() error { return checkpoint(*g) },
+		func(post session.Post) bool {
+			// File Bots can either edit the Generate Links panel itself or send
+			// a separate completion reply. Ignore any unrelated delayed completion
+			// from a previous batch, even when its count happens to be identical.
+			return completedCurrentBatch(post, g.PanelID, len(g.Indices))
+		},
+	)
 	if e != nil {
 		return e
 	}

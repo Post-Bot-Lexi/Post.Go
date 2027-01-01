@@ -158,6 +158,11 @@ func TestPythonUI(t *testing.T) {
 					want.Rows = want.Rows[:len(want.Rows)-1]
 				}
 				want.Text = unifiedSnapshotHeading(want.Text)
+				// Native Copy Messages intentionally raises the legacy Python picker's
+				// 10-destination cap to 50; keep the parity test aligned with that change.
+				if name == "copy_messages" {
+					want.Text = strings.Replace(want.Text, "Select CHANNEL or GROUP destinations.", "Select up to 50 CHANNEL or GROUP destinations.", 1)
+				}
 				if got.Text != want.Text {
 					t.Errorf("text: %q want %q", got.Text, want.Text)
 				}

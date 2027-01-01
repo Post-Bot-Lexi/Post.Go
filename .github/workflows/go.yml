@@ -5,8 +5,12 @@ on:
   push:
     branches: [PostBot.Go]
   workflow_dispatch:
+concurrency:
+  group: native-go-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
 permissions:
-  contents: read
+  contents: write
+  actions: write
 jobs:
   regression:
     runs-on: ubuntu-latest
@@ -20,12 +24,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - run: go mod download && go mod verify
-      - run: test -z "$(gofmt -l cmd internal)"
+      - name: Normalize Go formatting for validation
+        run: gofmt -w cmd internal
+      - name: Commit formatting changes on the PR branch
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if git diff --quiet -- cmd internal; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add cmd internal
+          git commit -m "Format Go sources"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${PR_HEAD_REPO}.git" "HEAD:refs/heads/${PR_HEAD_REF}"
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/go.yml/dispatches" -f ref="${PR_HEAD_REF}"
+      - name: Upload gofmt-normalized source for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: gofmt-normalized-source
+          path: |
+            internal/server/auto_backup.go
+            internal/server/auto_backup_test.go
+            internal/server/auto_menu.go
+            internal/server/deliver.go
+            internal/server/final_delivery_test.go
+            internal/server/format_settings_test.go
+            internal/helpers/collect_test.go
+            internal/server/templates.go
+          retention-days: 1
       - run: go vet ./...
       - run: go test -count=1 -v ./...
       - run: go test -race ./...

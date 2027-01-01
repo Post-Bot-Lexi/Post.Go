@@ -181,3 +181,72 @@ func TestSettingsPythonSnapshots(t *testing.T) {
 		t.Fatal("missing cases", len(cases))
 	}
 }
+
+func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T) {
+	h := newNative(t)
+	setupAutoMenu(t, h)
+	ctx := t.Context()
+	starterFormat := episodeFormat{SeasonStarters: []seasonStarter{{
+		Season: 2, Item: extraItem{Kind: "sticker", ID: "savedStarter"},
+	}}}
+	starterData, err := json.Marshal(map[string]any{"SeasonStarters": starterFormat.SeasonStarters})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, M{"$set": M{
+		"go_format_SeasonStarters": string(starterData),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// autoMenu edits an existing panel; a stable positive message ID is enough
+	// for this owner-only panel unit test and avoids creating unrelated legacy UI.
+	mid := int64(777)
+	_, locked, err := h.Server.autoMenu(ctx, 7, mid, "as:f:SeasonStarters", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := fmt.Sprint(locked["reply_markup"])
+	if !strings.Contains(rows, "as:f:BeforeSeason") {
+		t.Fatalf("locked panel does not offer Before Season Details: %s", rows)
+	}
+	for _, forbidden := range []string{"as:starter_add", "as:starter_replace", "as:starter_remove", "as:reset:SeasonStarters"} {
+		if strings.Contains(rows, forbidden) {
+			t.Fatalf("locked panel exposes %s: %s", forbidden, rows)
+		}
+	}
+	for _, action := range []string{"as:starter_add", "as:starter_replace:2", "as:starter_remove:2", "as:starter_season", "as:starter_message:2", "as:reset:SeasonStarters"} {
+		_, response, e := h.Server.autoMenu(ctx, 7, mid, action, nil)
+		if e != nil || !strings.Contains(fmt.Sprint(response), "Configure Before Season Details first") {
+			t.Fatalf("locked callback %s was not rejected: %v %v", action, response, e)
+		}
+	}
+	var saved M
+	if err := h.DB.Collection("settings").FindOne(ctx, M{"_id": "installation"}).Decode(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved["go_format_SeasonStarters"] != string(starterData) {
+		t.Fatal("a locked action changed the saved Season Starters")
+	}
+
+	starterFormat.BeforeSeason = &extraItem{Kind: "text", Text: "Before {season}"}
+	beforeData, err := json.Marshal(map[string]any{"BeforeSeason": starterFormat.BeforeSeason})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.DB.Collection("settings").UpdateOne(ctx, M{"_id": "installation"}, M{"$set": M{
+		"go_format_BeforeSeason": string(beforeData),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, unlocked, err := h.Server.autoMenu(ctx, 7, mid, "as:f:SeasonStarters", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows = fmt.Sprint(unlocked["reply_markup"])
+	for _, action := range []string{"as:starter_add", "as:starter_replace:2", "as:starter_remove:2", "as:reset:SeasonStarters"} {
+		if !strings.Contains(rows, action) {
+			t.Fatalf("unlocked panel is missing %s: %s", action, rows)
+		}
+	}
+}

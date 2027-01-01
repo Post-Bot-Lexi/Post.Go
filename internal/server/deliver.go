@@ -18,6 +18,7 @@ import (
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"github.com/gotd/td/telegram"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
@@ -281,7 +282,7 @@ func (q *workQueue) seasonStarter(j jobInput, index int) bool {
 
 func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	var row struct{ Progress deliveryCursor }
-	if s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}, options.FindOne().SetProjection(M{"progress": 1})).Decode(&row) != nil || row.Progress.Job < 0 || row.Progress.Job >= len(q.Jobs) || row.Progress.Index < 0 || row.Progress.Target < 0 || row.Progress.Part < 0 || row.Progress.Part > 5 || row.Progress.Extra < 0 {
+	if s.inbox().FindOne(ctx, M{"_id": v.Key, "state": "sending"}, options.FindOne().SetProjection(M{"progress": 1})).Decode(&row) != nil || row.Progress.Job < 0 || row.Progress.Job >= len(q.Jobs) || row.Progress.Index < 0 || row.Progress.Target < 0 || row.Progress.Part < 0 || row.Progress.Part > 10 || row.Progress.Extra < 0 {
 		s.finish(ctx, v, "review", M{})
 		return
 	}
@@ -496,6 +497,14 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 		if !x.deliver() {
 			return
 		}
+	case "anime_before_episode":
+		if !x.animeBeforeEpisode() {
+			return
+		}
+	case "anime_extras":
+		if !x.animeExtras() {
+			return
+		}
 	case "pin":
 		// Recheck here for pending pin receipts saved before an upgrade.
 		if (!c.SeasonPin && q.mayPin(x.j, c.PinChat)) || (c.SeasonPin && q.seasonDestination(x.j, c.PinChat)) {
@@ -509,6 +518,15 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	case "helpers", "resolved", "request_links", "recheck":
 		if c.Phase == "helpers" || c.Phase == "recheck" {
 			if err := x.links(); err != nil {
+				if errors.Is(err, errFileBotBatchBusy) || c.Progress.HasActiveBatch() {
+					c.Phase = "helpers"
+					note := "A File Bot batch is still running or unconfirmed. Resume this same task to check the current Generate panel. No second range or manual link set will be started."
+					if errors.Is(err, errFileBotBatchBusy) {
+						note = "The shared File Bots are reserved by another task. Resume after that batch is confirmed; this task will not send another range or accept manual links."
+					}
+					x.pauseForInput(note, 0)
+					return
+				}
 				if q.Kind == "anime" && !c.SourceVerified {
 					x.hold("Source range could not be verified.")
 					return
@@ -618,6 +636,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			c.Phase = "report"
 		}
 	case "report", "skipped":
+		if !c.Progress.HasActiveBatch() {
+			if err := x.releaseFileBotLease(); err != nil {
+				x.hold("The File Bot batch reservation could not be released safely.")
+				return
+			}
+		}
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
 		if q.Kind == "anime" && c.Phase == "report" {
 			report = animeProcessDetails(x.j, c.Job+1, "✨ Delivery complete")
@@ -749,8 +773,232 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	}
 	x.next()
 }
+
+func (x *execution) seasonDetailsNumbers() (int, int) {
+	var season, total int
+	posts := make([][]byte, 0, 1+max(0, x.j.Intro))
+	if len(x.j.Cover) > 0 {
+		posts = append(posts, x.j.Cover)
+	}
+	if x.q.Kind == "anime" {
+		intro := min(max(0, x.j.Intro), len(x.j.Posts))
+		posts = append(posts, x.j.Posts[:intro]...)
+	}
+	for _, raw := range posts {
+		m := decodePost(raw)
+		for _, candidate := range []string{m.Caption, m.Text} {
+			if strings.TrimSpace(candidate) == "" {
+				continue
+			}
+			details, err := caption.Parse(candidate)
+			if err != nil || details.Movie {
+				continue
+			}
+			if season == 0 {
+				season, _ = strconv.Atoi(details.Season)
+			}
+			if total == 0 {
+				total, _ = strconv.Atoi(details.Episodes)
+			}
+		}
+		if season > 0 && total > 0 {
+			break
+		}
+	}
+	return season, total
+}
+
+// autoEpisodeNumberAt finds the absolute episode label for one episode's first
+// quality group. It returns zero when the source numbering cannot be verified.
+func (x *execution) autoEpisodeNumberAt(episodeIndex int) int {
+	n := len(x.q.Config.Format.Qualities)
+	if episodeIndex < 0 || n <= 0 {
+		return 0
+	}
+	at := episodeIndex * n
+	if at >= len(x.c.Order) {
+		return 0
+	}
+	id := x.c.Order[at]
+	labels, err := x.q.Config.Format.labels()
+	if err != nil {
+		return 0
+	}
+	for _, src := range x.c.Sources {
+		if src.ID == id {
+			slot, _ := labels.ForEpisodeScan().Parse(src.Caption)
+			if slot.Episode > 0 {
+				return slot.Episode
+			}
+			break
+		}
+	}
+	if at < len(x.c.Receipts) {
+		slot, _ := labels.ForEpisodeScan().Parse(x.c.Receipts[at].Caption)
+		if slot.Episode > 0 {
+			return slot.Episode
+		}
+	}
+	if x.c.Offset > 0 {
+		return x.c.Offset + episodeIndex + 1
+	}
+	return 0
+}
+
+func (x *execution) autoEpisodeNumber() int {
+	return x.autoEpisodeNumberAt(x.c.Index)
+}
+
+func (x *execution) seasonStarter() *extraItem {
+	// A saved starter is inactive until Before Season Details is configured.
+	if x.q.Config.Format.BeforeSeason == nil {
+		return nil
+	}
+	season, _ := x.seasonDetailsNumbers()
+	if season <= 0 {
+		return nil
+	}
+	for _, starter := range x.q.Config.Format.SeasonStarters {
+		if starter.Season == season {
+			item := starter.Item
+			return &item
+		}
+	}
+	return nil
+}
+
+func (x *execution) seasonIntroPart() int {
+	if x.c.Offset > 0 || x.autoEpisodeNumberAt(0) > 1 {
+		return 2
+	}
+	if x.seasonStarter() != nil {
+		return 8
+	}
+	if x.q.Config.Format.BeforeSeason != nil {
+		return 9
+	}
+	return 1
+}
+
+func (x *execution) animeEpisodeExtras(episodeIndex int) []extraItem {
+	f := x.q.Config.Format
+	_, total := x.seasonDetailsNumbers()
+	absoluteEpisode := x.c.Offset + episodeIndex + 1
+	if total > 0 && absoluteEpisode == total && len(f.FinalEpisodeExtras) > 0 {
+		return f.FinalEpisodeExtras
+	}
+	return f.EpisodeExtras
+}
+
+func animePostCount(j jobInput) int {
+	templates := max(0, len(j.Posts)-j.Intro)
+	return len(j.Posts) + max(0, j.Repeat-1)*templates
+}
+
+// Before Each Episode is checkpointed once per absolute episode and delivered
+// to every final destination before the episode's post templates.
+func (x *execution) animeBeforeEpisode() bool {
+	c := &x.c
+	item := x.q.Config.Format.BeforeEpisode
+	if item == nil {
+		c.Target = 0
+		c.Phase = "deliver"
+		return true
+	}
+	targets := x.j.Final
+	if len(targets) == 0 {
+		targets = x.q.Config.Final
+	}
+	if len(targets) == 0 || c.Target < 0 || c.Target >= len(targets) {
+		x.hold("Check the final delivery destinations.")
+		return false
+	}
+	method, body, err := item.requestTemplate(targets[c.Target], map[string]string{
+		"episode": fmt.Sprintf("%02d", c.AnimeBeforeEpisode),
+	})
+	if err != nil {
+		x.hold("Check the Before Each Episode message.")
+		return false
+	}
+	if _, ok := x.call(method, body); !ok {
+		return false
+	}
+	c.Sent++
+	c.Target++
+	if c.Target == len(targets) {
+		c.Target = 0
+		c.Phase = "deliver"
+	}
+	return true
+}
+
+// Final Episode replaces After Each Episode only for the absolute last episode
+// in Season Details. This intentionally supports tasks containing only a tail.
+func (x *execution) animeExtras() bool {
+	c := &x.c
+	templates := len(x.j.Posts) - x.j.Intro
+	if templates <= 0 || c.Index <= x.j.Intro {
+		x.hold("Check the saved Anime episode templates.")
+		return false
+	}
+	episodeIndex := (c.Index - x.j.Intro - 1) / templates
+	extras := x.animeEpisodeExtras(episodeIndex)
+	targets := x.j.Final
+	if len(targets) == 0 {
+		targets = x.q.Config.Final
+	}
+	if len(extras) == 0 {
+		c.Phase = "deliver"
+		c.Target, c.Extra = 0, 0
+		return true
+	}
+	if len(targets) == 0 || c.Extra < 0 || c.Extra >= len(extras) || c.Target < 0 || c.Target >= len(targets) {
+		x.hold("Check the saved Anime extra items or destinations.")
+		return false
+	}
+	method, body, err := extras[c.Extra].request(targets[c.Target])
+	if err != nil {
+		x.hold("Check the saved Anime extra item.")
+		return false
+	}
+	if _, ok := x.call(method, body); !ok {
+		return false
+	}
+	c.Sent++
+	c.Target++
+	if c.Target == len(targets) {
+		c.Target = 0
+		c.Extra++
+		if c.Extra == len(extras) {
+			c.Extra = 0
+			if c.Index >= animePostCount(x.j) {
+				c.Phase = "report"
+				if x.q.Ending != "" {
+					c.Phase = "ending"
+				}
+			} else {
+				c.Phase = "deliver"
+			}
+		}
+	}
+	return true
+}
+
 func (x *execution) deliver() bool {
 	q, c, j := x.q, &x.c, x.j
+	if q.Kind == "anime" && !j.Movie && q.Config.Format.BeforeEpisode != nil && c.Index >= j.Intro {
+		templates := len(j.Posts) - j.Intro
+		if templates > 0 {
+			episodeIndex := (c.Index - j.Intro) / templates
+			absoluteEpisode := c.Offset + episodeIndex + 1
+			if absoluteEpisode > 0 && c.AnimeBeforeEpisode != absoluteEpisode {
+				c.AnimeBeforeEpisode = absoluteEpisode
+				c.Target, c.Extra = 0, 0
+				c.Phase = "anime_before_episode"
+				return true
+			}
+		}
+	}
 	targets := q.Setup.Selected
 	if len(j.Final) > 0 {
 		targets = j.Final
@@ -1020,56 +1268,76 @@ func (x *execution) deliver() bool {
 		c.PinChat = dest
 	}
 	c.Target++
+	cursorTransitioned := false
 	if c.Target == len(targets) {
 		c.Target = 0
+		animeExtraPhase := false
+		if q.Kind == "anime" && !j.Movie && step == 1 && c.Index >= j.Intro && len(j.Posts) > j.Intro {
+			templates := len(j.Posts) - j.Intro
+			if (c.Index-j.Intro+1)%templates == 0 {
+				episodeIndex := (c.Index - j.Intro) / templates
+				animeExtraPhase = len(x.animeEpisodeExtras(episodeIndex)) > 0
+			}
+		}
 		c.Index += step
 		c.Probe = nil
-		n := len(j.Posts)
-		if q.Kind == "anime" && j.Repeat > 1 {
-			n += (j.Repeat - 1) * (len(j.Posts) - j.Intro)
-		}
-		if j.First > 0 {
-			n = int(j.Last - j.First + 1)
-			if q.Kind == "auto" || q.Kind == "change" && j.Detect {
-				n = len(c.Order)
+		if animeExtraPhase {
+			c.Phase = "anime_extras"
+			c.Extra = 0
+		} else {
+			n := len(j.Posts)
+			if q.Kind == "anime" && !j.Movie {
+				n = animePostCount(j)
 			}
-		}
-		if c.Index == n {
-			c.Phase = "report"
-			if q.Kind == "anime" && q.Ending != "" {
-				c.Phase = "ending"
+			if j.First > 0 {
+				n = int(j.Last - j.First + 1)
+				if q.Kind == "auto" || q.Kind == "change" && j.Detect {
+					n = len(c.Order)
+				}
 			}
-			if (strings.HasPrefix(q.Kind, "copy_") || q.Kind == "change") && j.First == 0 {
-				c.Index = 0
-				c.Phase = "clear_direct"
-			}
-			if q.Kind == "auto" {
-				c.Phase = "helpers"
-				if len(q.Jobs) > 1 {
-					pending := c.Prepared
-					c.Prepared = nil
-					pending = append(pending, *c)
-					if c.Job+1 < len(q.Jobs) {
-						*c = deliveryCursor{Job: c.Job + 1, Prepared: pending}
-					} else {
-						*c = pending[0]
-						c.Prepared = pending[1:]
+			if c.Index == n {
+				c.Phase = "report"
+				if q.Kind == "anime" && q.Ending != "" {
+					c.Phase = "ending"
+				}
+				if (strings.HasPrefix(q.Kind, "copy_") || q.Kind == "change") && j.First == 0 {
+					c.Index = 0
+					c.Phase = "clear_direct"
+				}
+				if q.Kind == "auto" {
+					c.Phase = "helpers"
+					if len(q.Jobs) > 1 {
+						pending := c.Prepared
+						c.Prepared = nil
+						pending = append(pending, *c)
+						if c.Job+1 < len(q.Jobs) {
+							*c = deliveryCursor{Job: c.Job + 1, Prepared: pending}
+						} else {
+							*c = pending[0]
+							c.Prepared = pending[1:]
+						}
+						// The cursor may now belong to the next queued job. Do not
+						// apply this job's episode-progress calculation to that cursor.
+						cursorTransitioned = true
 					}
 				}
 			}
-		} else if q.Kind == "auto" {
-			every := q.Config.Format.EpisodeProgress
-			if every <= 0 {
-				every = 5
-			}
-			if !j.Detect && c.Index%(every*len(q.Config.Format.Qualities)) == 0 {
-				c.Phase = "episode_progress"
-			}
-		} else if j.First > 0 && !j.Detect {
-			if len(c.Buffered) > 0 {
-				c.Probe, c.Buffered = c.Buffered[0], c.Buffered[1:]
-			} else {
-				c.Phase = "probe"
+			if !cursorTransitioned && c.Index != n {
+				if q.Kind == "auto" {
+					every := q.Config.Format.EpisodeProgress
+					if every <= 0 {
+						every = 5
+					}
+					if !j.Detect && c.Index%(every*len(q.Config.Format.Qualities)) == 0 {
+						c.Phase = "episode_progress"
+					}
+				} else if j.First > 0 && !j.Detect {
+					if len(c.Buffered) > 0 {
+						c.Probe, c.Buffered = c.Buffered[0], c.Buffered[1:]
+					} else {
+						c.Phase = "probe"
+					}
+				}
 			}
 		}
 	}
@@ -1079,15 +1347,99 @@ func (x *execution) deliver() bool {
 	}
 	return true
 }
+
+var errFileBotBatchBusy = errors.New("the shared File Bots are reserved by another batch")
+
+const fileBotLeaseTTL = 24 * time.Hour
+
+func (x *execution) fileBotLeaseOwner() string {
+	return fmt.Sprintf("%s:%d:%d", x.v.Key, x.v.User, x.c.Job)
+}
+
+// The Telegram MTProto session and File Bot inbox are shared across all queue
+// owners and process restarts. A Mongo lease prevents another job from
+// launching a range while a previous File Bot batch is still unconfirmed.
+func (x *execution) acquireFileBotLease() error {
+	now := time.Now().UTC()
+	owner := x.fileBotLeaseOwner()
+	filter := M{"_id": x.s.Bot, "$or": []M{
+		{"owner": owner},
+		{"expires_at": M{"$lte": now}},
+	}}
+	update := M{"$set": M{
+		"owner":      owner,
+		"user":       x.v.User,
+		"entry":      x.v.Key,
+		"job":        x.c.Job,
+		"expires_at": now.Add(fileBotLeaseTTL),
+		"updated_at": now,
+	}}
+	result, err := x.s.DB.Collection("go_helper_leases_v1").UpdateOne(
+		x.ctx, filter, update, options.UpdateOne().SetUpsert(true),
+	)
+	if mongo.IsDuplicateKeyError(err) {
+		return errFileBotBatchBusy
+	}
+	if err != nil {
+		return err
+	}
+	if result.MatchedCount != 1 && result.UpsertedCount != 1 {
+		return errFileBotBatchBusy
+	}
+	return nil
+}
+
+func (x *execution) renewFileBotLease(progress helpers.Progress) error {
+	now := time.Now().UTC()
+	result, err := x.s.DB.Collection("go_helper_leases_v1").UpdateOne(
+		x.ctx,
+		M{"_id": x.s.Bot, "owner": x.fileBotLeaseOwner()},
+		M{"$set": M{
+			"progress":   progress,
+			"expires_at": now.Add(fileBotLeaseTTL),
+			"updated_at": now,
+		}},
+	)
+	if err != nil || result.MatchedCount != 1 {
+		return errors.Join(err, errors.New("lost the shared File Bot batch lease"))
+	}
+	return nil
+}
+
+func (x *execution) releaseFileBotLease() error {
+	parent := x.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	// Releasing a completed/preflight lease is cleanup, and must still be
+	// attempted when the delivery context has just been cancelled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+	defer cancel()
+	_, err := x.s.DB.Collection("go_helper_leases_v1").DeleteOne(
+		ctx, M{"_id": x.s.Bot, "owner": x.fileBotLeaseOwner()},
+	)
+	return err
+}
+
 func (x *execution) links() error {
-	// All owners use the same Telegram session. Keep independent jobs out of
-	// one another's bot conversations and generated-channel ranges.
+	// Keep independent tasks out of the same Telegram File Bot conversations.
 	x.s.helperOnce.Do(func() { x.s.helperSlot = make(chan struct{}, 1) })
 	select {
 	case x.s.helperSlot <- struct{}{}:
 		defer func() { <-x.s.helperSlot }()
 	case <-x.ctx.Done():
 		return x.ctx.Err()
+	}
+	if err := x.acquireFileBotLease(); err != nil {
+		return err
+	}
+	finish := func(err error) error {
+		if !x.c.Progress.HasActiveBatch() {
+			if releaseErr := x.releaseFileBotLease(); releaseErr != nil {
+				return errors.Join(err, releaseErr)
+			}
+		}
+		return err
 	}
 	parent := x.ctx
 	ctx, cancel := context.WithCancel(parent)
@@ -1103,14 +1455,14 @@ func (x *execution) links() error {
 	source := x.j.LinkChat
 	if x.q.Kind == "auto" {
 		if len(cfg.Processing) == 0 {
-			return errors.New("missing processing chat")
+			return finish(errors.New("missing processing chat"))
 		}
 		source = cfg.Processing[0]
 	}
 	labels, _ := cfg.Format.labels()
 	expectedSeason, seasonErr := x.j.expectedSeason()
 	if seasonErr != nil {
-		return seasonErr
+		return finish(seasonErr)
 	}
 	input := helpers.Config{ExpectedSeason: expectedSeason, Strict: true, Movie: x.j.Movie, Labels: labels, Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
 	if x.q.Kind == "auto" {
@@ -1123,16 +1475,16 @@ func (x *execution) links() error {
 		if e != nil || r.MatchedCount != 1 {
 			return errors.New("lost helper checkpoint")
 		}
-		return nil
+		return x.renewFileBotLease(p)
 	}
 	if x.s.collectLinks != nil {
-		return x.s.collectLinks(x.ctx, input, &x.c, save)
+		return finish(x.s.collectLinks(x.ctx, input, &x.c, save))
 	}
 	id, err := x.s.linkedAccount(x.ctx)
 	if err != nil || id == 0 {
-		return errors.New("missing account")
+		return finish(errors.New("missing account"))
 	}
-	return x.s.Account.WithAccount(x.ctx, id, func(ctx context.Context, client *telegram.Client, _ int64) error {
+	return finish(x.s.Account.WithAccount(x.ctx, id, func(ctx context.Context, client *telegram.Client, _ int64) error {
 		peers := &session.Peers{API: client.API(), MetadataBatch: cfg.Format.MetadataBatch}
 		if x.q.Kind == "anime" && x.c.Phase == "helpers" && len(x.c.Progress.Groups) == 0 {
 			posts, err := peers.Range(ctx, source, x.j.LinkFirst, x.j.LinkLast)
@@ -1239,7 +1591,7 @@ func (x *execution) links() error {
 			x.c.Links = links
 		}
 		return e
-	})
+	}))
 }
 func (x *execution) publish() bool {
 	c := &x.c
@@ -1253,11 +1605,28 @@ func (x *execution) publish() bool {
 	cover := decodePost(x.j.Cover)
 	targets := x.j.Final
 	if len(targets) == 0 {
-		targets = x.q.Config.Final
+		targets = cfg.Final
 	}
-	if c.Target >= len(targets) {
+	if len(targets) == 0 || c.Target < 0 || c.Target >= len(targets) {
 		x.hold("Check your delivery destinations.")
 		return false
+	}
+	// A partial range skips season headings, starters and before-season messages.
+	if c.Part == 0 && (c.Offset > 0 || x.autoEpisodeNumberAt(0) > 1) {
+		c.Part = 2
+	}
+	if c.Part == 0 && f.ShowSeason != nil && !*f.ShowSeason {
+		c.Part = x.seasonIntroPart()
+	}
+	if !x.j.Movie && c.Part == 2 && f.ShowEpisode != nil && !*f.ShowEpisode {
+		if f.BeforeEpisode != nil {
+			c.Part = 10
+		} else {
+			c.Part = 3
+		}
+	}
+	if x.j.Movie && c.Part == 1 {
+		c.Part = 3
 	}
 	dest := targets[c.Target]
 	first := c.Part == 0 && c.Index == 0
@@ -1271,24 +1640,12 @@ func (x *execution) publish() bool {
 		return false
 	}
 	method := "sendPhoto"
-	if c.Part == 0 && c.Offset > 0 {
-		c.Part = 2
-	}
-	if c.Part == 0 && f.ShowSeason != nil && !*f.ShowSeason {
-		c.Part = 1
-	}
-	if !x.j.Movie && c.Part == 2 && f.ShowEpisode != nil && !*f.ShowEpisode {
-		c.Part = 3
-	}
-	if x.j.Movie && c.Part == 1 {
-		c.Part = 3
-	}
-	var e error
+	var err error
 	switch c.Part {
 	case 0:
 		method = "sendMessage"
 		p = M{"chat_id": dest}
-		e = cfg.applyFormat(p, cover, "heading", 0, 0)
+		err = cfg.applyFormat(p, cover, "heading", 0, 0)
 	case 1:
 		p["caption"] = cover.Caption
 		p["has_spoiler"] = cover.Spoiler
@@ -1304,15 +1661,14 @@ func (x *execution) publish() bool {
 			_, p["text"] = moviePoster(cover)
 			p["parse_mode"] = "HTML"
 		} else {
-			e = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0, c.Offset)
+			err = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0, c.Offset)
 		}
 	case 3:
 		var row []M
-		for i, quality := range f.Qualities {
-			label := quality.Button
-			row = append(row, M{"text": label, "style": "danger", "url": c.Links[c.Index*n+i].URL})
+		for i, q := range f.Qualities {
+			row = append(row, M{"text": q.Button, "style": "danger", "url": c.Links[c.Index*n+i].URL})
 		}
-		e = cfg.applyFormat(p, cover, "poster", c.Offset+c.Index, 0, c.Offset)
+		err = cfg.applyFormat(p, cover, "poster", c.Offset+c.Index, 0, c.Offset)
 		p["show_caption_above_media"] = f.Above
 		if !x.j.Movie && f.PosterPhoto != "" {
 			p["photo"] = f.PosterPhoto
@@ -1323,27 +1679,57 @@ func (x *execution) publish() bool {
 			columns = 2
 		}
 		for len(row) > 0 {
-			k := min(len(row), columns)
-			rows = append(rows, row[:k])
-			row = row[k:]
+			size := min(len(row), columns)
+			rows = append(rows, row[:size])
+			row = row[size:]
 		}
 		if !x.j.Movie && f.Poster != nil {
 			rows = append(rows, f.Poster.Buttons...)
 		}
 		p["reply_markup"] = M{"inline_keyboard": rows}
-	case 4, 5:
+	case 4, 5, 6:
 		extras := f.SeasonExtras
 		if c.Part == 5 {
 			extras = f.EpisodeExtras
+		} else if c.Part == 6 {
+			extras = f.FinalEpisodeExtras
 		}
-		if c.Extra >= len(extras) {
+		if c.Extra < 0 || c.Extra >= len(extras) {
 			x.hold("Check saved extra items.")
 			return false
 		}
-		method, p, e = extras[c.Extra].request(dest)
+		method, p, err = extras[c.Extra].request(dest)
+	case 8:
+		item := x.seasonStarter()
+		if item == nil {
+			x.hold("The saved Season Starter no longer matches Season Details.")
+			return false
+		}
+		season, _ := x.seasonDetailsNumbers()
+		method, p, err = item.requestTemplate(dest, map[string]string{"season": fmt.Sprintf("%02d", season)})
+	case 9:
+		if f.BeforeSeason == nil {
+			x.hold("The saved Before Season Details message is missing.")
+			return false
+		}
+		season, _ := x.seasonDetailsNumbers()
+		method, p, err = f.BeforeSeason.requestTemplate(dest, map[string]string{"season": fmt.Sprintf("%02d", season)})
+	case 10:
+		if f.BeforeEpisode == nil {
+			x.hold("The saved Before Each Episode message is missing.")
+			return false
+		}
+		episode := x.autoEpisodeNumber()
+		if episode <= 0 {
+			episode = c.Offset + c.Index + 1
+		}
+		method, p, err = f.BeforeEpisode.requestTemplate(dest, map[string]string{"episode": fmt.Sprintf("%02d", episode)})
+	default:
+		x.hold("Unknown poster delivery position.")
+		return false
 	}
-	if e != nil {
-		x.hold("Check the saved caption template.")
+	if err != nil {
+		x.hold("Check the saved caption template or message.")
 		return false
 	}
 	sent, ok := x.call(method, p)
@@ -1351,7 +1737,8 @@ func (x *execution) publish() bool {
 		return false
 	}
 	c.Sent++
-	if c.Part == 3 && x.j.Ongoing != nil && c.Target == len(targets)-1 && (c.Index+1)*n == len(c.Links) {
+	lastTarget := c.Target == len(targets)-1
+	if c.Part == 3 && x.j.Ongoing != nil && lastTarget && (c.Index+1)*n == len(c.Links) {
 		c.LastPoster = sent.ID
 		c.LastChat = dest
 		c.LastCaption, _ = p["caption"].(string)
@@ -1363,67 +1750,100 @@ func (x *execution) publish() bool {
 			_ = json.Unmarshal(sent.Entities, &c.LastEntities)
 		}
 	}
-	season := c.Part == 1 && c.Index == 0 && x.q.seasonDestination(x.j, dest)
-	if season || first && x.q.mayPin(x.j, dest) {
-		c.SeasonPin = season
-		c.Pin = sent.ID
-		c.PinChat = dest
-
+	seasonPin := c.Part == 1 && c.Index == 0 && x.q.seasonDestination(x.j, dest)
+	needPin := seasonPin || first && x.q.mayPin(x.j, dest)
+	// Complete this exact step in every destination before advancing the step cursor.
+	if !lastTarget {
+		c.Target++
+		if needPin {
+			c.SeasonPin = seasonPin
+			c.Pin = sent.ID
+			c.PinChat = dest
+			c.After = c.Phase
+			c.Phase = "pin"
+		}
+		return true
 	}
+	c.Target = 0
 	switch c.Part {
-	case 0, 2:
-		if c.Part == 2 && x.j.Movie {
-			c.Part = 6
+	case 0:
+		if x.seasonStarter() != nil {
+			c.Part = 8
+		} else if f.BeforeSeason != nil {
+			c.Part = 9
 		} else {
-			c.Part++
+			c.Part = 1
 		}
 	case 1:
 		c.Part = 2
 		if len(f.SeasonExtras) > 0 {
 			c.Part = 4
 		}
+	case 2:
+		c.Part = 3
+		if !x.j.Movie && f.BeforeEpisode != nil {
+			c.Part = 10
+		}
 	case 3:
-		c.Part = 6
+		c.Part = 7
 		if x.j.Movie {
 			if _, extra := moviePoster(cover); extra != "" {
 				c.Part = 2
 			}
-		} else if len(f.EpisodeExtras) > 0 {
-			c.Part = 5
+		} else {
+			episode, total := x.autoEpisodeNumber(), 0
+			_, total = x.seasonDetailsNumbers()
+			if episode > 0 && total > 0 && episode == total && len(f.FinalEpisodeExtras) > 0 {
+				c.Part = 6
+			} else if len(f.EpisodeExtras) > 0 {
+				c.Part = 5
+			}
 		}
 	case 4:
 		c.Extra++
 		if c.Extra == len(f.SeasonExtras) {
-			c.Part = 2
-			c.Extra = 0
+			c.Part, c.Extra = 2, 0
 		}
 	case 5:
 		c.Extra++
 		if c.Extra == len(f.EpisodeExtras) {
-			c.Part = 6
-			c.Extra = 0
+			c.Part, c.Extra = 7, 0
 		}
+	case 6:
+		c.Extra++
+		if c.Extra == len(f.FinalEpisodeExtras) {
+			c.Part, c.Extra = 7, 0
+		}
+	case 8:
+		if f.BeforeSeason != nil {
+			c.Part = 9
+		} else {
+			c.Part = 1
+		}
+	case 9:
+		c.Part = 1
+	case 10:
+		c.Part = 3
 	}
-	if c.Part == 6 {
+	if c.Part == 7 {
 		c.Index++
 		c.Part = 2
 		if c.Index*n == len(c.Links) {
 			c.Index = 0
 			c.Part = 0
-			c.Target++
-			if c.Target == len(targets) {
-				c.Phase = "report"
-				if x.q.Ending != "" {
-					c.Target = 0
-					c.Phase = "ending"
-				} else if x.j.Ongoing != nil {
-					c.Target = 0
-					c.Phase = "ongoing"
-				}
+			c.Target = 0
+			c.Phase = "report"
+			if x.q.Ending != "" {
+				c.Phase = "ending"
+			} else if x.j.Ongoing != nil {
+				c.Phase = "ongoing"
 			}
 		}
 	}
-	if c.Pin > 0 {
+	if needPin {
+		c.SeasonPin = seasonPin
+		c.Pin = sent.ID
+		c.PinChat = dest
 		c.After = c.Phase
 		c.Phase = "pin"
 	}

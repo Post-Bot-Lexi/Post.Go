@@ -47,7 +47,7 @@ func backupBytes(c taskSettings) ([]byte, error) {
 	if e = bson.Unmarshal(raw, &data); e != nil {
 		return nil, e
 	}
-	for _, key := range []string{"episode_prefixes", "season_prefixes", "title_aliases", "season_sticker", "episode_sticker"} {
+	for _, key := range []string{"episode_prefixes", "season_prefixes", "title_aliases", "season_sticker", "episode_sticker", "final_episode_sticker", "season_starters"} {
 		if data[key] == nil {
 			data[key] = bson.A{}
 		}
@@ -62,7 +62,7 @@ func backupBytes(c taskSettings) ([]byte, error) {
 			data[key] = nil
 		}
 	}
-	for _, key := range []string{"qualities", "season_sticker", "episode_sticker", "season_heading", "episode_heading", "video_caption", "poster_caption"} {
+	for _, key := range []string{"qualities", "season_sticker", "episode_sticker", "final_episode_sticker", "season_heading", "episode_heading", "video_caption", "poster_caption"} {
 		rows, _ := data[key].(bson.A)
 		if item, ok := data[key].(M); ok {
 			rows = bson.A{item}
@@ -72,6 +72,28 @@ func backupBytes(c taskSettings) ([]byte, error) {
 				for _, k := range []string{"aliases", "field_aliases", "entities", "buttons"} {
 					if val, exists := item[k]; exists && val == nil {
 						item[k] = bson.A{}
+					}
+				}
+			}
+		}
+	}
+	for _, key := range []string{"before_season", "before_episode"} {
+		if item, ok := data[key].(M); ok {
+			for _, field := range []string{"entities", "buttons"} {
+				if value, exists := item[field]; exists && value == nil {
+					item[field] = bson.A{}
+				}
+			}
+		}
+	}
+	if starters, ok := data["season_starters"].(bson.A); ok {
+		for _, value := range starters {
+			if row, ok := value.(M); ok {
+				if item, ok := row["item"].(M); ok {
+					for _, field := range []string{"entities", "buttons"} {
+						if current, exists := item[field]; exists && current == nil {
+							item[field] = bson.A{}
+						}
 					}
 				}
 			}
@@ -193,7 +215,7 @@ func parseBackup(raw []byte) (taskSettings, error) {
 			t.Buttons = rows
 		}
 	}
-	for _, group := range [][]extraItem{f.SeasonExtras, f.EpisodeExtras} {
+	for _, group := range [][]extraItem{f.SeasonExtras, f.EpisodeExtras, f.FinalEpisodeExtras} {
 		if len(group) > 5 {
 			return c, bad
 		}
@@ -205,6 +227,47 @@ func parseBackup(raw []byte) (taskSettings, error) {
 				return c, bad
 			}
 		}
+	}
+	validItem := func(item extraItem) bool {
+		if item.Kind != "text" && !backupReference.MatchString(item.ID) {
+			return false
+		}
+		limit := 4096
+		if item.Kind != "text" && item.Kind != "sticker" && item.Kind != "video_note" {
+			limit = 1024
+		}
+		if len(utf16.Encode([]rune(item.Text))) > limit {
+			return false
+		}
+		if _, _, err := item.request(1); err != nil {
+			return false
+		}
+		if len(item.Buttons) > 0 {
+			if _, err := keyboard(item.Buttons); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	for _, item := range []*extraItem{f.BeforeSeason, f.BeforeEpisode} {
+		if item != nil {
+			if !validItem(*item) {
+				return c, bad
+			}
+			if _, _, err := item.requestTemplate(1, map[string]string{"season": "02", "episode": "03"}); err != nil {
+				return c, bad
+			}
+		}
+	}
+	if len(f.SeasonStarters) > 100 {
+		return c, bad
+	}
+	seenStarter := map[int]bool{}
+	for _, starter := range f.SeasonStarters {
+		if starter.Season < 1 || starter.Season > 999 || seenStarter[starter.Season] || !validItem(starter.Item) {
+			return c, bad
+		}
+		seenStarter[starter.Season] = true
 	}
 	for _, v := range []string{c.Audio, c.Branding} {
 		if v != "" && parseSetting("audio", v) == nil {

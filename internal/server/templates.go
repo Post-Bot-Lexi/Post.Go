@@ -23,9 +23,18 @@ type formatTemplate struct {
 	Entities []M
 }
 type extraItem struct {
-	Kind, Text string
-	ID         string `bson:"file_id"`
-	Entities   []M
+	Kind, Text  string
+	ID          string `bson:"file_id"`
+	Entities    []M
+	Buttons     [][]M `bson:"buttons,omitempty"`
+	LinkPreview M     `bson:"link_preview,omitempty"`
+	Spoiler     bool
+	Above       bool
+}
+
+type seasonStarter struct {
+	Season int       `bson:"season"`
+	Item   extraItem `bson:"item"`
 }
 
 func defaultQuality(key, label string) quality {
@@ -51,20 +60,24 @@ type episodeFormat struct {
 	CountTimeout    int      `bson:"count_timeout"`
 	ForwardDelay    int      `bson:"forward_delay_ms"`
 
-	AllowDocuments *bool       `bson:"allow_video_documents"`
-	SeasonExtras   []extraItem `bson:"season_sticker"`
-	EpisodeExtras  []extraItem `bson:"episode_sticker"`
-	Columns        int         `bson:"button_columns"`
-	PosterPhoto    string      `bson:"poster_photo"`
-	VideoCover     string      `bson:"video_cover"`
-	Qualities      []quality
-	Video          *formatTemplate `bson:"video_caption"`
-	Poster         *formatTemplate `bson:"poster_caption"`
-	Heading        *formatTemplate `bson:"season_heading"`
-	Counter        *formatTemplate `bson:"episode_heading"`
-	ShowSeason     *bool           `bson:"season_heading_enabled"`
-	ShowEpisode    *bool           `bson:"episode_heading_enabled"`
-	Above          bool            `bson:"caption_above"`
+	AllowDocuments     *bool           `bson:"allow_video_documents"`
+	SeasonExtras       []extraItem     `bson:"season_sticker"`
+	EpisodeExtras      []extraItem     `bson:"episode_sticker"`
+	FinalEpisodeExtras []extraItem     `bson:"final_episode_sticker"`
+	BeforeSeason       *extraItem      `bson:"before_season"`
+	BeforeEpisode      *extraItem      `bson:"before_episode"`
+	SeasonStarters     []seasonStarter `bson:"season_starters"`
+	Columns            int             `bson:"button_columns"`
+	PosterPhoto        string          `bson:"poster_photo"`
+	VideoCover         string          `bson:"video_cover"`
+	Qualities          []quality
+	Video              *formatTemplate `bson:"video_caption"`
+	Poster             *formatTemplate `bson:"poster_caption"`
+	Heading            *formatTemplate `bson:"season_heading"`
+	Counter            *formatTemplate `bson:"episode_heading"`
+	ShowSeason         *bool           `bson:"season_heading_enabled"`
+	ShowEpisode        *bool           `bson:"episode_heading_enabled"`
+	Above              bool            `bson:"caption_above"`
 }
 
 func (s *Server) autoDefaults(ctx context.Context, c *taskSettings) error {
@@ -293,6 +306,41 @@ func (i extraItem) request(dest int64) (string, M, error) {
 		if len(i.Entities) > 0 {
 			p[entities] = i.Entities
 		}
+	}
+	if i.Spoiler && i.Kind != "text" {
+		p["has_spoiler"] = true
+	}
+	if i.Above && i.Kind != "text" {
+		p["show_caption_above_media"] = true
+	}
+	if len(i.Buttons) > 0 {
+		p["reply_markup"] = M{"inline_keyboard": i.Buttons}
+	}
+	if len(i.LinkPreview) > 0 {
+		p["link_preview_options"] = i.LinkPreview
+	}
+	return method, p, nil
+}
+
+// requestTemplate replaces only variable spans. Media file_id values, inline
+// keyboards, link previews and existing UTF-16 entities remain intact.
+func (i extraItem) requestTemplate(dest int64, vars map[string]string) (string, M, error) {
+	method, p, err := i.request(dest)
+	if err != nil || len(vars) == 0 || i.Text == "" || i.Kind == "sticker" || i.Kind == "video_note" {
+		return method, p, err
+	}
+	field, entityField := "caption", "caption_entities"
+	if i.Kind == "text" {
+		field, entityField = "text", "entities"
+	}
+	rendered, entities := renderTemplate(&formatTemplate{Text: i.Text, Entities: i.Entities}, vars, 0)
+	if strings.TrimSpace(rendered) == "" {
+		return "", nil, errors.New("empty rendered extra")
+	}
+	p[field] = rendered
+	delete(p, entityField)
+	if len(entities) > 0 {
+		p[entityField] = entities
 	}
 	return method, p, nil
 }

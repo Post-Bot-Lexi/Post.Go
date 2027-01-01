@@ -133,6 +133,7 @@ type deliveryCursor struct {
 	Order                                    []int64
 	Sources                                  []auto.Source
 	Index, Target, Part, Sent, Extra, Offset int
+	AnimeBeforeEpisode                       int `bson:"anime_before_episode,omitempty"`
 	Probe                                    []byte
 	Probes                                   []probeSlot `bson:"probes,omitempty"`
 	Buffered                                 [][]byte    `bson:"buffered,omitempty"`
@@ -244,7 +245,7 @@ func countLabel(n int, noun string) string {
 
 func (q *workQueue) copyPickerPrompt(uid int64, notice string) M {
 	if notice == "" {
-		notice = "Select CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination."
+		notice = "Select up to 50 CHANNEL or GROUP destinations. The bot must be an admin with Post Messages permission in each destination."
 		if len(q.Jobs) > 1 {
 			notice = "Select destinations for the next task, then tap Confirm."
 		}
@@ -256,14 +257,17 @@ func (q *workQueue) copyPickerPrompt(uid int64, notice string) M {
 		}
 	}
 	if len(q.Setup.Selected) > 0 {
-		text += "\n\n<b><i>Added Destinations:</i></b>"
-		for i, id := range q.Setup.Selected {
+		text += fmt.Sprintf("\n\n<b><i>Added Destinations · %d/50:</i></b>", len(q.Setup.Selected))
+		for i, id := range q.Setup.Selected[:min(10, len(q.Setup.Selected))] {
 			key := fmt.Sprint(id)
 			name := q.Config.Titles[key]
 			if name == "" {
 				name = key
 			}
 			text += fmt.Sprintf("\n<i>%d. %s</i>", i+1, html.EscapeString(name))
+		}
+		if len(q.Setup.Selected) > 10 {
+			text += fmt.Sprintf("\n<i>… and %d more destinations</i>", len(q.Setup.Selected)-10)
 		}
 	}
 	return M{"chat_id": uid, "text": text, "parse_mode": "HTML"}
@@ -1102,14 +1106,18 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 					} else if m.OriginID < 0 {
 						ref = m.OriginID
 					}
-					if selectionErr := s.selectDestination(ctx, &q.Setup, uid, request, ref, 10); selectionErr != nil {
+					limit := 10
+					if strings.HasPrefix(q.Kind, "copy_") {
+						limit = 50
+					}
+					if selectionErr := s.selectDestination(ctx, &q.Setup, uid, request, ref, limit); selectionErr != nil {
 						note = "Check the chat, permissions and selection limit."
 						if strings.HasPrefix(q.Kind, "copy_") {
 							switch {
 							case errors.Is(selectionErr, errDuplicateDestination):
 								note = "Destination already added. Select another or tap Confirm."
-							case len(q.Setup.Selected) >= 10:
-								note = "Maximum 10 destinations. Tap Confirm to continue."
+							case len(q.Setup.Selected) >= limit:
+								note = fmt.Sprintf("Maximum %d destinations. Tap Confirm to continue.", limit)
 							case errors.Is(selectionErr, errPickerOwner):
 								note = "Cannot verify Can Manage Chat. Select a chat you manage."
 							case errors.Is(selectionErr, errPickerBot):
@@ -1131,7 +1139,7 @@ func (s *Server) queueUpdate(ctx context.Context, v Entry, u Update) bool {
 							if name == "" {
 								name = fmt.Sprint(q.Setup.Selected[len(q.Setup.Selected)-1])
 							}
-							note = fmt.Sprintf("Added destination: %s. Select more destinations or tap Confirm. (%d/10)", name, len(q.Setup.Selected))
+							note = fmt.Sprintf("Added destination: %s. Select more destinations or tap Confirm. (%d/50)", name, len(q.Setup.Selected))
 						}
 					}
 				}
