@@ -291,8 +291,8 @@ func TestEpisodeDashEPrefixedQualityBlocks(t *testing.T) {
 				episode, quality,
 			)
 			sources = append(sources, Source{
-				Chat: -1003903950735,
-				ID:   int64(23162 + len(sources)),
+				Chat:    -1003903950735,
+				ID:      int64(23162 + len(sources)),
 				Caption: caption,
 			})
 		}

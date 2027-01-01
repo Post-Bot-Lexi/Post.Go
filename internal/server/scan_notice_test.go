@@ -197,17 +197,17 @@ func TestAutoScansEpisodeEPrefixQualityBlocks(t *testing.T) {
 	const lastID int64 = firstID + 35
 
 	h.dispatch(M{"forward_origin": M{
-		"type": "channel",
-		"chat": M{"id": sourceChat},
+		"type":       "channel",
+		"chat":       M{"id": sourceChat},
 		"message_id": firstID,
 	}})
 	h.dispatch(M{"forward_origin": M{
-		"type": "channel",
-		"chat": M{"id": sourceChat},
+		"type":       "channel",
+		"chat":       M{"id": sourceChat},
 		"message_id": lastID,
 	}})
 	h.dispatch(M{
-		"photo": []M{{"file_id": "poster"}},
+		"photo":   []M{{"file_id": "poster"}},
 		"caption": "Example\nSeason: 1\nEpisodes: 12",
 	})
 
@@ -236,11 +236,11 @@ func TestAutoScansEpisodeEPrefixQualityBlocks(t *testing.T) {
 			episode, quality,
 		)
 		body, _ := json.Marshal(M{
-			"ok": true,
+			"ok":     true,
 			"result": M{
 				"message_id": id + 100000,
-				"video": M{"file_id": fmt.Sprintf("file%d", id)},
-				"caption": caption,
+				"video":      M{"file_id": fmt.Sprintf("file%d", id)},
+				"caption":    caption,
 			},
 		})
 		return controlResponse(string(body)), nil
