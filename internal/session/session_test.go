@@ -3,8 +3,11 @@ package session_test
 import (
 	"bytes"
 	"encoding/base64"
-	"github.com/gotd/td/session"
 	"testing"
+
+	postsession "github.com/Post-Bot-Lexi/PostBot.go/internal/session"
+	"github.com/gotd/td/session"
+	"github.com/gotd/td/tg"
 )
 
 func TestTelethon(t *testing.T) {
@@ -35,5 +38,18 @@ func TestTelethon(t *testing.T) {
 	}
 	if _, e := session.TelethonSession("invalid"); e == nil {
 		t.Fatal("invalid version")
+	}
+}
+
+func TestReadMessageReplyTo(t *testing.T) {
+	header := &tg.MessageReplyHeader{}
+	header.SetReplyToMsgID(42)
+	post := postsession.ReadMessage(&tg.Message{
+		ID:      43,
+		Message: "Anime links completed: 1/1",
+		ReplyTo: header,
+	})
+	if post.ID != 43 || post.ReplyTo != 42 {
+		t.Fatalf("reply identity = (%d, %d), want (43, 42)", post.ID, post.ReplyTo)
 	}
 }
