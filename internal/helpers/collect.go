@@ -223,9 +223,10 @@ func (c Config) assign(p *Progress) error {
 // coordinator changes the checkpoint, so each save sees a consistent snapshot.
 func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Save) error {
 	type result struct {
-		index  int
-		prompt session.Post
-		err    error
+		index      int
+		prompt     session.Post
+		commandErr error
+		waitErr    error
 	}
 	var pending []int
 	started := false
@@ -262,11 +263,7 @@ func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Sa
 			prompt, waitErr := g.wait(ctx, r, c.PromptTimeout, func(post session.Post) bool {
 				return strings.Contains(strings.ToLower(post.Text), "send me the anime")
 			})
-			replies <- result{index: index, prompt: prompt, err: waitErr}
-			if waitErr != nil && commandErr != nil {
-				// Preserve both failure reasons for the coordinator's checkpoint.
-				replies <- result{index: -1, err: errors.Join(commandErr, waitErr)}
-			}
+			replies <- result{index: index, prompt: prompt, commandErr: commandErr, waitErr: waitErr}
 		})
 	}
 	wg.Wait()
@@ -274,20 +271,16 @@ func (c Config) startHelpers(ctx context.Context, r Remote, p *Progress, save Sa
 
 	var failures []error
 	for reply := range replies {
-		if reply.index < 0 {
-			failures = append(failures, reply.err)
-			continue
-		}
 		g := &p.Groups[reply.index]
-		if reply.err == nil && reply.prompt.ID > g.Before {
+		if reply.waitErr == nil && reply.prompt.ID > g.Before {
 			g.Prompt = true
 			g.Skipped = false
 			g.Before = reply.prompt.ID
 		} else {
 			g.Prompt = false
 			g.Skipped = false
-			if reply.err != nil {
-				failures = append(failures, fmt.Errorf("File Bot %s prompt: %w", g.Bot, reply.err))
+			if reply.waitErr != nil {
+				failures = append(failures, fmt.Errorf("File Bot %s prompt: %w", g.Bot, errors.Join(reply.commandErr, reply.waitErr)))
 			} else {
 				failures = append(failures, fmt.Errorf("File Bot %s prompt did not advance its inbox checkpoint", g.Bot))
 			}
