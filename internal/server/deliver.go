@@ -1407,8 +1407,16 @@ func (x *execution) renewFileBotLease(progress helpers.Progress) error {
 }
 
 func (x *execution) releaseFileBotLease() error {
+	parent := x.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	// Releasing a completed/preflight lease is cleanup, and must still be
+	// attempted when the delivery context has just been cancelled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+	defer cancel()
 	_, err := x.s.DB.Collection("go_helper_leases_v1").DeleteOne(
-		x.ctx, M{"_id": x.s.Bot, "owner": x.fileBotLeaseOwner()},
+		ctx, M{"_id": x.s.Bot, "owner": x.fileBotLeaseOwner()},
 	)
 	return err
 }
