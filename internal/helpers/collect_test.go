@@ -134,18 +134,17 @@ func TestCheckpointWhilePeerBlocked(t *testing.T) {
 	}
 }
 
-
 type batchBoundaryRemote struct {
-	mu sync.Mutex
-	posts []session.Post
-	nextID int64
+	mu                                    sync.Mutex
+	posts                                 []session.Post
+	nextID                                int64
 	commands, forwards, generates, ranges int
-	generated bool
+	generated                             bool
 }
 
 func newBatchBoundaryRemote() *batchBoundaryRemote {
 	return &batchBoundaryRemote{
-		posts: []session.Post{{ID: 9, Text: "Anime links completed: 1/1"}},
+		posts:  []session.Post{{ID: 9, Text: "Anime links completed: 1/1"}},
 		nextID: 10,
 	}
 }
@@ -167,8 +166,8 @@ func (r *batchBoundaryRemote) Range(_ context.Context, channel, first, last int6
 		return nil, fmt.Errorf("unexpected generated range %d:%d-%d", channel, first, last)
 	}
 	return []session.Post{{
-		ID: 21,
-		Text: "Episode: 01\\nQuality: 480p\\nhttps://t.me/MyBot?start=ok",
+		ID:    21,
+		Text:  "Episode: 01\\nQuality: 480p\\nhttps://t.me/MyBot?start=ok",
 		Links: []string{"https://t.me/MyBot?start=ok"},
 	}}, nil
 }
@@ -239,7 +238,7 @@ func TestFileBotWaitsForCurrentBatchCompletion(t *testing.T) {
 			c.Items = c.Items[:1]
 			c.PromptTimeout = time.Second
 			c.CountTimeout = time.Second
-		r := newBatchBoundaryRemote()
+			r := newBatchBoundaryRemote()
 			var saved Progress
 			save := func(p Progress) error {
 				saved = p
