@@ -278,7 +278,7 @@ func TestFileBotWaitsForCurrentBatchCompletion(t *testing.T) {
 			resumeCtx, resumeCancel := context.WithTimeout(t.Context(), time.Second)
 			defer resumeCancel()
 			links, err := c.Collect(resumeCtx, r, &saved, save)
-			if err != nil || len(links) != 1 || links[0].Source != 89 || links[0].URL != "https://t.me/MyBot?start=ok" {
+			if err != nil || len(links) != 1 || links[0].Source != 89 || links[0].URL != "https://t.me/mybot?start=ok" {
 				t.Fatalf("current batch did not resume cleanly: links=%#v err=%v", links, err)
 			}
 			if r.commands != 1 || r.forwards != 1 || r.generates != 1 || r.ranges != 1 || !saved.Groups[0].Complete {
