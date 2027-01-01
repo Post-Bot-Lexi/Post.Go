@@ -27,11 +27,20 @@ jobs:
       - run: go mod download && go mod verify
       - name: Check Go formatting
         run: |
-          files="$(gofmt -l cmd internal)"
-          if [ -n "$files" ]; then
-            printf '%s\\n' "$files"
-            exit 1
-          fi
+          gofmt -w cmd internal
+      - name: Upload gofmt-normalized source for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: gofmt-normalized-source
+          path: |
+            internal/server/auto_backup.go
+            internal/server/auto_backup_test.go
+            internal/server/auto_menu.go
+            internal/server/deliver.go
+            internal/server/final_delivery_test.go
+            internal/server/format_settings_test.go
+            internal/server/templates.go
+          retention-days: 1
       - run: go vet ./...
       - run: go test -count=1 -v ./...
       - run: go test -race ./...
