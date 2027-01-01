@@ -18,6 +18,7 @@ import (
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/helpers"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"github.com/gotd/td/telegram"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
@@ -517,6 +518,15 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 	case "helpers", "resolved", "request_links", "recheck":
 		if c.Phase == "helpers" || c.Phase == "recheck" {
 			if err := x.links(); err != nil {
+				if errors.Is(err, errFileBotBatchBusy) || c.Progress.HasActiveBatch() {
+					c.Phase = "helpers"
+					note := "A File Bot batch is still running or unconfirmed. Resume this same task to check the current Generate panel. No second range or manual link set will be started."
+					if errors.Is(err, errFileBotBatchBusy) {
+						note = "The shared File Bots are reserved by another task. Resume after that batch is confirmed; this task will not send another range or accept manual links."
+					}
+					x.pauseForInput(note, 0)
+					return
+				}
 				if q.Kind == "anime" && !c.SourceVerified {
 					x.hold("Source range could not be verified.")
 					return
@@ -626,6 +636,12 @@ func (s *Server) runQueue(ctx context.Context, v Entry, q *workQueue) {
 			c.Phase = "report"
 		}
 	case "report", "skipped":
+		if !c.Progress.HasActiveBatch() {
+			if err := x.releaseFileBotLease(); err != nil {
+				x.hold("The File Bot batch reservation could not be released safely.")
+				return
+			}
+		}
 		report := fmt.Sprintf("✨ Delivery complete. Confirmed operations · %d", c.Sent)
 		if q.Kind == "anime" && c.Phase == "report" {
 			report = animeProcessDetails(x.j, c.Job+1, "✨ Delivery complete")
@@ -1331,15 +1347,90 @@ func (x *execution) deliver() bool {
 	}
 	return true
 }
+var errFileBotBatchBusy = errors.New("the shared File Bots are reserved by another batch")
+
+const fileBotLeaseTTL = 24 * time.Hour
+
+func (x *execution) fileBotLeaseOwner() string {
+	return fmt.Sprintf("%s:%d:%d", x.v.Key, x.v.User, x.c.Job)
+}
+
+// The Telegram MTProto session and File Bot inbox are shared across all queue
+// owners and process restarts. A Mongo lease prevents another job from
+// launching a range while a previous File Bot batch is still unconfirmed.
+func (x *execution) acquireFileBotLease() error {
+	now := time.Now().UTC()
+	owner := x.fileBotLeaseOwner()
+	filter := M{"_id": x.s.Bot, "$or": []M{
+		{"owner": owner},
+		{"expires_at": M{"$lte": now}},
+	}}
+	update := M{"$set": M{
+		"owner": owner,
+		"user": x.v.User,
+		"entry": x.v.Key,
+		"job": x.c.Job,
+		"expires_at": now.Add(fileBotLeaseTTL),
+		"updated_at": now,
+	}}
+	result, err := x.s.DB.Collection("go_helper_leases_v1").UpdateOne(
+		x.ctx, filter, update, options.UpdateOne().SetUpsert(true),
+	)
+	if mongo.IsDuplicateKeyError(err) {
+		return errFileBotBatchBusy
+	}
+	if err != nil {
+		return err
+	}
+	if result.MatchedCount != 1 && result.UpsertedCount != 1 {
+		return errFileBotBatchBusy
+	}
+	return nil
+}
+
+func (x *execution) renewFileBotLease(progress helpers.Progress) error {
+	now := time.Now().UTC()
+	result, err := x.s.DB.Collection("go_helper_leases_v1").UpdateOne(
+		x.ctx,
+		M{"_id": x.s.Bot, "owner": x.fileBotLeaseOwner()},
+		M{"$set": M{
+			"progress": progress,
+			"expires_at": now.Add(fileBotLeaseTTL),
+			"updated_at": now,
+		}},
+	)
+	if err != nil || result.MatchedCount != 1 {
+		return errors.Join(err, errors.New("lost the shared File Bot batch lease"))
+	}
+	return nil
+}
+
+func (x *execution) releaseFileBotLease() error {
+	_, err := x.s.DB.Collection("go_helper_leases_v1").DeleteOne(
+		x.ctx, M{"_id": x.s.Bot, "owner": x.fileBotLeaseOwner()},
+	)
+	return err
+}
+
 func (x *execution) links() error {
-	// All owners use the same Telegram session. Keep independent jobs out of
-	// one another's bot conversations and generated-channel ranges.
+	// Keep independent tasks out of the same Telegram File Bot conversations.
 	x.s.helperOnce.Do(func() { x.s.helperSlot = make(chan struct{}, 1) })
 	select {
 	case x.s.helperSlot <- struct{}{}:
 		defer func() { <-x.s.helperSlot }()
 	case <-x.ctx.Done():
 		return x.ctx.Err()
+	}
+	if err := x.acquireFileBotLease(); err != nil {
+		return err
+	}
+	finish := func(err error) error {
+		if !x.c.Progress.HasActiveBatch() {
+			if releaseErr := x.releaseFileBotLease(); releaseErr != nil {
+				return errors.Join(err, releaseErr)
+			}
+		}
+		return err
 	}
 	parent := x.ctx
 	ctx, cancel := context.WithCancel(parent)
@@ -1375,16 +1466,16 @@ func (x *execution) links() error {
 		if e != nil || r.MatchedCount != 1 {
 			return errors.New("lost helper checkpoint")
 		}
-		return nil
+		return x.renewFileBotLease(p)
 	}
 	if x.s.collectLinks != nil {
-		return x.s.collectLinks(x.ctx, input, &x.c, save)
+		return finish(x.s.collectLinks(x.ctx, input, &x.c, save))
 	}
 	id, err := x.s.linkedAccount(x.ctx)
 	if err != nil || id == 0 {
-		return errors.New("missing account")
+		return finish(errors.New("missing account"))
 	}
-	return x.s.Account.WithAccount(x.ctx, id, func(ctx context.Context, client *telegram.Client, _ int64) error {
+	return finish(x.s.Account.WithAccount(x.ctx, id, func(ctx context.Context, client *telegram.Client, _ int64) error {
 		peers := &session.Peers{API: client.API(), MetadataBatch: cfg.Format.MetadataBatch}
 		if x.q.Kind == "anime" && x.c.Phase == "helpers" && len(x.c.Progress.Groups) == 0 {
 			posts, err := peers.Range(ctx, source, x.j.LinkFirst, x.j.LinkLast)
@@ -1491,7 +1582,7 @@ func (x *execution) links() error {
 			x.c.Links = links
 		}
 		return e
-	})
+	}))
 }
 func (x *execution) publish() bool {
 	c := &x.c
