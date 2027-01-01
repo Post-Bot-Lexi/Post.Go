@@ -123,10 +123,24 @@ func (g *Allocation) waitAfter(ctx context.Context, r Remote, after int64, timeo
 	}
 }
 func (g *Allocation) waitFrom(ctx context.Context, r Remote, from int64, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
+	return g.waitFromWithHeartbeat(ctx, r, from, timeout, 0, nil, match)
+}
+
+// waitFromWithHeartbeat renews a durable batch reservation while a File Bot
+// performs long-running link generation. The heartbeat is deliberately much
+// less frequent than the Inbox poll to avoid turning a wait into DB write load.
+func (g *Allocation) waitFromWithHeartbeat(ctx context.Context, r Remote, from int64, timeout, heartbeatEvery time.Duration, heartbeat func() error, match func(session.Post) bool) (session.Post, error) {
 	deadline := time.Now().Add(timeout)
+	nextHeartbeat := time.Now().Add(heartbeatEvery)
 	for {
 		if e := ctx.Err(); e != nil {
 			return session.Post{}, e
+		}
+		if heartbeat != nil && heartbeatEvery > 0 && !time.Now().Before(nextHeartbeat) {
+			if e := heartbeat(); e != nil {
+				return session.Post{}, fmt.Errorf("renew active File Bot batch lease: %w", e)
+			}
+			nextHeartbeat = time.Now().Add(heartbeatEvery)
 		}
 		list, e := r.Inbox(ctx, g.Bot)
 		if e != nil {
@@ -526,12 +540,17 @@ func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoi
 	if g.PanelID <= g.Before {
 		return errors.New("missing File Bot batch panel checkpoint; verify links before continuing")
 	}
-	_, e := g.waitFrom(ctx, r, g.PanelID, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
-		// File Bots can either edit the Generate Links panel itself or send
-		// a separate completion reply. Ignore any unrelated delayed completion
-		// from a previous batch, even when its count happens to be identical.
-		return completedCurrentBatch(post, g.PanelID, len(g.Indices))
-	})
+	_, e := g.waitFromWithHeartbeat(ctx, r, g.PanelID,
+		time.Duration(max(180, 30*len(g.Indices)))*time.Second,
+		5*time.Minute,
+		func() error { return checkpoint(*g) },
+		func(post session.Post) bool {
+			// File Bots can either edit the Generate Links panel itself or send
+			// a separate completion reply. Ignore any unrelated delayed completion
+			// from a previous batch, even when its count happens to be identical.
+			return completedCurrentBatch(post, g.PanelID, len(g.Indices))
+		},
+	)
 	if e != nil {
 		return e
 	}
