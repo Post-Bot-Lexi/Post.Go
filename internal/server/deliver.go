@@ -1447,14 +1447,14 @@ func (x *execution) links() error {
 	source := x.j.LinkChat
 	if x.q.Kind == "auto" {
 		if len(cfg.Processing) == 0 {
-			return errors.New("missing processing chat")
+			return finish(errors.New("missing processing chat"))
 		}
 		source = cfg.Processing[0]
 	}
 	labels, _ := cfg.Format.labels()
 	expectedSeason, seasonErr := x.j.expectedSeason()
 	if seasonErr != nil {
-		return seasonErr
+		return finish(seasonErr)
 	}
 	input := helpers.Config{ExpectedSeason: expectedSeason, Strict: true, Movie: x.j.Movie, Labels: labels, Source: source, Bots: cfg.Helpers, Channel: cfg.Links, Items: x.c.Receipts}
 	if x.q.Kind == "auto" {
