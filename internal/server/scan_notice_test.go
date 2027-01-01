@@ -189,7 +189,6 @@ func TestScanReportsAllCaptionErrorsTogether(t *testing.T) {
 	}
 }
 
-
 func TestAutoScansEpisodeEPrefixQualityBlocks(t *testing.T) {
 	h := newNative(t)
 	h.command("/auto")

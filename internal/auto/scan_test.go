@@ -278,7 +278,6 @@ func TestUserPluralEpisodesCaptionRange(t *testing.T) {
 	}
 }
 
-
 func TestEpisodeDashEPrefixedQualityBlocks(t *testing.T) {
 	labels := Labels{}.ForEpisodeScan()
 	qualities := []string{"480", "720", "1080"}
