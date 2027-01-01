@@ -5,6 +5,9 @@ on:
   push:
     branches: [PostBot.Go]
   workflow_dispatch:
+concurrency:
+  group: native-go-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
