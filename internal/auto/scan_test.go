@@ -277,3 +277,44 @@ func TestUserPluralEpisodesCaptionRange(t *testing.T) {
 		t.Fatalf("unexpected source range: %d–%d", items[0].ID, items[len(items)-1].ID)
 	}
 }
+
+
+func TestEpisodeDashEPrefixedQualityBlocks(t *testing.T) {
+	labels := Labels{}.ForEpisodeScan()
+	qualities := []string{"480", "720", "1080"}
+	var sources []Source
+
+	// Match the user's source layout: all 480p episodes, then 720p, then 1080p.
+	for _, quality := range qualities {
+		for episode := 1; episode <= 12; episode++ {
+			caption := fmt.Sprintf(
+				"🎮 Episode - E%02d (S01)\n🎧 Language - Hindi #Official\n📀 Quality - %sp\n━━━━━━━━━━━━━━━━━━━━━\nJoin Our channel's\n@Crunchyroll_Hindi_Animey",
+				episode, quality,
+			)
+			sources = append(sources, Source{
+				Chat: -1003903950735,
+				ID:   int64(23162 + len(sources)),
+				Caption: caption,
+			})
+		}
+	}
+
+	items, err := labels.ScanBatches(sources, 1, 12, qualities, 16, 4)
+	if err != nil {
+		t.Fatalf("episode E01–E12 in quality blocks should scan: %v", err)
+	}
+	if len(items) != 36 {
+		t.Fatalf("got %d scanned items, want 36", len(items))
+	}
+	for i, item := range items {
+		wantEpisode := i/len(qualities) + 1
+		wantQuality := qualities[i%len(qualities)]
+		if item.Episode != wantEpisode || item.Quality != wantQuality {
+			t.Fatalf("item %d: got episode %d quality %s, want episode %d quality %s",
+				i, item.Episode, item.Quality, wantEpisode, wantQuality)
+		}
+		if item.Season != 1 {
+			t.Fatalf("item %d: got season %d, want season 1", i, item.Season)
+		}
+	}
+}

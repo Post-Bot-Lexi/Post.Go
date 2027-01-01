@@ -27,7 +27,7 @@ type Item struct {
 
 func (s Slot) Heading() string { return fmt.Sprintf("Episode %02d", s.Episode) }
 
-var episode = regexp.MustCompile(`\b(?:(?:episodes?|ep)\s*(?:number|no\.?)?[:#._ '’‘\s-]*|s\d{1,3}\s*e(?:p(?:isode)?)?\s*)0*(\d{1,4})\b`)
+var episode = regexp.MustCompile(`\b(?:(?:episodes?|ep)\s*(?:number|no\.?)?[:#._ '’‘\s-]*(?:e[\s:#._'-]*)?|s\d{1,3}\s*e(?:p(?:isode)?)?\s*)0*(\d{1,4})\b`)
 var season = regexp.MustCompile(`\b(?:season\s*(?:number|no\.?)?[:#=\s-]*|(?:episode|ep)[:#._ '’‘\s-]*\d+\s+s)(\d{1,3})\b`)
 var parentheticalSeason = regexp.MustCompile(`[\[(]\s*s\s*0*(\d{1,3})\s*[\])]`)
 var shorthand = regexp.MustCompile(`\bs(\d{1,3})\s*e(?:p(?:isode)?)?\s*\d`)

@@ -188,3 +188,78 @@ func TestScanReportsAllCaptionErrorsTogether(t *testing.T) {
 		t.Fatalf("expected both bad sources to be reported before delivery: copies=%v videos=%d", c.ScanCopies, h.videos)
 	}
 }
+
+
+func TestAutoScansEpisodeEPrefixQualityBlocks(t *testing.T) {
+	h := newNative(t)
+	h.command("/auto")
+	const sourceChat int64 = -1003903950735
+	const firstID int64 = 23162
+	const lastID int64 = firstID + 35
+
+	h.dispatch(M{"forward_origin": M{
+		"type": "channel",
+		"chat": M{"id": sourceChat},
+		"message_id": firstID,
+	}})
+	h.dispatch(M{"forward_origin": M{
+		"type": "channel",
+		"chat": M{"id": sourceChat},
+		"message_id": lastID,
+	}})
+	h.dispatch(M{
+		"photo": []M{{"file_id": "poster"}},
+		"caption": "Example\nSeason: 1\nEpisodes: 12",
+	})
+
+	original := h.Client.Transport
+	h.Client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/forwardMessage") {
+			return original.RoundTrip(r)
+		}
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var request M
+		if err := json.Unmarshal(raw, &request); err != nil {
+			t.Fatal(err)
+		}
+		id := int64(request["message_id"].(float64))
+		index := int(id - firstID)
+		if index < 0 || index >= 36 {
+			t.Fatalf("unexpected source message %d", id)
+		}
+		quality := []string{"480", "720", "1080"}[index/12]
+		episode := index%12 + 1
+		caption := fmt.Sprintf(
+			"🎮 Episode - E%02d (S01)\n🎧 Language - Hindi #Official\n📀 Quality - %sp\n━━━━━━━━━━━━━━━━━━━━━\nJoin Our channel's\n@Crunchyroll_Hindi_Animey",
+			episode, quality,
+		)
+		body, _ := json.Marshal(M{
+			"ok": true,
+			"result": M{
+				"message_id": id + 100000,
+				"video": M{"file_id": fmt.Sprintf("file%d", id)},
+				"caption": caption,
+			},
+		})
+		return controlResponse(string(body)), nil
+	})
+
+	h.tap("start")
+	for range 400 {
+		if h.ui().Queue == nil {
+			break
+		}
+		if delay := h.advance(); delay > 0 {
+			t.Fatalf("unexpected scan/delivery wait: %s", delay)
+		}
+	}
+	if h.ui().Queue != nil {
+		t.Fatal("episode quality-block range did not complete", h.ui().Queue)
+	}
+	if h.videos != 36 {
+		t.Fatalf("delivered %d videos, want 36", h.videos)
+	}
+}
