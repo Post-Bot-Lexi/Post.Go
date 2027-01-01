@@ -102,6 +102,30 @@ func (g *Allocation) waitAfter(ctx context.Context, r Remote, after int64, timeo
 		}
 	}
 }
+func (g *Allocation) waitFrom(ctx context.Context, r Remote, from int64, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		if e := ctx.Err(); e != nil {
+			return session.Post{}, e
+		}
+		list, e := r.Inbox(ctx, g.Bot)
+		if e != nil {
+			return session.Post{}, e
+		}
+		for _, post := range list {
+			if post.ID >= from && match(post) {
+				return post, nil
+			}
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return session.Post{}, ErrTimeout
+		}
+		if e = pause(ctx, min(left, time.Second)); e != nil {
+			return session.Post{}, e
+		}
+	}
+}
 func (g *Allocation) wait(ctx context.Context, r Remote, timeout time.Duration, match func(session.Post) bool) (session.Post, error) {
 	return g.waitAfter(ctx, r, g.Before, timeout, match)
 }
@@ -453,7 +477,7 @@ func (c Config) runHelper(ctx context.Context, r Remote, g *Allocation, checkpoi
 	if g.PanelID <= g.Before {
 		return errors.New("missing File Bot batch panel checkpoint; verify links before continuing")
 	}
-	_, e := g.waitAfter(ctx, r, g.PanelID, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
+	_, e := g.waitFrom(ctx, r, g.PanelID, time.Duration(max(180, 30*len(g.Indices)))*time.Second, func(post session.Post) bool {
 		parts := complete.FindStringSubmatch(post.Text)
 		return len(parts) == 3 && parts[1] == parts[2] && parts[1] == strconv.Itoa(len(g.Indices))
 	})
