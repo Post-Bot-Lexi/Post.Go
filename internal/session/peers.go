@@ -90,7 +90,7 @@ func (p *Peers) Bot(ctx context.Context, name string) (*tg.InputPeerUser, error)
 }
 
 type Post struct {
-	ID             int64
+	ID, ReplyTo    int64
 	Text, FileName string
 	Links, Labels  []string
 	LinkLines      []string
@@ -169,6 +169,11 @@ func EntityLabels(text string, spans [][2]int) (labels, lines []string) {
 
 func ReadMessage(m *tg.Message) Post {
 	item := Post{ID: int64(m.ID), Text: m.Message}
+	if reply, ok := m.ReplyTo.(*tg.MessageReplyHeader); ok {
+		if id, valid := reply.GetReplyToMsgID(); valid {
+			item.ReplyTo = int64(id)
+		}
+	}
 	if media, ok := m.Media.(*tg.MessageMediaDocument); ok {
 		if d, ok := media.Document.(*tg.Document); ok {
 			item.Video = VideoDocument(d.MimeType, "")
