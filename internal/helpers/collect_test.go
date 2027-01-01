@@ -235,6 +235,124 @@ func (r *batchBoundaryRemote) completeInCurrentPanel(editPanel bool) {
 // A stale completion can be newer than the current Generate panel while still
 // belonging to the previous batch. Only an edit of the current panel or a
 // reply to that exact panel may complete the current range.
+type commandAckLostRemote struct {
+	*fake
+	saved    Progress
+	commands int
+}
+
+func (r *commandAckLostRemote) Command(context.Context, string, string, int64) error {
+	r.commands++
+	if len(r.saved.Groups) != 1 || !r.saved.Groups[0].Started {
+		return errors.New("File Bot command was sent before Started was checkpointed")
+	}
+	return errors.New("lost command acknowledgement")
+}
+
+func (r *commandAckLostRemote) Inbox(context.Context, string) ([]session.Post, error) {
+	return []session.Post{{ID: 21, Text: "Send me the anime episode"}}, nil
+}
+
+func TestStartHelpersCheckpointsBeforeCommandAndReconcilesAckLoss(t *testing.T) {
+	c := fixture()
+	c.PromptTimeout = 20 * time.Millisecond
+	p := Progress{Groups: []Allocation{{Bot: "MyBot", CommandID: 90210, Before: 10}}}
+	r := &commandAckLostRemote{fake: &fake{}}
+	save := func(next Progress) error {
+		r.saved = next
+		r.saved.Groups = slices.Clone(next.Groups)
+		return nil
+	}
+	if err := c.startHelpers(t.Context(), r, &p, save); err != nil {
+		t.Fatal(err)
+	}
+	if r.commands != 1 || !p.Groups[0].Started || !p.Groups[0].Prompt || p.Groups[0].Skipped || p.Groups[0].Before != 21 {
+		t.Fatalf("command state was not reconciled: commands=%d progress=%#v", r.commands, p)
+	}
+}
+
+type independentBatchRemote struct {
+	mu            sync.Mutex
+	goodForwarded bool
+	goodGenerated bool
+	goodPanel      int64
+}
+
+func (r *independentBatchRemote) Latest(context.Context, int64) (int64, error) {
+	return 20, nil
+}
+func (r *independentBatchRemote) Range(context.Context, int64, int64, int64) ([]session.Post, error) {
+	return nil, errors.New("runHelpers must not read a generated range")
+}
+func (r *independentBatchRemote) Command(context.Context, string, string, int64) error {
+	return nil
+}
+func (r *independentBatchRemote) Inbox(_ context.Context, bot string) ([]session.Post, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bot != "GoodBot" || !r.goodForwarded {
+		return nil, nil
+	}
+	if r.goodGenerated {
+		return []session.Post{{ID: r.goodPanel, Text: "Anime links completed: 1/1"}}, nil
+	}
+	return []session.Post{{ID: r.goodPanel, Text: "Files added: 1", Generate: []byte("generate")}}, nil
+}
+func (r *independentBatchRemote) Forward(ctx context.Context, _ int64, _ int64, bot string, _ int64) error {
+	if bot == "FailBot" {
+		time.Sleep(20 * time.Millisecond)
+		return errors.New("first File Bot forward failed")
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(80 * time.Millisecond):
+	}
+	r.mu.Lock()
+	r.goodForwarded = true
+	r.goodPanel = 21
+	r.mu.Unlock()
+	return nil
+}
+func (r *independentBatchRemote) Generate(_ context.Context, bot string, _ session.Post) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bot != "GoodBot" || !r.goodForwarded {
+		return errors.New("generated before the good bot received its range")
+	}
+	r.goodGenerated = true
+	return nil
+}
+
+func TestRunHelpersDoesNotCancelOtherBotsAfterOneFailure(t *testing.T) {
+	c := fixture()
+	c.Items = []Input{
+		{ID: 89, Caption: "Episode: 01 Quality: 480p"},
+		{ID: 101, Caption: "Episode: 02 Quality: 480p"},
+	}
+	c.Bots = []string{"FailBot", "GoodBot"}
+	p := Progress{Assigned: true, Groups: []Allocation{
+		{Bot: "FailBot", Prompt: true, Before: 10, Indices: []int{0}},
+		{Bot: "GoodBot", Prompt: true, Before: 10, Indices: []int{1}},
+	}}
+	r := &independentBatchRemote{}
+	save := func(next Progress) error {
+		p = next
+		p.Groups = slices.Clone(next.Groups)
+		return nil
+	}
+	err := c.runHelpers(t.Context(), r, &p, save)
+	if err == nil {
+		t.Fatal("expected the first helper's failure")
+	}
+	if !r.goodGenerated || !p.Groups[1].Complete || p.Groups[0].Complete {
+		t.Fatalf("one helper failure cancelled the independent batch: generated=%t progress=%#v", r.goodGenerated, p.Groups)
+	}
+	if !p.HasActiveBatch() {
+		t.Fatal("the incomplete File Bot must keep the shared batch lock active")
+	}
+}
+
 func TestFileBotWaitsForCurrentBatchCompletion(t *testing.T) {
 	for _, editPanel := range []bool{false, true} {
 		name := "new completion reply"
