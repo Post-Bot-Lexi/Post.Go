@@ -905,8 +905,7 @@ func (x *execution) animeBeforeEpisode() bool {
 	}
 	c.Sent++
 	c.Target++
-	cursorTransitioned := false
-	if c.Target == len(targets) {
+		if c.Target == len(targets) {
 		c.Target = 0
 		c.Phase = "deliver"
 	}
@@ -1249,6 +1248,7 @@ func (x *execution) deliver() bool {
 		c.PinChat = dest
 	}
 	c.Target++
+	cursorTransitioned := false
 	if c.Target == len(targets) {
 		c.Target = 0
 		animeExtraPhase := false
