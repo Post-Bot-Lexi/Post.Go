@@ -148,7 +148,7 @@ func newBatchBoundaryRemote() *batchBoundaryRemote {
 			{ID: 8, Text: "Files added: 1", Generate: []byte("old-generate")},
 			{ID: 9, ReplyTo: 8, Text: "Anime links completed: 1/1"},
 		},
-		nextID: 10,
+		nextID:          10,
 		previousPanelID: 8,
 	}
 }
