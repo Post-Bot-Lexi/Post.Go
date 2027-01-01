@@ -9,8 +9,8 @@ import (
 
 func TestAutoFinalEpisodeUsesActualEpisodeLabel(t *testing.T) {
 	f := episodeFormat{
-		Qualities: []quality{defaultQuality("480", "480p")},
-		EpisodeExtras: []extraItem{{Kind: "text", Text: "After {episode}"}},
+		Qualities:          []quality{defaultQuality("480", "480p")},
+		EpisodeExtras:      []extraItem{{Kind: "text", Text: "After {episode}"}},
 		FinalEpisodeExtras: []extraItem{{Kind: "text", Text: "Final {episode}"}},
 	}
 	makeExecution := func(episodes ...int) *execution {
@@ -28,21 +28,21 @@ func TestAutoFinalEpisodeUsesActualEpisodeLabel(t *testing.T) {
 		}
 	}
 	cases := []struct {
-		name       string
-		episodes   []int
-		wantFinal  bool
+		name      string
+		episodes  []int
+		wantFinal bool
 	}{
-		{"full season", []int{1,2,3,4,5,6,7,8,9,10,11,12}, true},
-		{"last two", []int{11,12}, true},
+		{"full season", []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, true},
+		{"last two", []int{11, 12}, true},
 		{"single last", []int{12}, true},
-		{"last four", []int{9,10,11,12}, true},
-		{"partial middle", []int{5,6,7,8}, false},
+		{"last four", []int{9, 10, 11, 12}, true},
+		{"partial middle", []int{5, 6, 7, 8}, false},
 		{"single middle", []int{7}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			x := makeExecution(tc.episodes...)
-			x.c.Index = len(tc.episodes)-1
+			x.c.Index = len(tc.episodes) - 1
 			gotEpisode := x.autoEpisodeNumber()
 			if gotEpisode != tc.episodes[len(tc.episodes)-1] {
 				t.Fatalf("episode = %d, want %d", gotEpisode, tc.episodes[len(tc.episodes)-1])
@@ -61,7 +61,7 @@ func TestAutoFinalEpisodeUsesActualEpisodeLabel(t *testing.T) {
 
 func TestAnimeFinalEpisodeSupportsTailRanges(t *testing.T) {
 	f := episodeFormat{
-		EpisodeExtras: []extraItem{{Kind: "text", Text: "After"}},
+		EpisodeExtras:      []extraItem{{Kind: "text", Text: "After"}},
 		FinalEpisodeExtras: []extraItem{{Kind: "text", Text: "Final"}},
 	}
 	cases := []struct {
@@ -95,8 +95,8 @@ func TestAnimeFinalEpisodeSupportsTailRanges(t *testing.T) {
 func TestBeforeMessageTemplatePreservesTelegramFormatting(t *testing.T) {
 	item := extraItem{
 		Kind: "photo", ID: "originalPhoto", Text: "A {season} title",
-		Entities: []M{{"type": "bold", "offset": 2, "length": 8}},
-		Buttons: [][]M{{{"text": "Watch", "url": "https://example.org"}}},
+		Entities:    []M{{"type": "bold", "offset": 2, "length": 8}},
+		Buttons:     [][]M{{{"text": "Watch", "url": "https://example.org"}}},
 		LinkPreview: M{"is_disabled": true}, Spoiler: true, Above: true,
 	}
 	method, p, err := item.requestTemplate(-100123, map[string]string{"season": "02"})

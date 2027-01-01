@@ -381,7 +381,7 @@ func autoHint(k, op string) string {
 		if k == "BeforeEpisode" {
 			name = "episode"
 		}
-		return "Send or forward a text or media message. Use {"+name+"} for the number. Formatting, UTF-16 entities, media file_id, inline buttons and link previews are preserved."
+		return "Send or forward a text or media message. Use {" + name + "} for the number. Formatting, UTF-16 entities, media file_id, inline buttons and link previews are preserved."
 	case "SeasonStarters":
 		return "Send one sticker, text, photo, video, GIF, audio, voice note, video note or file for the selected season."
 	case "SeasonExtras", "EpisodeExtras", "FinalEpisodeExtras":

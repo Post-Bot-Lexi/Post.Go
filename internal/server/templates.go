@@ -23,11 +23,11 @@ type formatTemplate struct {
 	Entities []M
 }
 type extraItem struct {
-	Kind, Text string
+	Kind, Text  string
 	ID          string `bson:"file_id"`
 	Entities    []M
 	Buttons     [][]M `bson:"buttons,omitempty"`
-	LinkPreview M    `bson:"link_preview,omitempty"`
+	LinkPreview M     `bson:"link_preview,omitempty"`
 	Spoiler     bool
 	Above       bool
 }
@@ -60,24 +60,24 @@ type episodeFormat struct {
 	CountTimeout    int      `bson:"count_timeout"`
 	ForwardDelay    int      `bson:"forward_delay_ms"`
 
-	AllowDocuments     *bool          `bson:"allow_video_documents"`
-	SeasonExtras       []extraItem    `bson:"season_sticker"`
-	EpisodeExtras      []extraItem    `bson:"episode_sticker"`
-	FinalEpisodeExtras []extraItem    `bson:"final_episode_sticker"`
-	BeforeSeason       *extraItem     `bson:"before_season"`
-	BeforeEpisode      *extraItem     `bson:"before_episode"`
+	AllowDocuments     *bool           `bson:"allow_video_documents"`
+	SeasonExtras       []extraItem     `bson:"season_sticker"`
+	EpisodeExtras      []extraItem     `bson:"episode_sticker"`
+	FinalEpisodeExtras []extraItem     `bson:"final_episode_sticker"`
+	BeforeSeason       *extraItem      `bson:"before_season"`
+	BeforeEpisode      *extraItem      `bson:"before_episode"`
 	SeasonStarters     []seasonStarter `bson:"season_starters"`
-	Columns            int            `bson:"button_columns"`
-	PosterPhoto    string      `bson:"poster_photo"`
-	VideoCover     string      `bson:"video_cover"`
-	Qualities      []quality
-	Video          *formatTemplate `bson:"video_caption"`
-	Poster         *formatTemplate `bson:"poster_caption"`
-	Heading        *formatTemplate `bson:"season_heading"`
-	Counter        *formatTemplate `bson:"episode_heading"`
-	ShowSeason     *bool           `bson:"season_heading_enabled"`
-	ShowEpisode    *bool           `bson:"episode_heading_enabled"`
-	Above          bool            `bson:"caption_above"`
+	Columns            int             `bson:"button_columns"`
+	PosterPhoto        string          `bson:"poster_photo"`
+	VideoCover         string          `bson:"video_cover"`
+	Qualities          []quality
+	Video              *formatTemplate `bson:"video_caption"`
+	Poster             *formatTemplate `bson:"poster_caption"`
+	Heading            *formatTemplate `bson:"season_heading"`
+	Counter            *formatTemplate `bson:"episode_heading"`
+	ShowSeason         *bool           `bson:"season_heading_enabled"`
+	ShowEpisode        *bool           `bson:"episode_heading_enabled"`
+	Above              bool            `bson:"caption_above"`
 }
 
 func (s *Server) autoDefaults(ctx context.Context, c *taskSettings) error {

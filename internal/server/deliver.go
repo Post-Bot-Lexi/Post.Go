@@ -905,7 +905,7 @@ func (x *execution) animeBeforeEpisode() bool {
 	}
 	c.Sent++
 	c.Target++
-		if c.Target == len(targets) {
+	if c.Target == len(targets) {
 		c.Target = 0
 		c.Phase = "deliver"
 	}
@@ -1277,7 +1277,9 @@ func (x *execution) deliver() bool {
 			}
 			if c.Index == n {
 				c.Phase = "report"
-				if q.Kind == "anime" && q.Ending != "" { c.Phase = "ending" }
+				if q.Kind == "anime" && q.Ending != "" {
+					c.Phase = "ending"
+				}
 				if (strings.HasPrefix(q.Kind, "copy_") || q.Kind == "change") && j.First == 0 {
 					c.Index = 0
 					c.Phase = "clear_direct"
@@ -1303,15 +1305,17 @@ func (x *execution) deliver() bool {
 			if !cursorTransitioned && c.Index != n {
 				if q.Kind == "auto" {
 					every := q.Config.Format.EpisodeProgress
-					if every <= 0 { every = 5 }
+					if every <= 0 {
+						every = 5
+					}
 					if !j.Detect && c.Index%(every*len(q.Config.Format.Qualities)) == 0 {
 						c.Phase = "episode_progress"
 					}
 				} else if j.First > 0 && !j.Detect {
 					if len(c.Buffered) > 0 {
-						c.Probe,c.Buffered=c.Buffered[0],c.Buffered[1:]
+						c.Probe, c.Buffered = c.Buffered[0], c.Buffered[1:]
 					} else {
-						c.Phase="probe"
+						c.Phase = "probe"
 					}
 				}
 			}
@@ -1490,203 +1494,254 @@ func (x *execution) publish() bool {
 	cfg := x.q.Config
 	f := cfg.Format
 	n := len(f.Qualities)
-	if !c.LinksVerified || c.Index < 0 || c.Index >= len(c.Order)/max(1,n) || n == 0 || len(c.Links) != len(c.Order) || len(c.Links)%n != 0 {
+	if !c.LinksVerified || c.Index < 0 || c.Index >= len(c.Order)/max(1, n) || n == 0 || len(c.Links) != len(c.Order) || len(c.Links)%n != 0 {
 		x.hold("Link count mismatch.")
 		return false
 	}
 	cover := decodePost(x.j.Cover)
 	targets := x.j.Final
-	if len(targets) == 0 { targets = cfg.Final }
+	if len(targets) == 0 {
+		targets = cfg.Final
+	}
 	if len(targets) == 0 || c.Target < 0 || c.Target >= len(targets) {
 		x.hold("Check your delivery destinations.")
 		return false
 	}
 	// A partial range skips season headings, starters and before-season messages.
-	if c.Part == 0 && (c.Offset > 0 || x.autoEpisodeNumberAt(0) > 1) { c.Part = 2 }
-	if c.Part == 0 && f.ShowSeason != nil && !*f.ShowSeason { c.Part = x.seasonIntroPart() }
-	if !x.j.Movie && c.Part == 2 && f.ShowEpisode != nil && !*f.ShowEpisode {
-		if f.BeforeEpisode != nil { c.Part = 10 } else { c.Part = 3 }
+	if c.Part == 0 && (c.Offset > 0 || x.autoEpisodeNumberAt(0) > 1) {
+		c.Part = 2
 	}
-	if x.j.Movie && c.Part == 1 { c.Part = 3 }
+	if c.Part == 0 && f.ShowSeason != nil && !*f.ShowSeason {
+		c.Part = x.seasonIntroPart()
+	}
+	if !x.j.Movie && c.Part == 2 && f.ShowEpisode != nil && !*f.ShowEpisode {
+		if f.BeforeEpisode != nil {
+			c.Part = 10
+		} else {
+			c.Part = 3
+		}
+	}
+	if x.j.Movie && c.Part == 1 {
+		c.Part = 3
+	}
 	dest := targets[c.Target]
 	first := c.Part == 0 && c.Index == 0
-	p := M{"chat_id":dest}
-	if len(cover.Photo)>0 {
-		p["photo"]=cover.Photo[len(cover.Photo)-1].ID
-	} else if c.PhotoID!="" {
-		p["photo"]=c.PhotoID
+	p := M{"chat_id": dest}
+	if len(cover.Photo) > 0 {
+		p["photo"] = cover.Photo[len(cover.Photo)-1].ID
+	} else if c.PhotoID != "" {
+		p["photo"] = c.PhotoID
 	} else {
 		x.hold("Check the poster file.")
 		return false
 	}
-	method:="sendPhoto"
+	method := "sendPhoto"
 	var err error
 	switch c.Part {
 	case 0:
-		method="sendMessage"
-		p=M{"chat_id":dest}
-		err=cfg.applyFormat(p,cover,"heading",0,0)
+		method = "sendMessage"
+		p = M{"chat_id": dest}
+		err = cfg.applyFormat(p, cover, "heading", 0, 0)
 	case 1:
-		p["caption"]=cover.Caption
-		p["has_spoiler"]=cover.Spoiler
-		p["show_caption_above_media"]=cover.Above
-		if len(cover.Entities)>0 { p["caption_entities"]=cover.Entities }
-		markup(p,cover)
+		p["caption"] = cover.Caption
+		p["has_spoiler"] = cover.Spoiler
+		p["show_caption_above_media"] = cover.Above
+		if len(cover.Entities) > 0 {
+			p["caption_entities"] = cover.Entities
+		}
+		markup(p, cover)
 	case 2:
-		method="sendMessage"
-		p=M{"chat_id":dest}
+		method = "sendMessage"
+		p = M{"chat_id": dest}
 		if x.j.Movie {
-			_,p["text"]=moviePoster(cover)
-			p["parse_mode"]="HTML"
+			_, p["text"] = moviePoster(cover)
+			p["parse_mode"] = "HTML"
 		} else {
-			err=cfg.applyFormat(p,cover,"episode",c.Offset+c.Index,0,c.Offset)
+			err = cfg.applyFormat(p, cover, "episode", c.Offset+c.Index, 0, c.Offset)
 		}
 	case 3:
 		var row []M
-		for i,q:=range f.Qualities {
-			row=append(row,M{"text":q.Button,"style":"danger","url":c.Links[c.Index*n+i].URL})
+		for i, q := range f.Qualities {
+			row = append(row, M{"text": q.Button, "style": "danger", "url": c.Links[c.Index*n+i].URL})
 		}
-		err=cfg.applyFormat(p,cover,"poster",c.Offset+c.Index,0,c.Offset)
-		p["show_caption_above_media"]=f.Above
-		if !x.j.Movie && f.PosterPhoto!="" { p["photo"]=f.PosterPhoto }
+		err = cfg.applyFormat(p, cover, "poster", c.Offset+c.Index, 0, c.Offset)
+		p["show_caption_above_media"] = f.Above
+		if !x.j.Movie && f.PosterPhoto != "" {
+			p["photo"] = f.PosterPhoto
+		}
 		var rows [][]M
-		columns:=f.Columns
-		if columns<1 || columns>4 { columns=2 }
-		for len(row)>0 {
-			size:=min(len(row),columns)
-			rows=append(rows,row[:size])
-			row=row[size:]
+		columns := f.Columns
+		if columns < 1 || columns > 4 {
+			columns = 2
 		}
-		if !x.j.Movie && f.Poster!=nil { rows=append(rows,f.Poster.Buttons...) }
-		p["reply_markup"]=M{"inline_keyboard":rows}
-	case 4,5,6:
-		extras:=f.SeasonExtras
-		if c.Part==5 { extras=f.EpisodeExtras } else if c.Part==6 { extras=f.FinalEpisodeExtras }
-		if c.Extra<0 || c.Extra>=len(extras) {
+		for len(row) > 0 {
+			size := min(len(row), columns)
+			rows = append(rows, row[:size])
+			row = row[size:]
+		}
+		if !x.j.Movie && f.Poster != nil {
+			rows = append(rows, f.Poster.Buttons...)
+		}
+		p["reply_markup"] = M{"inline_keyboard": rows}
+	case 4, 5, 6:
+		extras := f.SeasonExtras
+		if c.Part == 5 {
+			extras = f.EpisodeExtras
+		} else if c.Part == 6 {
+			extras = f.FinalEpisodeExtras
+		}
+		if c.Extra < 0 || c.Extra >= len(extras) {
 			x.hold("Check saved extra items.")
 			return false
 		}
-		method,p,err=extras[c.Extra].request(dest)
+		method, p, err = extras[c.Extra].request(dest)
 	case 8:
-		item:=x.seasonStarter()
-		if item==nil {
+		item := x.seasonStarter()
+		if item == nil {
 			x.hold("The saved Season Starter no longer matches Season Details.")
 			return false
 		}
-		season,_:=x.seasonDetailsNumbers()
-		method,p,err=item.requestTemplate(dest,map[string]string{"season":fmt.Sprintf("%02d",season)})
+		season, _ := x.seasonDetailsNumbers()
+		method, p, err = item.requestTemplate(dest, map[string]string{"season": fmt.Sprintf("%02d", season)})
 	case 9:
-		if f.BeforeSeason==nil {
+		if f.BeforeSeason == nil {
 			x.hold("The saved Before Season Details message is missing.")
 			return false
 		}
-		season,_:=x.seasonDetailsNumbers()
-		method,p,err=f.BeforeSeason.requestTemplate(dest,map[string]string{"season":fmt.Sprintf("%02d",season)})
+		season, _ := x.seasonDetailsNumbers()
+		method, p, err = f.BeforeSeason.requestTemplate(dest, map[string]string{"season": fmt.Sprintf("%02d", season)})
 	case 10:
-		if f.BeforeEpisode==nil {
+		if f.BeforeEpisode == nil {
 			x.hold("The saved Before Each Episode message is missing.")
 			return false
 		}
-		episode:=x.autoEpisodeNumber()
-		if episode<=0 { episode=c.Offset+c.Index+1 }
-		method,p,err=f.BeforeEpisode.requestTemplate(dest,map[string]string{"episode":fmt.Sprintf("%02d",episode)})
+		episode := x.autoEpisodeNumber()
+		if episode <= 0 {
+			episode = c.Offset + c.Index + 1
+		}
+		method, p, err = f.BeforeEpisode.requestTemplate(dest, map[string]string{"episode": fmt.Sprintf("%02d", episode)})
 	default:
 		x.hold("Unknown poster delivery position.")
 		return false
 	}
-	if err!=nil {
+	if err != nil {
 		x.hold("Check the saved caption template or message.")
 		return false
 	}
-	sent,ok:=x.call(method,p)
-	if !ok { return false }
+	sent, ok := x.call(method, p)
+	if !ok {
+		return false
+	}
 	c.Sent++
-	lastTarget:=c.Target==len(targets)-1
-	if c.Part==3 && x.j.Ongoing!=nil && lastTarget && (c.Index+1)*n==len(c.Links) {
-		c.LastPoster=sent.ID
-		c.LastChat=dest
-		c.LastCaption,_=p["caption"].(string)
-		raw,_:=json.Marshal(p["caption_entities"])
-		_ = json.Unmarshal(raw,&c.LastEntities)
-		if sent.Caption!="" {
-			c.LastCaption=sent.Caption
-			c.LastEntities=nil
-			_ = json.Unmarshal(sent.Entities,&c.LastEntities)
+	lastTarget := c.Target == len(targets)-1
+	if c.Part == 3 && x.j.Ongoing != nil && lastTarget && (c.Index+1)*n == len(c.Links) {
+		c.LastPoster = sent.ID
+		c.LastChat = dest
+		c.LastCaption, _ = p["caption"].(string)
+		raw, _ := json.Marshal(p["caption_entities"])
+		_ = json.Unmarshal(raw, &c.LastEntities)
+		if sent.Caption != "" {
+			c.LastCaption = sent.Caption
+			c.LastEntities = nil
+			_ = json.Unmarshal(sent.Entities, &c.LastEntities)
 		}
 	}
-	seasonPin:=c.Part==1 && c.Index==0 && x.q.seasonDestination(x.j,dest)
-	needPin:=seasonPin || first && x.q.mayPin(x.j,dest)
+	seasonPin := c.Part == 1 && c.Index == 0 && x.q.seasonDestination(x.j, dest)
+	needPin := seasonPin || first && x.q.mayPin(x.j, dest)
 	// Complete this exact step in every destination before advancing the step cursor.
 	if !lastTarget {
 		c.Target++
 		if needPin {
-			c.SeasonPin=seasonPin
-			c.Pin=sent.ID
-			c.PinChat=dest
-			c.After=c.Phase
-			c.Phase="pin"
+			c.SeasonPin = seasonPin
+			c.Pin = sent.ID
+			c.PinChat = dest
+			c.After = c.Phase
+			c.Phase = "pin"
 		}
 		return true
 	}
-	c.Target=0
+	c.Target = 0
 	switch c.Part {
 	case 0:
-		if x.seasonStarter()!=nil { c.Part=8
-		} else if f.BeforeSeason!=nil { c.Part=9
-		} else { c.Part=1 }
-	case 1:
-		c.Part=2
-		if len(f.SeasonExtras)>0 { c.Part=4 }
-	case 2:
-		c.Part=3
-		if !x.j.Movie && f.BeforeEpisode!=nil { c.Part=10 }
-	case 3:
-		c.Part=7
-		if x.j.Movie {
-			if _,extra:=moviePoster(cover);extra!="" { c.Part=2 }
+		if x.seasonStarter() != nil {
+			c.Part = 8
+		} else if f.BeforeSeason != nil {
+			c.Part = 9
 		} else {
-			episode,total:=x.autoEpisodeNumber(),0
-			_,total=x.seasonDetailsNumbers()
-			if episode>0 && total>0 && episode==total && len(f.FinalEpisodeExtras)>0 {
-				c.Part=6
-			} else if len(f.EpisodeExtras)>0 {
-				c.Part=5
+			c.Part = 1
+		}
+	case 1:
+		c.Part = 2
+		if len(f.SeasonExtras) > 0 {
+			c.Part = 4
+		}
+	case 2:
+		c.Part = 3
+		if !x.j.Movie && f.BeforeEpisode != nil {
+			c.Part = 10
+		}
+	case 3:
+		c.Part = 7
+		if x.j.Movie {
+			if _, extra := moviePoster(cover); extra != "" {
+				c.Part = 2
+			}
+		} else {
+			episode, total := x.autoEpisodeNumber(), 0
+			_, total = x.seasonDetailsNumbers()
+			if episode > 0 && total > 0 && episode == total && len(f.FinalEpisodeExtras) > 0 {
+				c.Part = 6
+			} else if len(f.EpisodeExtras) > 0 {
+				c.Part = 5
 			}
 		}
 	case 4:
 		c.Extra++
-		if c.Extra==len(f.SeasonExtras) { c.Part,c.Extra=2,0 }
+		if c.Extra == len(f.SeasonExtras) {
+			c.Part, c.Extra = 2, 0
+		}
 	case 5:
 		c.Extra++
-		if c.Extra==len(f.EpisodeExtras) { c.Part,c.Extra=7,0 }
+		if c.Extra == len(f.EpisodeExtras) {
+			c.Part, c.Extra = 7, 0
+		}
 	case 6:
 		c.Extra++
-		if c.Extra==len(f.FinalEpisodeExtras) { c.Part,c.Extra=7,0 }
+		if c.Extra == len(f.FinalEpisodeExtras) {
+			c.Part, c.Extra = 7, 0
+		}
 	case 8:
-		if f.BeforeSeason!=nil { c.Part=9 } else { c.Part=1 }
+		if f.BeforeSeason != nil {
+			c.Part = 9
+		} else {
+			c.Part = 1
+		}
 	case 9:
-		c.Part=1
+		c.Part = 1
 	case 10:
-		c.Part=3
+		c.Part = 3
 	}
-	if c.Part==7 {
+	if c.Part == 7 {
 		c.Index++
-		c.Part=2
-		if c.Index*n==len(c.Links) {
-			c.Index=0
-			c.Part=0
-			c.Target=0
-			c.Phase="report"
-			if x.q.Ending!="" { c.Phase="ending"
-			} else if x.j.Ongoing!=nil { c.Phase="ongoing" }
+		c.Part = 2
+		if c.Index*n == len(c.Links) {
+			c.Index = 0
+			c.Part = 0
+			c.Target = 0
+			c.Phase = "report"
+			if x.q.Ending != "" {
+				c.Phase = "ending"
+			} else if x.j.Ongoing != nil {
+				c.Phase = "ongoing"
+			}
 		}
 	}
 	if needPin {
-		c.SeasonPin=seasonPin
-		c.Pin=sent.ID
-		c.PinChat=dest
-		c.After=c.Phase
-		c.Phase="pin"
+		c.SeasonPin = seasonPin
+		c.Pin = sent.ID
+		c.PinChat = dest
+		c.After = c.Phase
+		c.Phase = "pin"
 	}
 	return true
 }
