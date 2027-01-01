@@ -45,12 +45,12 @@ type Link struct {
 	URL, Text    string
 }
 type Allocation struct {
-	PeerID                                      int64
-	Bot                                         string
-	Before                                      int64
-	Indices                                     []int
-	Count                                       int
-	CommandID, Pending, PanelID                 int64
+	PeerID                                       int64
+	Bot                                          string
+	Before                                       int64
+	Indices                                      []int
+	Count                                        int
+	CommandID, Pending, PanelID                  int64
 	Started, Prompt, Skipped, Launched, Complete bool
 }
 type Progress struct {
