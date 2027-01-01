@@ -834,6 +834,10 @@ func (x *execution) autoEpisodeNumber() int {
 }
 
 func (x *execution) seasonStarter() *extraItem {
+	// A saved starter is inactive until Before Season Details is configured.
+	if x.q.Config.Format.BeforeSeason == nil {
+		return nil
+	}
 	season, _ := x.seasonDetailsNumbers()
 	if season <= 0 {
 		return nil
