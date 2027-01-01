@@ -186,9 +186,10 @@ func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T)
 	h := newNative(t)
 	setupAutoMenu(t, h)
 	ctx := t.Context()
-	starterData, err := json.Marshal([]seasonStarter{{
+	starterFormat := episodeFormat{SeasonStarters: []seasonStarter{{
 		Season: 2, Item: extraItem{Kind: "sticker", ID: "savedStarter"},
-	}})
+	}}}
+	starterData, err := json.Marshal(starterFormat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +228,8 @@ func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T)
 		t.Fatal("a locked action changed the saved Season Starters")
 	}
 
-	beforeData, err := json.Marshal(&extraItem{Kind: "text", Text: "Before {season}"})
+	starterFormat.BeforeSeason = &extraItem{Kind: "text", Text: "Before {season}"}
+	beforeData, err := json.Marshal(starterFormat)
 	if err != nil {
 		t.Fatal(err)
 	}
