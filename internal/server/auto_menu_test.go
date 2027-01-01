@@ -213,7 +213,7 @@ func TestSeasonStartersActionsStayLockedWithoutBeforeSeasonDetails(t *testing.T)
 			t.Fatalf("locked panel exposes %s: %s", forbidden, rows)
 		}
 	}
-	for _, action := range []string{"as:starter_remove:2", "as:reset:SeasonStarters"} {
+	for _, action := range []string{"as:starter_add", "as:starter_replace:2", "as:starter_remove:2", "as:starter_season", "as:starter_message:2", "as:reset:SeasonStarters"} {
 		_, response, e := h.Server.autoMenu(ctx, 7, mid, action, nil)
 		if e != nil || !strings.Contains(fmt.Sprint(response), "Configure Before Season Details first") {
 			t.Fatalf("locked callback %s was not rejected: %v %v", action, response, e)
