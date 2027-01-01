@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/Post-Bot-Lexi/PostBot.go/internal/session"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -130,5 +131,157 @@ func TestCheckpointWhilePeerBlocked(t *testing.T) {
 	p.Groups[0].Count = -1
 	if _, err = c.Collect(ctx, &fake{}, &p, nil); err == nil {
 		t.Fatal("accepted invalid checkpoint")
+	}
+}
+
+
+type batchBoundaryRemote struct {
+	mu sync.Mutex
+	posts []session.Post
+	nextID int64
+	commands, forwards, generates, ranges int
+	generated bool
+}
+
+func newBatchBoundaryRemote() *batchBoundaryRemote {
+	return &batchBoundaryRemote{
+		posts: []session.Post{{ID: 9, Text: "Anime links completed: 1/1"}},
+		nextID: 10,
+	}
+}
+
+func (r *batchBoundaryRemote) Latest(context.Context, int64) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.generated {
+		return 21, nil
+	}
+	return 10, nil
+}
+
+func (r *batchBoundaryRemote) Range(_ context.Context, channel, first, last int64) ([]session.Post, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ranges++
+	if channel != -22 || first != 11 || last != 21 {
+		return nil, fmt.Errorf("unexpected generated range %d:%d-%d", channel, first, last)
+	}
+	return []session.Post{{
+		ID: 21,
+		Text: "Episode: 01\\nQuality: 480p\\nhttps://t.me/MyBot?start=ok",
+		Links: []string{"https://t.me/MyBot?start=ok"},
+	}}, nil
+}
+
+func (r *batchBoundaryRemote) Command(context.Context, string, string, int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.commands++
+	// A delayed completion from the previous File Bot batch arrives after
+	// the new /anime prompt, but before this batch's Files Added panel.
+	r.nextID++
+	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Send me the anime episode"})
+	r.nextID++
+	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Anime links completed: 1/1"})
+	return nil
+}
+
+func (r *batchBoundaryRemote) Inbox(context.Context, string) ([]session.Post, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]session.Post(nil), r.posts...), nil
+}
+
+func (r *batchBoundaryRemote) Forward(context.Context, int64, int64, string, int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.forwards++
+	r.nextID++
+	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Files added: 1", Generate: []byte("generate")})
+	return nil
+}
+
+func (r *batchBoundaryRemote) Generate(context.Context, string, session.Post) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.generates++
+	r.generated = true
+	return nil
+}
+
+func (r *batchBoundaryRemote) completeInCurrentPanel(editPanel bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if editPanel {
+		for i := range r.posts {
+			if len(count.FindStringSubmatch(r.posts[i].Text)) == 2 && len(r.posts[i].Generate) > 0 {
+				r.posts[i].Text = "Anime links completed: 1/1"
+				return
+			}
+		}
+		panic("current File Bot panel not found")
+	}
+	r.nextID++
+	r.posts = append(r.posts, session.Post{ID: r.nextID, Text: "Anime links completed: 1/1"})
+}
+
+// A previous batch's delayed completion must not release a new range. The
+// current batch is complete only when its own Generate panel is completed,
+// whether the bot edits that panel or sends a separate completion message.
+func TestFileBotWaitsForCurrentBatchCompletion(t *testing.T) {
+	for _, editPanel := range []bool{false, true} {
+		name := "new completion message"
+		if editPanel {
+			name = "edited Generate panel"
+		}
+		t.Run(name, func(t *testing.T) {
+			c := fixture()
+			c.Items = c.Items[:1]
+			c.PromptTimeout = time.Second
+			c.CountTimeout = time.Second
+		r := newBatchBoundaryRemote()
+			var saved Progress
+			save := func(p Progress) error {
+				saved = p
+				saved.Groups = slices.Clone(p.Groups)
+				return nil
+			}
+
+			firstCtx, cancel := context.WithTimeout(t.Context(), 70*time.Millisecond)
+			_, err := c.Collect(firstCtx, r, &Progress{}, save)
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Collect returned before the current File Bot batch completed: %v", err)
+			}
+			if len(saved.Groups) != 1 || !saved.Groups[0].Launched || saved.Groups[0].Complete ||
+				saved.Groups[0].PanelID <= saved.Groups[0].Before {
+				t.Fatalf("current batch boundary was not checkpointed: %#v", saved.Groups)
+			}
+			if r.commands != 1 || r.forwards != 1 || r.generates != 1 || r.ranges != 0 {
+				t.Fatalf("a later range was released early: commands=%d forwards=%d generates=%d ranges=%d", r.commands, r.forwards, r.generates, r.ranges)
+			}
+
+			r.completeInCurrentPanel(editPanel)
+			resumeCtx, resumeCancel := context.WithTimeout(t.Context(), time.Second)
+			defer resumeCancel()
+			links, err := c.Collect(resumeCtx, r, &saved, save)
+			if err != nil || len(links) != 1 || links[0].Source != 89 || links[0].URL != "https://t.me/MyBot?start=ok" {
+				t.Fatalf("current batch did not resume cleanly: links=%#v err=%v", links, err)
+			}
+			if r.commands != 1 || r.forwards != 1 || r.generates != 1 || r.ranges != 1 || !saved.Groups[0].Complete {
+				t.Fatalf("resumed batch replayed work or skipped completion: commands=%d forwards=%d generates=%d ranges=%d progress=%#v", r.commands, r.forwards, r.generates, r.ranges, saved.Groups[0])
+			}
+		})
+	}
+}
+
+func TestRejectLaunchedFileBotCheckpointWithoutPanelBoundary(t *testing.T) {
+	c := fixture()
+	p := Progress{Assigned: true, Groups: []Allocation{{
+		Bot: "MyBot", Prompt: true, Launched: true, Count: 1, Indices: []int{0},
+		Before: 10,
+	}}}
+	if _, err := c.Collect(t.Context(), &fake{}, &p, nil); err == nil {
+		t.Fatal("accepted a launched batch without its Generate-panel boundary")
 	}
 }
